@@ -29,7 +29,7 @@
  * `.local` hosts are refused, including when a redirect or DNS answer points there.
  */
 
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -169,12 +169,20 @@ function readLocalFile(file) {
   try { return readFileSync(real, 'utf8'); } catch { throw new Unchecked('unreadable file'); }
 }
 
-/** Write the readable posting inside the working directory; null when refused or too thin to use. */
+/**
+ * Write the readable posting inside the working directory; null when refused
+ * or too thin to use. A thin page also removes an older file at that path, so
+ * a worker can never read another listing's posting left there by an earlier
+ * run (workers once shared one `check-<company>.txt` per company).
+ */
 function saveReadable(file, text, url) {
   const root = realpathSync(process.cwd());
   const target = resolve(root, file);
   if (!target.startsWith(root + sep)) return null;
-  if (text.replace(/\s+/g, ' ').trim().length < 300) return null;
+  if (text.replace(/\s+/g, ' ').trim().length < 300) {
+    rmSync(target, { force: true });
+    return null;
+  }
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, `${url ? `Source: ${url}\n\n` : ''}${text}\n`);
   return file;
@@ -208,5 +216,13 @@ async function main() {
 }
 
 main().catch((err) => {
+  // Nothing was read: never leave an older posting behind at the save path.
+  if (opts['save-text']) {
+    try {
+      const root = realpathSync(process.cwd());
+      const target = resolve(root, opts['save-text']);
+      if (target.startsWith(root + sep)) rmSync(target, { force: true });
+    } catch { /* best effort */ }
+  }
   print({ verdict: 'unchecked', line: `unchecked — ${shortReason(err)}`, signals: [], posted: null, saved: null });
 });
