@@ -10,7 +10,8 @@ import { reportPrompt, reportSpawnId } from '@/lib/reportSpawn'
 import { useSpawnsStore } from '@/store/spawns'
 import { ApplyAction } from './ApplyAction'
 import { CompanyLogo } from './CompanyLogo'
-import { FileText, ExternalLink, Sparkles, GraduationCap, X, FileOutput } from 'lucide-react'
+import { FileText, ExternalLink, Sparkles, GraduationCap, X, FileOutput, EyeOff, Eye, Trash2 } from 'lucide-react'
+import { livenessKey } from '@/lib/scanHistory'
 import { MatchEase } from '@/components/shared/MatchEase'
 import { VerdictChip } from '@/components/shared/EligibilityChip'
 import { blockedReason, isBlocked, verdictOf } from '@/lib/scoreBands'
@@ -33,9 +34,11 @@ interface Props {
   anchor: { x: number; y: number }
   onClose: () => void
   onViewReport: () => void
+  /** Ask to discard the listing (the caller shows the confirm dialog). */
+  onDiscard: () => void
 }
 
-export function RowActionPopover({ entry, anchor, onClose, onViewReport }: Props) {
+export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDiscard }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   // Demo mode: reading (view report, open listing) stays; every action that
   // spawns work or writes a tracker is shown disabled with the reason.
@@ -91,6 +94,7 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport }: Props
   const reportRunning = useSpawnsStore(s => s.spawns[reportSpawnId(entry)]?.status === 'running')
 
   const live = liveness ? LIVENESS_CHIP[liveness] : undefined
+  const isHidden = useDataStore(s => s.hidden.has(livenessKey(entry.company, entry.role)))
 
   return (
     <div
@@ -183,18 +187,22 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport }: Props
               onClick={() => { spawnPerListing('Prep Application', 'modes/interview-prep.md', entry, 'interviewPrep'); onClose() }}
             />
             <div className="my-1 mx-1 border-t border-border-default" />
+            {/* Hide only declutters (Show hidden brings it back); Discard is
+                for good and asks first. */}
             <Item
-              icon={X}
-              label="Mark not interested"
-              tone="muted"
+              icon={isHidden ? Eye : EyeOff}
+              label={isHidden ? 'Unhide' : 'Hide'}
               onClick={async () => {
-                // Tombstone the listing so it disappears from Database/Scouting
-                // views. If it already exists in applications.md (post-apply),
-                // discardListing also flips that row's status to SKIP so the
-                // application record stays — see store/data.ts.
-                await useDataStore.getState().discardListing(entry.company, entry.role)
+                const store = useDataStore.getState()
+                await (isHidden ? store.unhideListing : store.hideListing)(entry.company, entry.role)
                 onClose()
               }}
+            />
+            <Item
+              icon={Trash2}
+              label="Discard…"
+              tone="muted"
+              onClick={() => { onDiscard(); onClose() }}
             />
           </>
         ) : (
@@ -202,7 +210,8 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport }: Props
             <ItemDisabled icon={Sparkles} label="Tailor CV" tooltip={readOnlyTitle ?? ''} note="Read-only" />
             <ItemDisabled icon={GraduationCap} label="Prep application" tooltip={readOnlyTitle ?? ''} note="Read-only" />
             <div className="my-1 mx-1 border-t border-border-default" />
-            <ItemDisabled icon={X} label="Mark not interested" tooltip={readOnlyTitle ?? ''} note="Read-only" />
+            <ItemDisabled icon={EyeOff} label="Hide" tooltip={readOnlyTitle ?? ''} note="Read-only" />
+            <ItemDisabled icon={Trash2} label="Discard…" tooltip={readOnlyTitle ?? ''} note="Read-only" />
           </>
         )}
       </div>

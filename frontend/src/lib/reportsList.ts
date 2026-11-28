@@ -14,6 +14,8 @@ import { reportFixability, type Lever } from '@/lib/tierLevers'
 import { assignVerdict, normalizeEligibility, normalizeVerdict, priorityOf, VERDICT_LABELS, VERDICT_RANK, VERDICT_TIER } from '@/lib/scoreBands'
 import { tierColor } from '@/lib/tier'
 import { reportKey } from '@/lib/reportMatch'
+import { compareScoreKeys, scoreSortKey } from '@/lib/scoreSort'
+import { parseCities } from '@/lib/entityId'
 
 // ─── Verdict bands ───────────────────────────────────────────────────────────
 
@@ -125,6 +127,11 @@ function rowPriority(r: ReportRowLike): number {
   return priorityOf({ priority: r.priority ?? null, match: r.match, ease: r.ease, eligibility: elig }) ?? -1
 }
 
+/** The score sort key: the row's own Match / Ease, else its resolved entry's. */
+function rowScoreKey(r: FixabilityRow): number | null {
+  return scoreSortKey(r.match ?? r.scoreEntry?.match, r.ease ?? r.scoreEntry?.ease)
+}
+
 export type ReportSortBy = 'score' | 'date' | 'tier' | 'fixable'
 export type SortOrder = 'asc' | 'desc'
 
@@ -164,12 +171,14 @@ export function sortReportRows<T extends FixabilityRow>(
   sortBy: ReportSortBy,
   sortOrder: SortOrder,
 ): T[] {
+  if (sortBy === 'score') {
+    // The mean of Match and Ease (lib/scoreSort); a report without both
+    // scores (blocked, unscored) sorts last in either direction.
+    return [...rows].sort((a, b) => compareScoreKeys(rowScoreKey(a), rowScoreKey(b), sortOrder))
+  }
   const sorted = [...rows].sort((a, b) => {
     let comp = 0
-    if (sortBy === 'score') {
-      // Priority (sqrt(Match × Ease)); blocked/unscored rows sort last.
-      comp = rowPriority(b) - rowPriority(a)
-    } else if (sortBy === 'date') {
+    if (sortBy === 'date') {
       comp = (b.mtime ?? 0) - (a.mtime ?? 0)
     } else if (sortBy === 'tier') {
       const ai = TIER_SORT_ORDER.indexOf(a.tier)
@@ -261,4 +270,48 @@ export function matchScore(index: ScoreIndex, r: { company: string; role: string
     return sr.startsWith(roleKey) || roleKey.startsWith(sr)
   })
   return fits.length === 1 ? index.byKey.get(fits[0]) ?? null : null
+}
+
+// ─── Grouping ────────────────────────────────────────────────────────────────
+
+export type ReportGroupBy = 'city' | 'company'
+
+export interface ReportGroup<T> {
+  /** Group key (lowercased); `''` collects the reports with no city. */
+  key: string
+  label: string
+  rows: T[]
+}
+
+/** The city a report is filed under: its listing's first city (a multi-city
+ *  listing reads "City +N" elsewhere; here it joins the first city's group),
+ *  or null when the report resolves to no listing with a location. */
+export function reportCity(r: FixabilityRow): string | null {
+  const parsed = parseCities(r.scoreEntry?.location ?? '')
+  const city = (parsed.primary ?? parsed.cities[0] ?? '').trim()
+  return city || null
+}
+
+/**
+ * Group already-sorted rows by city or company. Rows keep their order inside
+ * a group, and groups appear in the order of their first row, so the list's
+ * sort decides both (best-scoring company first under a score sort). Reports
+ * with no known city go in a last "No location" group.
+ */
+export function groupReportRows<T extends FixabilityRow>(rows: T[], by: ReportGroupBy): ReportGroup<T>[] {
+  const groups = new Map<string, ReportGroup<T>>()
+  for (const r of rows) {
+    const label = by === 'company' ? r.company.trim() : reportCity(r)
+    const key = (label ?? '').toLowerCase()
+    let g = groups.get(key)
+    if (!g) {
+      g = { key, label: label ?? 'No location', rows: [] }
+      groups.set(key, g)
+    }
+    g.rows.push(r)
+  }
+  const out = [...groups.values()]
+  const none = out.findIndex(g => g.key === '')
+  if (none >= 0) out.push(...out.splice(none, 1))
+  return out
 }

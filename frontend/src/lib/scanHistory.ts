@@ -1,5 +1,5 @@
-// Scan-history derivations — pure functions over data/scan-history.tsv and
-// data/discarded.tsv, plus the canonical entity-key builder.
+// Scan-history derivations — pure functions over data/scan-history.tsv, plus
+// the canonical entity-key builder.
 //
 // Extracted from store/data.ts so they're (a) testable and (b) deterministic:
 // `deriveLiveness` and `countScansThisMonth` take an injectable `now` instead
@@ -28,22 +28,7 @@ export function livenessKey(company: string, role: string): string {
   return `${company.trim().toLowerCase()}|${role.trim().toLowerCase()}`
 }
 
-// data/discarded.tsv is a flat tombstone log written by discardListing().
-// Header row + `company\trole\tdate` per row; we collapse to a Set of
-// livenessKey(company, role) so Database/Scouting views can do O(1) tests.
-export function parseDiscarded(raw: string | null): Set<string> {
-  const out = new Set<string>()
-  if (!raw) return out
-  const lines = raw.split('\n')
-  for (let i = 1; i < lines.length; i++) {
-    const cells = lines[i].split('\t')
-    const company = (cells[0] ?? '').trim()
-    const role    = (cells[1] ?? '').trim()
-    if (!company || !role) continue
-    out.add(livenessKey(company, role))
-  }
-  return out
-}
+// data/discarded.tsv and data/hidden.tsv are parsed by lib/listingMarks.
 
 // Score-history entries don't have URLs but they do have company+role and a
 // `source` (often the URL). scan-history.tsv has the canonical URL → date list.

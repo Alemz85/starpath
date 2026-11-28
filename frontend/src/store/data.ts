@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import { ipc } from '@/lib/ipc'
 import { upsertApplicationRow, updateApplicationStatus } from '@/lib/applicationsDoc'
-import { livenessKey, parseDiscarded, deriveLiveness, countScansThisMonth } from '@/lib/scanHistory'
+import { livenessKey, deriveLiveness, countScansThisMonth } from '@/lib/scanHistory'
+import { addListingMark, parseListingMarks, removeListingMark } from '@/lib/listingMarks'
 import { normalizeEligibility, normalizeVerdict } from '@/lib/scoreBands'
 import { normalizeTier } from '@/lib/tierLevers'
 import { canWriteNow } from './dataRoot'
@@ -29,11 +30,13 @@ interface DataState {
   reports:      ReportFile[]
   scansThisMonth: number   // unique scan-run dates in the current month
   liveness:     Record<string, 'active' | 'stale' | 'closed'>  // company|role key
-  /** Tombstone set of company|role keys the user has marked Not Interested.
-   *  Persisted to data/discarded.tsv. Views (Database, Scouting board)
-   *  filter their rows through this set so discarded listings disappear
-   *  without destroying the underlying score-history record. */
+  /** Listings the user discarded (company|role keys, `data/discarded.tsv`).
+   *  Gone for good: the Database and Reports drop them. Their score-history
+   *  rows stay on disk so analytics keep counting them. */
   discarded:    Set<string>
+  /** Listings the user hid (company|role keys, `data/hidden.tsv`): out of the
+   *  default Database and Reports view, back with Show hidden or Unhide. */
+  hidden:       Set<string>
   /** Every status change on record (status-log.tsv beside applications.md),
    *  oldest first. Pair with `historyFor` / `rejectionStage` from
    *  `@/lib/statusLog` to read one application's history. */
@@ -75,11 +78,14 @@ interface DataState {
    *  (e.g. a rejection backfilled with an approximate date). Only the status
    *  log changes; `stage: ''` clears it. Null when writes are off (demo). */
   amendStatusEntry: (company: string, role: string, status: AppStatus, detail: { date?: string; stage?: string }) => Promise<StatusAmendResult | null>
-  /** Tombstone-discard for "Not interested". Appends to data/discarded.tsv
-   *  so the listing disappears from Database/Scouting views. If the entry
-   *  also exists in applications.md (already applied), its status is
-   *  flipped to SKIP — preserves the application history. Score-history
-   *  rows stay on disk so positioning/peer-rank analytics remain intact. */
+  /** Hide a listing: added to data/hidden.tsv. Nothing else changes. */
+  hideListing: (company: string, role: string) => Promise<void>
+  /** Unhide: the listing's row leaves data/hidden.tsv. */
+  unhideListing: (company: string, role: string) => Promise<void>
+  /** Discard a listing for good: added to data/discarded.tsv (and taken out
+   *  of hidden.tsv). A tracked application still open is moved to Discarded
+   *  through the status ledger, so the move is logged; a rejected one keeps
+   *  its status. Score-history rows stay so analytics remain intact. */
   discardListing: (company: string, role: string) => Promise<void>
 }
 
@@ -92,6 +98,7 @@ export const useDataStore = create<DataState>((set) => ({
   scansThisMonth: 0,
   liveness:     {},
   discarded:    new Set<string>(),
+  hidden:       new Set<string>(),
   statusLog:    [],
   listingDates: {},
   reportPosted: {},
@@ -168,56 +175,74 @@ export const useDataStore = create<DataState>((set) => ({
     return result
   },
 
+  hideListing: async (company, role) => {
+    if (!canWriteNow()) return
+    const path = 'data/hidden.tsv'
+    const raw = await ipc.readFile(path)
+    const next = addListingMark(raw, company, role, isoToday())
+    if (next !== (raw ?? '')) await ipc.writeFile(path, next)
+    const key = livenessKey(company, role)
+    set(state => ({ hidden: new Set(state.hidden).add(key) }))
+  },
+
+  unhideListing: async (company, role) => {
+    if (!canWriteNow()) return
+    const path = 'data/hidden.tsv'
+    const raw = await ipc.readFile(path)
+    const next = removeListingMark(raw, company, role)
+    if (raw != null && next !== raw) await ipc.writeFile(path, next)
+    const key = livenessKey(company, role)
+    set(state => {
+      const hidden = new Set(state.hidden)
+      hidden.delete(key)
+      return { hidden }
+    })
+  },
+
   discardListing: async (company, role) => {
     if (!canWriteNow()) return
-    const tombstonePath = 'data/discarded.tsv'
     const key = livenessKey(company, role)
 
-    // 1. Append to the tombstone file. Header + one row per discard so
-    //    the file is human-readable / hand-editable for undo.
-    const existing = await ipc.readFile(tombstonePath) ?? ''
-    const today = new Date().toISOString().slice(0, 10)
-    const header = 'company\trole\tdate'
-    const alreadyTombstoned = existing
-      .split('\n')
-      .slice(1)
-      .some(line => {
-        const [c, r] = line.split('\t')
-        if (!c || !r) return false
-        return livenessKey(c, r) === key
-      })
-    if (!alreadyTombstoned) {
-      const body = existing.trim()
-        ? existing.trimEnd() + '\n' + `${company}\t${role}\t${today}` + '\n'
-        : header + '\n' + `${company}\t${role}\t${today}` + '\n'
-      await ipc.writeFile(tombstonePath, body)
+    // 1. The discard log, then out of the hidden log (a discarded listing is
+    //    gone, not hidden).
+    const discardPath = 'data/discarded.tsv'
+    const rawDiscarded = await ipc.readFile(discardPath)
+    const nextDiscarded = addListingMark(rawDiscarded, company, role, isoToday())
+    if (nextDiscarded !== (rawDiscarded ?? '')) await ipc.writeFile(discardPath, nextDiscarded)
+    const hiddenPath = 'data/hidden.tsv'
+    const rawHidden = await ipc.readFile(hiddenPath)
+    const nextHidden = removeListingMark(rawHidden, company, role)
+    if (rawHidden != null && nextHidden !== rawHidden) await ipc.writeFile(hiddenPath, nextHidden)
+
+    // 2. A tracked application still open moves to Discarded (logged in the
+    //    status ledger, like the Applying board's discard). Rejected and
+    //    already-closed rows keep what they say.
+    const app = useDataStore.getState().applications.find(a => livenessKey(a.company, a.role) === key)
+    if (app && !DISCARD_KEEPS.has(app.status)) {
+      await ipc.tracker.setStatus({ company: app.company, role: app.role, status: 'Discarded', note: 'discarded in the app', source: 'app' })
     }
 
-    // 2. If the entry exists in applications.md (already applied), flip
-    //    its status to SKIP through the status write path (so it's logged)
-    //    — keeps the application record for history while signaling it's
-    //    no longer active. A listing that was never applied to answers
-    //    `ok: false` (no such application), which is fine here.
-    await ipc.tracker.setStatus({ company, role, status: 'SKIP' as AppStatus, note: 'marked not interested', source: 'app' })
-
-    // 3. Optimistically update the in-memory tombstone set so the UI
-    //    hides the row immediately (the chokidar watcher will pick up
-    //    discarded.tsv and refresh() will re-derive on the next round).
+    // 3. Drop it from view now; the watcher's resync confirms it.
     set(state => {
-      const next = new Set(state.discarded)
-      next.add(key)
-      return { discarded: next }
+      const hidden = new Set(state.hidden)
+      hidden.delete(key)
+      return { discarded: new Set(state.discarded).add(key), hidden }
     })
     await useDataStore.getState().refresh()
   },
 }))
+
+/** Statuses a discard leaves alone (the application already closed). */
+const DISCARD_KEEPS: ReadonlySet<AppStatus> = new Set<AppStatus>(['Rejected', 'Discarded', 'SKIP'])
+
+const isoToday = () => new Date().toISOString().slice(0, 10)
 
 let refreshInFlight: Promise<void> | null = null
 
 // ─── Loading ──────────────────────────────────────────────────────────────────
 
 async function loadAll() {
-  const [apps, scouting, scoreRows, pipelineRows, reportRows, scanHistRaw, discardedRaw, statusLog] = await Promise.all([
+  const [apps, scouting, scoreRows, pipelineRows, reportRows, scanHistRaw, discardedRaw, hiddenRaw, statusLog] = await Promise.all([
     ipc.db.applications(),
     ipc.db.scouting(),
     ipc.db.scoreHistory(),
@@ -225,6 +250,7 @@ async function loadAll() {
     ipc.db.reports(),
     ipc.readFile('data/scan-history.tsv'),
     ipc.readFile('data/discarded.tsv'),
+    ipc.readFile('data/hidden.tsv'),
     ipc.tracker.statusHistory(),
   ])
 
@@ -238,7 +264,8 @@ async function loadAll() {
     reports:      (reportRows   ?? []).map(toReportFile),
     scansThisMonth: countScansThisMonth(scanHistRaw),
     liveness:     deriveLiveness(scanHistRaw),
-    discarded:    parseDiscarded(discardedRaw),
+    discarded:    parseListingMarks(discardedRaw),
+    hidden:       parseListingMarks(hiddenRaw),
     statusLog:    statusLog ?? [],
   })
 
