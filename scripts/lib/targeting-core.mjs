@@ -48,6 +48,22 @@ export function normalizeArchetype(raw) {
   return s
 }
 
+/**
+ * The archetype a row counts toward in per-archetype aggregates. A compound
+ * tag ("A + B", a listing that spans two archetypes) counts toward its first,
+ * primary part, so it is not lost in a bucket of its own. When `canonical`
+ * (the profile's archetype names) is given, a part that equals a name once
+ * that name's trailing parenthetical is dropped ("Strategy Consulting" for
+ * "Strategy Consulting (boutiques)") takes the profile's spelling.
+ */
+export function primaryArchetype(raw, canonical = []) {
+  const first = normalizeArchetype(raw).split(/\s+\+\s+/)[0].trim() || 'Unknown'
+  const base = (s) => normalizeArchetype(s).replace(/\s*\([^)]*\)\s*$/, '').toLowerCase()
+  const key = base(first)
+  const hit = (canonical || []).map(String).find(n => base(n) === key)
+  return hit ? normalizeArchetype(hit) : first
+}
+
 /* ───── Row parsing ─────────────────────────────────────────────────────────
  *
  * score-history.tsv is tab-separated with a v2 header row (spec §8.1). We parse
