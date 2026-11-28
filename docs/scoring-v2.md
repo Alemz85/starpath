@@ -25,7 +25,7 @@ There is no Overall. Surfaces that need one sortable number use **Priority** (§
 ```jsonc
 "eligibility_facts": {
   "employment": "internship" | "graduate_programme" | "fixed_term" | "permanent" | "working_student",
-  "start":    { "earliest": "2027-06-01" | null, "latest": "2027-09-30" | null, "flexible": false, "text": "verbatim JD quote or null" },
+  "start":    { "earliest": "2027-06-01" | null, "latest": "2027-09-30" | null, "flexible": false, "intakes": ["2027-03-01", "2027-09-01"] | null, "text": "verbatim JD quote or null" },
   "duration_months": 6 | null,               // internship / programme / fixed-term length
   "graduation": { "from": "2025-06" | null, "to": "2027-12" | null, "soft": false, "text": "..." },
                                               // "must have graduated / be graduating between from..to"; soft = "ideally", "preferably"
@@ -75,7 +75,7 @@ The checks are `start_date`, `duration`, `graduation`, `language`, `work_auth` a
 
 | Check | Red | Amber | Green |
 |---|---|---|---|
-| `start_date` | The role's period overlaps a blocked window and `start.flexible` is false. Role period = `[start.earliest, start.earliest + duration_months)` for internships/fixed-term/graduate programmes; for `permanent`, `[start.earliest, ∞)` when `permanent_start_ok_before_block` is false, else just the start date. Also red when `start.latest` < `available_from`. | Start not stated (`start.earliest` null) for internship / fixed-term / graduate programme; or an overlap exists but `start.flexible` is true; or start < `available_from` but `latest` ≥ it. | Known start, no overlap, ≥ `available_from`. Permanent role with no stated start → amber only if a blocked window lies in the next 9 months, else green. |
+| `start_date` | The role's period overlaps a blocked window and `start.flexible` is false. Role period = `[start.earliest, start.earliest + duration_months)` for internships/fixed-term/graduate programmes; for `permanent`, `[start.earliest, ∞)` when `permanent_start_ok_before_block` is false, else just the start date. Also red when `start.latest` < `available_from`. With `start.intakes` (cohorts the candidate chooses between) each intake is checked as its own fixed start and the best result counts, so one fitting intake is green. | Start not stated (`start.earliest` null) for internship / fixed-term / graduate programme; or an overlap exists but `start.flexible` is true; or start < `available_from` but `latest` ≥ it. | Known start, no overlap, ≥ `available_from`. Permanent role with no stated start → amber only if a blocked window lies in the next 9 months, else green. |
 | `duration` | — | `duration_months` outside the `[min, max]` range for the listing's `employment` type (§ 1.2.1); or null for an internship. | Inside range, or not applicable (permanent role, or no range for that type). |
 | `graduation` | A hard window (`soft: false`) and no candidate graduation date falls inside `[from, to]`. The agent sets `soft: false` only when the JD words it as mandatory ("must", "only", "required"); "penultimate year", "graduating in 2028", "ideally" are `soft: true`. | Same, but `soft: true`. |
 | `other` | An `other` entry with `status: red`. | An `other` entry with `status: amber` (its `question` is required). | No entries. | No requirement, or a candidate date falls inside. |

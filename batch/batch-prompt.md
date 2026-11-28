@@ -70,7 +70,7 @@ Extract `eligibility_facts` from the JD. `null` = the JD doesn't say — never g
 ```jsonc
 "eligibility_facts": {
   "employment": "internship | graduate_programme | fixed_term | permanent | working_student",
-  "start": { "earliest": "YYYY-MM-DD|null", "latest": "YYYY-MM-DD|null", "flexible": false, "text": "verbatim JD line|null" },
+  "start": { "earliest": "YYYY-MM-DD|null", "latest": "YYYY-MM-DD|null", "flexible": false, "intakes": ["YYYY-MM-DD"] | null, "text": "verbatim JD line|null" },
   "duration_months": 6,
   "graduation": { "from": "YYYY-MM|null", "to": "YYYY-MM|null", "soft": true, "text": "..." },
   "languages": [ { "language": "...", "level": "A1..C2|native|fluent|professional|business|conversational|basic", "required": true, "text": "..." } ],
@@ -80,6 +80,7 @@ Extract `eligibility_facts` from the JD. `null` = the JD doesn't say — never g
 }
 ```
 
+- `start.intakes`: the start dates of separate cohorts the candidate picks between ("join our March or September 2027 intake") — not a window the employer picks within. Each intake is checked as its own start and the best one counts.
 - `graduation.soft: false` only when the JD words the window as mandatory ("must", "only", "required"); "penultimate year", "graduating in 2028", "ideally" → `soft: true`.
 - `languages[].required: false` for "a plus" / "nice to have" — never blocks (it can raise Competition).
 - `work_auth`: "must already have the right to work in X" → `requires_existing_right: true`; "no sponsorship" → `not_offered`; UK Skilled Worker comp below **£38,700/year** (no new-entrant / graduate-route mention) → `below_sponsorship_salary_floor: true`; US/Canada entry-level → `not_offered` unless the JD opens the door; Swiss roles for an EU candidate are amber automatically.
@@ -148,7 +149,7 @@ Leave `referral` null — batch workers don't look up `data/network.md`.
 
 1. Build comp inputs from the JD (annual EUR; `bonusPct` is a fraction, 0.10 for 10%): base, bonus % (estimate by industry when undisclosed: big tech ≈15%, top consulting ≈20%, banking ≈30%+, else 0-10%), 13th/14th months, monthly cash benefits, sign-on, annualized equity (Levels.fyi preferred; 50% haircut for private grants; zero when unresolvable, and say in Comp that the figure is base only).
 2. If comp is undisclosed, look up `(company, role_archetype, city)` in `data/comp-cache.tsv` (60-day TTL, cross-city and peer-archetype fallbacks allowed with a provenance tag). On a miss, WebSearch (Levels.fyi → Glassdoor → LinkedIn → Payscale → Blind), take the entry-band median, say in Comp where the estimate came from, and append the row to the cache. Only a genuinely-empty search scores a default 5 (say so plainly): pass `"comp_source": "none"` with no `comp`, and the script returns the 5 and its plain summary (never invent a base to get there). A pay band (cache, posting or lookup) always resolves to its **midpoint** `(min + max) / 2` as the base, never a low or high end picked by feel.
-3. Resolve tax (`data/tax-cache.tsv`, 90d) and city baseline (`data/col-cache.tsv`, 60d); on a miss WebSearch a calculator / Numbeo and pass `tax_override` / `col_override`, running with `--write-cache`.
+3. Resolve tax (`data/tax-cache.tsv`, 90d; intern and employee rates are separate rows, picked by `is_intern`) and city baseline (`data/col-cache.tsv`, 60d); on a miss WebSearch a calculator / Numbeo and pass `tax_override` / `col_override`, running with `--write-cache`.
 4. Pick the soft-benefits modifier (±1.0 max; when it moves the score, say why in plain words in Comp).
 5. Write the input to `batch/work/{{ID}}-score.json` with the Write tool (add `--write-cache` to the command when step 3 passed an override):
 

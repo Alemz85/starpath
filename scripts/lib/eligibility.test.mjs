@@ -119,6 +119,28 @@ test('start_date: availability shift still checks the shifted period against blo
   assert.equal(r.status, 'red')
 })
 
+test('start_date intakes: the candidate picks the cohort, so one fitting intake is green', () => {
+  // March falls in the study term, September is clear.
+  const facts = { employment: 'graduate_programme', start: { earliest: '2027-03-01', latest: '2027-09-30', flexible: true, intakes: ['2027-09-01', '2027-03-01'] }, duration_months: 12 }
+  const r = start(facts)
+  assert.equal(r.status, 'green')
+  assert.match(r.reason, /^Intake 2027-09-01 \(you choose; also 2027-03-01\)/)
+  assert.equal(r.question, undefined)
+  // Without intakes the same window reads as an employer-set start: amber.
+  assert.equal(start({ ...facts, start: { ...facts.start, intakes: null } }).status, 'amber')
+})
+
+test('start_date intakes: no intake fits → red; a single intake is just a fixed start', () => {
+  const r = start({ employment: 'graduate_programme', start: { intakes: ['2027-02-01', '2027-04-01'] }, duration_months: 3 })
+  assert.equal(r.status, 'red')
+  assert.match(r.reason, /^No intake fits \(2027-02-01, 2027-04-01\)/)
+  const one = start({ employment: 'internship', start: { intakes: ['2027-06-15'] }, duration_months: 6 })
+  assert.equal(one.status, 'green')
+  assert.match(one.reason, /^Starts 2027-06-15/)
+  // Unparseable entries are ignored; none left → the ordinary rules apply.
+  assert.equal(start({ employment: 'internship', start: { intakes: ['soon'] }, duration_months: 6 }).status, 'amber')
+})
+
 test('start_date amber: start not stated for internship / fixed-term / graduate programme', () => {
   for (const employment of ['internship', 'fixed_term', 'graduate_programme']) {
     const r = start({ employment, start: { earliest: null }, duration_months: 6 })

@@ -121,11 +121,34 @@ const EMPLOYMENT_NOUN = {
 
 /* ───── Checks ──────────────────────────────────────────────────── */
 
+const STATUS_RANK = { green: 0, amber: 1, red: 2 }
+
 /**
  * start_date — does the role's period fit around the candidate's
  * availability and blocked windows?
+ *
+ * `start.intakes` lists start dates the candidate chooses between (a graduate
+ * programme with a March and a September cohort). Each intake is checked as
+ * its own fixed start and the best one decides: picking the September intake
+ * when it fits is not something to negotiate.
  */
 export function checkStartDate(facts, profile, { today } = {}) {
+  const intakes = [...new Set((facts?.start?.intakes ?? []).map(parseDate).filter(d => d != null))].sort((a, b) => a - b)
+  if (intakes.length > 0) {
+    const flexible = facts.start.flexible === true
+    const runs = intakes.map(d => ({
+      d,
+      r: checkStartDate({ ...facts, start: { earliest: iso(d), latest: iso(d), flexible } }, profile, { today }),
+    }))
+    if (runs.length === 1) return runs[0].r
+    const best = runs.reduce((a, b) => (STATUS_RANK[b.r.status] < STATUS_RANK[a.r.status] ? b : a))
+    const others = runs.filter(x => x !== best).map(x => iso(x.d)).join(', ')
+    const reason = best.r.status === 'red'
+      ? `No intake fits (${runs.map(x => iso(x.d)).join(', ')}); first: ${best.r.reason}`
+      : `Intake ${iso(best.d)} (you choose; also ${others}): ${best.r.reason}`
+    return result('start_date', best.r.status, reason, best.r.question)
+  }
+
   const avail = parseDate(profile?.available_from)
   const blocks = (profile?.blocked_windows ?? [])
     .map(b => ({ from: parseDate(b?.from), to: parseDate(b?.to), reason: b?.reason ?? null }))

@@ -392,13 +392,13 @@ async function salaryAdjForCity(input, { isIntern, writeCache }) {
     taxRate   = input.tax_override.rate
     taxSource = input.tax_override.source
   } else {
-    const hit = await taxCache.lookup(input.country, totalComp)
+    const hit = await taxCache.lookup(input.country, totalComp, { employmentType: taxCache.employmentTypeFor(input) })
     if (hit) {
       taxRate   = hit.effective_rate
       taxSource = `cache: ${hit.source} (${hit.last_updated})`
     } else {
       return { error: 'tax_rate_unresolved',
-        message: `No tax rate found for country=${input.country} band=${totalComp}. Provide tax_override or run a tax-calculator WebSearch first.`,
+        message: `No ${taxCache.employmentTypeFor(input)} tax rate found for country=${input.country} band=${totalComp}. Provide tax_override or run a tax-calculator WebSearch first.`,
         totalComp, breakdown,
       }
     }
@@ -433,6 +433,7 @@ async function salaryAdjForCity(input, { isIntern, writeCache }) {
       gross:          totalComp,
       effective_rate: taxRate,
       source:         taxSource,
+      employment_type: taxCache.employmentTypeFor(input),
     })
   }
   if (writeCache && input.col_override) {
