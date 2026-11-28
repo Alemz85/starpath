@@ -48,7 +48,7 @@
  * Run: node career-ops/merge-scouting.mjs [--dry-run] [--verify]
  */
 
-import { readFileSync, writeFileSync, readdirSync, mkdirSync, renameSync, existsSync, appendFileSync, openSync, readSync, closeSync } from 'fs';
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, renameSync, existsSync, appendFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { execFileSync } from 'child_process';
@@ -68,61 +68,23 @@ import { refreshApplicationRows } from './lib/tracker-core.mjs';
 import { acquireLockSync, lockPathFor, withLockSync } from './lib/dir-lock.mjs';
 import { writeFileAtomic } from './lib/write-file-atomic.mjs';
 import { isReserved, pickEntryNum, releaseNum } from './lib/report-nums.mjs';
-import { reportLinkTarget, normalizeReportPath } from './lib/report-link.mjs';
-import { parseReportHeader, indexScoreHistory, resolveIdentity, findSameListing } from './lib/scouting-identity.mjs';
+import { resolveIdentity, findSameListing } from './lib/scouting-identity.mjs';
+import { identityReader } from './lib/listing-identity-io.mjs';
 
 const CAREER_OPS = process.env.CAREER_OPS_ROOT || dirname(dirname(fileURLToPath(import.meta.url)));
 const SCOUTING_FILE = join(CAREER_OPS, 'data/scouting.md');
 const APPLICATIONS_FILE = join(CAREER_OPS, 'data/applications.md');
 const DEDUP_INDEX_FILE = join(CAREER_OPS, 'data/dedup-index.tsv');
-const SCORE_HISTORY_FILE = join(CAREER_OPS, 'data/score-history.tsv');
 const DEDUP_INDEX_HEADER = 'company_normalized\trole_normalized\tlast_seen_date';
 const ADDITIONS_DIR = join(CAREER_OPS, 'batch/scouting-additions');
 const MERGED_DIR = join(ADDITIONS_DIR, 'merged');
 const DRY_RUN = process.argv.includes('--dry-run');
 const VERIFY = process.argv.includes('--verify');
 
-/** The link target of a `[n](reports/…md)` cell, or null. */
-function reportPath(cell) {
-  return reportLinkTarget(cell);
-}
-
-/**
- * Header of the report a `[n](reports/…md)` cell links to, or null. Reads only
- * the first few KB and never throws: a missing, unreadable or out-of-tree
- * report just means "no identity from the report".
- */
-const reportHeaderCache = new Map();
-function reportHeader(cell) {
-  const target = reportPath(cell);
-  if (!target) return null;
-  const rel = normalizeReportPath(target);
-  if (!rel.startsWith('reports/') || rel.split('/').includes('..')) return null;
-  if (reportHeaderCache.has(rel)) return reportHeaderCache.get(rel);
-  let header = null;
-  let fd;
-  try {
-    fd = openSync(join(CAREER_OPS, rel), 'r');
-    const buf = Buffer.alloc(8192);
-    const n = readSync(fd, buf, 0, buf.length, 0);
-    header = parseReportHeader(buf.subarray(0, n).toString('utf-8'));
-  } catch {
-    header = null;
-  } finally {
-    if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
-  }
-  reportHeaderCache.set(rel, header);
-  return header;
-}
-
-function loadScoreHistory() {
-  try {
-    return existsSync(SCORE_HISTORY_FILE) ? indexScoreHistory(readFileSync(SCORE_HISTORY_FILE, 'utf-8')) : new Map();
-  } catch (e) {
-    console.warn(`⚠️  Could not read data/score-history.tsv (${e.message}); matching on report headers only`);
-    return new Map();
-  }
-}
+// Report headers + score-history, for telling listings apart (lib/listing-identity-io.mjs).
+const ids = identityReader(CAREER_OPS);
+const reportPath = ids.reportPath;
+const reportHeader = ids.reportHeader;
 
 function appendDedupIndex(company, role, date) {
   if (DRY_RUN) return;
@@ -204,20 +166,8 @@ let skipped = 0;
 const newRows = [];
 const mergedNums = []; // TSV numbers to release from the reservation folder
 const merged = []; // every addition that landed (added or updated), for the applications refresh
-const history = loadScoreHistory();
-// Identity of each existing row (lib/scouting-identity.mjs), resolved once; a
-// row this run rewrote takes the identity of the addition that rewrote it.
-const rowIdentity = new Map();
-const rewritten = new Set();
-function identityOf(e, additionPath) {
-  if (rewritten.has(e)) return rowIdentity.get(e);
-  // Reports are named `{Company} - {Role}.md`: when this row links the
-  // addition's own report path, the file may now hold the incoming listing,
-  // so it says nothing about this row.
-  if (additionPath && reportPath(e.report) === additionPath) return resolveIdentity(e, { report: null, history });
-  if (!rowIdentity.has(e)) rowIdentity.set(e, resolveIdentity(e, { report: reportHeader(e.report), history }));
-  return rowIdentity.get(e);
-}
+const history = ids.history;
+const identityOf = ids.identityOf;
 const rowLabel = (e) => `#${e.num} ${e.company} — ${e.role} (${e.date})`;
 // Additions split off as a different listing from a same-company look-alike
 // are kept out of the applications refresh, which matches on company + role.
@@ -253,8 +203,7 @@ for (const { line, label } of additionLines) {
         const newLine = formatScoutingRow(buildReEvalRow(dup, addition));
         fileLines[idx] = newLine;
         Object.assign(dup, parseScoutingRow(newLine)); // keep `existing` in sync for later additions in this batch
-        rowIdentity.set(dup, additionIdentity);
-        rewritten.add(dup);
+        ids.setIdentity(dup, additionIdentity);
         updated++;
         merged.push({ ...addition, scoutingNum: dup.num });
         appendDedupIndex(addition.company, addition.role, addition.date);
