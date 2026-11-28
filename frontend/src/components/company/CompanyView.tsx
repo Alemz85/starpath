@@ -11,6 +11,7 @@ import {
 } from '@/components/ui'
 import { OffersTable } from '@/components/database/OffersTable'
 import { ReportSlideOver } from '@/components/reports/ReportSlideOver'
+import { useDiscardListing } from '@/components/shared/DiscardListingDialog'
 import { computeCompanyStats, type CompanyStats } from '@/lib/companyStats'
 import {
   computeScoreTrajectory,
@@ -34,6 +35,7 @@ export function CompanyView({ slug }: { slug: string }) {
   const navigate = useNavStore(s => s.navigate)
   const returnView = useNavStore(s => s.companyReturnView)
   const [selectedEntry, setSelectedEntry] = useState<ScoreEntry | null>(null)
+  const discard = useDiscardListing()
 
   // Resolve the display name from the slug — score-history first, then
   // applications (a company can be applied-to without a stored evaluation),
@@ -150,6 +152,7 @@ export function CompanyView({ slug }: { slug: string }) {
                   rows={history}
                   onOpenReport={setSelectedEntry}
                   onRowClick={(entry) => setSelectedEntry(entry)}
+                  onDiscard={(entry) => discard.request(entry.company, entry.role)}
                   selectedId={selectedId}
                 />
               ) : (
@@ -163,6 +166,8 @@ export function CompanyView({ slug }: { slug: string }) {
           </div>
         )}
       </main>
+
+      {discard.element}
 
       {selectedEntry && (
         <ReportSlideOver

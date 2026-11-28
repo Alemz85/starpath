@@ -57,6 +57,9 @@ p, td, th, li, .selectable {
   background: rgb(var(--c-track-strong));
   background-clip: padding-box;
 }
+/* A one-line strip that scrolls sideways without a bar (the Database search
+   box's filter chips). */
+.no-scrollbar::-webkit-scrollbar { display: none; }
 
 :focus-visible {
   outline: 2px solid rgb(var(--c-accent) / 0.45);

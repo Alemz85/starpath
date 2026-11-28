@@ -9,7 +9,7 @@ import {
   createColumnHelper,
   type SortingState,
 } from '@tanstack/react-table'
-import { ArrowUpDown, ArrowUp, ArrowDown, Search, ExternalLink, ChevronRight, FileText, TrendingUp, X, Sparkles, GraduationCap } from 'lucide-react'
+import { ArrowUpDown, ArrowUp, ArrowDown, Search, ExternalLink, ChevronRight, FileText, TrendingUp, Sparkles, GraduationCap, EyeOff, Eye, Trash2 } from 'lucide-react'
 import { spawnPerListing } from '@/components/shared/RowActionPopover'
 // clsx, not cn(): twMerge reads the custom `text-label` / `text-body` sizes as
 // colours and would silently drop them next to a `text-text-*` class.
@@ -27,8 +27,9 @@ import { ipc } from '@/lib/ipc'
 import { canonicalizeArchetype } from '@/lib/archetype'
 import { tierVerdict } from '@/lib/tier'
 import { rowLever } from '@/lib/tierLevers'
+import { scoreSortKey } from '@/lib/scoreSort'
 import {
-  blockedReason, computePriority, eligibilityCheckLabel, isBlocked, parseEligibilityFlags, priorityOf,
+  blockedReason, eligibilityCheckLabel, isBlocked, parseEligibilityFlags, priorityOf,
   DIM_LABELS, EASE_DIMS, HYGIENE_DIMS, MOTIVATOR_DIMS, type V2DimKey,
 } from '@/lib/scoreBands'
 import { MatchEase } from '@/components/shared/MatchEase'
@@ -38,6 +39,8 @@ interface OffersTableProps {
   rows: ScoreEntry[]
   onRowClick: (entry: ScoreEntry, evt: React.MouseEvent) => void
   onOpenReport: (entry: ScoreEntry) => void
+  /** Ask to discard a listing (the caller confirms, then writes). */
+  onDiscard: (entry: ScoreEntry) => void
   selectedId: string | null
 }
 
@@ -110,12 +113,12 @@ const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase()
 // bare — the column header names the two numbers). A blocked row shows its
 // red reason in place of the scores, unless the profile scored it anyway
 // (score_through_red): then the red flag sits beside the numbers. Sorted by
-// Priority, which is never shown; a scored blocked row sorts by its scores.
+// the mean of Match and Ease (lib/scoreSort), never shown; a row without both
+// scores (blocked, unscored) sorts last either way.
 
-/** Sort key for the Match · Ease column: Priority, else (a blocked row scored
- *  through its wall) the same √(Match × Ease), else below every score. */
-function sortPriority(e: ScoreEntry): number {
-  return priorityOf(e) ?? computePriority(e.match, e.ease) ?? -1
+/** Sort key for the Match · Ease column; undefined sorts last (sortUndefined). */
+function sortScore(e: ScoreEntry): number | undefined {
+  return scoreSortKey(e.match, e.ease) ?? undefined
 }
 
 function ScoreCell({ entry }: { entry: ScoreEntry }) {
@@ -340,12 +343,16 @@ function BreakdownRow({
 // Stable per-entry key for both selection and the expanded-row Set.
 const entryKey = (e: ScoreEntry) => `${e.company}|${e.role}`
 
-export function OffersTable({ rows, onRowClick, onOpenReport, selectedId }: OffersTableProps) {
+export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selectedId }: OffersTableProps) {
   const [sorting, setSorting] = useState<SortingState>([{ id: 'score', desc: true }])
   // (liveness was used for the row-fading rule that's now gone — kept the
   // store unsubscribed since nothing in this table needs it anymore.)
   const reports = useDataStore(s => s.reports)
   const applications = useDataStore(s => s.applications)
+  // Hidden listings only reach the table with "Show hidden" on: dimmed, with
+  // Unhide in place of Hide.
+  const hidden = useDataStore(s => s.hidden)
+  const isHiddenRow = (e: ScoreEntry) => hidden.has(livenessKey(e.company, e.role))
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   // Batched peer-rank index — built ONCE per score-history change (dedupe +
@@ -433,13 +440,22 @@ export function OffersTable({ rows, onRowClick, onOpenReport, selectedId }: Offe
       canWrite && { label: 'Prep application', icon: GraduationCap, onSelect: () => spawnPerListing('Prep Application', 'modes/interview-prep.md', entry, 'interviewPrep') },
       'separator',
       {
-        label: 'Mark not interested',
-        icon: X,
+        label: isHiddenRow(entry) ? 'Unhide' : 'Hide',
+        icon: isHiddenRow(entry) ? Eye : EyeOff,
+        disabled: !canWrite,
+        title: canWrite ? undefined : readOnlyTitle ?? undefined,
+        onSelect: () => {
+          const store = useDataStore.getState()
+          void (isHiddenRow(entry) ? store.unhideListing : store.hideListing)(entry.company, entry.role)
+        },
+      },
+      {
+        label: 'Discard…',
+        icon: Trash2,
         tone: 'danger',
         disabled: !canWrite,
         title: canWrite ? undefined : readOnlyTitle ?? undefined,
-        // Same tombstone the popover writes (store/data.ts discardListing).
-        onSelect: () => { void useDataStore.getState().discardListing(entry.company, entry.role) },
+        onSelect: () => onDiscard(entry),
       },
     ]
   }
@@ -514,16 +530,18 @@ export function OffersTable({ rows, onRowClick, onOpenReport, selectedId }: Offe
       enableSorting: true,
       cell: info => {
         const status = statusOf(info.row.original)
-        return status ? <StatusChip status={status} /> : null
+        if (status) return <StatusChip status={status} />
+        return isHiddenRow(info.row.original) ? <Chip tone="muted" pill>Hidden</Chip> : null
       },
     }),
-    col.display({
+    col.accessor(sortScore, {
       id: 'score',
       header: 'Match · Ease',
       size: 100,
-      // Sorted by Priority (sqrt(Match × Ease)) — the v2 sort key, never shown
-      // as a number. Blocked / unscored rows sit at -1 → bottom on desc.
-      sortingFn: (a, b) => sortPriority(a.original) - sortPriority(b.original),
+      // Sorted by the mean of Match and Ease, never shown as a number.
+      // Blocked / unscored rows have no key and stay at the bottom both ways.
+      sortingFn: 'basic',
+      sortUndefined: 'last',
       sortDescFirst: true,
       enableSorting: true,
       cell: info => <ScoreCell entry={info.row.original} />,
@@ -619,7 +637,7 @@ export function OffersTable({ rows, onRowClick, onOpenReport, selectedId }: Offe
         )
       },
     }),
-  ], [reportSet, onOpenReport, statusByKey])
+  ], [reportSet, onOpenReport, statusByKey, hidden])
 
   const table = useReactTable({
     data: rows,
@@ -655,7 +673,7 @@ export function OffersTable({ rows, onRowClick, onOpenReport, selectedId }: Offe
                 const headerTitle =
                   id === 'fixability' ? 'Cheapest single change — one dimension raised, or one amber eligibility check resolved — that moves this listing into a better verdict. Sort ascending = easiest to upgrade first.'
                   : id === 'peer' ? 'Where this listing\'s Priority (√(Match × Ease)) ranks among all evaluated roles of the same archetype (live cohort), followed by the cohort size. Blank = fewer than 5 peers evaluated, where no rank is publishable. Bold = 10+ peers back the band; muted = 5–9 peers, read as top/bottom half only. Sort descending = strongest standouts first.'
-                  : id === 'score' ? 'Eligibility dot, then Match (how well the role fits what you are after) · Ease (how realistic it is to get in). Blocked listings show their reason instead. Sorted by √(Match × Ease).'
+                  : id === 'score' ? 'Eligibility dot, then Match (how well the role fits what you are after) · Ease (how realistic it is to get in). Blocked listings show their reason instead. Sorted by the average of Match and Ease; blocked and unscored listings last.'
                   : id === 'verdict' ? 'Where Match × Ease lands on the verdict grid. Sort descending = Go first, Blocked last.'
                   : undefined
                 const ariaSortVal: 'ascending' | 'descending' | 'none' = sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'
@@ -704,6 +722,7 @@ export function OffersTable({ rows, onRowClick, onOpenReport, selectedId }: Offe
             const isSelected = id === selectedId
             const isExpanded = expanded.has(entryKey(entry))
             const surface = cellSurface(isSelected, isExpanded)
+            const dimmed = isHiddenRow(entry)
             // Rows stay at full strength whatever the score: the Match · Ease
             // numbers carry the band colour, so company and role always read cleanly.
             return (
@@ -736,7 +755,9 @@ export function OffersTable({ rows, onRowClick, onOpenReport, selectedId }: Offe
                           i === 0 ? FOCUS_FIRST : colId === lastColumnId ? FOCUS_LAST : FOCUS_MID,
                         )}
                       >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        <div className={clsx(dimmed && colId !== 'status' && 'opacity-60')}>
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </div>
                       </td>
                     )
                   })}

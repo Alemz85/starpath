@@ -2,7 +2,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   livenessKey,
-  parseDiscarded,
   deriveLiveness,
   countScansThisMonth,
 } from '@/lib/scanHistory'
@@ -16,27 +15,6 @@ const NOW = new Date('2026-06-24T00:00:00Z')
 test('livenessKey trims, lowercases, and joins company|role', () => {
   assert.equal(livenessKey('  Acme  ', 'ML Engineer'), 'acme|ml engineer')
   assert.equal(livenessKey('ACME', 'ml engineer'), livenessKey('acme', 'ML ENGINEER'))
-})
-
-// ─── parseDiscarded ──────────────────────────────────────────────────────────
-
-test('parseDiscarded collapses the tombstone log to a key set', () => {
-  const tsv = [
-    'company\trole\tdate',
-    'Acme\tML Engineer\t2026-06-01',
-    'Globex\tAnalyst\t2026-06-02',
-    '\t\t',                 // blank → skipped
-    'Initech',              // short → skipped
-  ].join('\n')
-  const set = parseDiscarded(tsv)
-  assert.equal(set.size, 2)
-  assert.ok(set.has(livenessKey('Acme', 'ML Engineer')))
-  assert.ok(set.has('globex|analyst'))
-})
-
-test('parseDiscarded is empty for null/headerless input', () => {
-  assert.equal(parseDiscarded(null).size, 0)
-  assert.equal(parseDiscarded('company\trole\tdate').size, 0)
 })
 
 // ─── deriveLiveness: threshold boundaries ────────────────────────────────────

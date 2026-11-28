@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   getScoreBand, ALL_BANDS, BAND_DETAILS, nextBandUp,
-  filterReportRows, sortReportRows, corpusBands, bandCounts,
+  filterReportRows, sortReportRows, corpusBands, bandCounts, groupReportRows, reportCity,
   buildScoreIndex, matchScore,
   fixabilityScore, isNearMiss,
   reportRowFixability, reportEngineLever,
@@ -97,15 +97,24 @@ test('filterReportRows treats the band set as an OR multi-select and ANDs the qu
 
 // ─── sortReportRows ──────────────────────────────────────────────────────────
 
-test('sortReportRows by score sorts on Priority; blocked/unscored rows last', () => {
+test('sortReportRows by score sorts on the mean of Match and Ease; blocked/unscored rows last both ways', () => {
   const rows = [
     row({ company: 'Low', match: 6, ease: 6 }),            // 6.0
     row({ company: 'Blocked', match: null, ease: null, eligibility: 'red' }),
-    row({ company: 'High', match: 9, ease: 8 }),           // 8.49
-    row({ company: 'Mid', match: 8, ease: 6, priority: 6.93 }),
+    row({ company: 'High', match: 9, ease: 8 }),           // 8.5
+    row({ company: 'Lopsided', match: 9, ease: 4.5 }),     // 6.75 (√ would give 6.36)
+    row({ company: 'Mid', match: 8, ease: 6, priority: 6.93 }), // 7.0
   ]
-  assert.deepEqual(sortReportRows(rows, 'score', 'desc').map(r => r.company), ['High', 'Mid', 'Low', 'Blocked'])
-  assert.deepEqual(sortReportRows(rows, 'score', 'asc').map(r => r.company), ['Blocked', 'Low', 'Mid', 'High'])
+  assert.deepEqual(sortReportRows(rows, 'score', 'desc').map(r => r.company), ['High', 'Mid', 'Lopsided', 'Low', 'Blocked'])
+  assert.deepEqual(sortReportRows(rows, 'score', 'asc').map(r => r.company), ['Low', 'Lopsided', 'Mid', 'High', 'Blocked'])
+})
+
+test('sortReportRows by score falls back to the resolved entry\'s scores', () => {
+  const rows: FixabilityRow[] = [
+    row({ company: 'Joined', match: 6, ease: 6 }),
+    { ...row({ company: 'Resolved', match: null, ease: null }), scoreEntry: makeScoreEntry({ match: 9, ease: 9 }) },
+  ]
+  assert.deepEqual(sortReportRows(rows, 'score', 'desc').map(r => r.company), ['Resolved', 'Joined'])
 })
 
 test('sortReportRows by date keys off mtime', () => {
@@ -239,4 +248,32 @@ test('sortReportRows by fixable puts the cheapest upgrade first under desc', () 
   ]
   assert.deepEqual(sortReportRows(rows, 'fixable', 'desc').map(r => r.company), ['Near', 'Far', 'None'])
   assert.deepEqual(sortReportRows(rows, 'fixable', 'asc').map(r => r.company), ['None', 'Far', 'Near'])
+})
+
+// ─── groupReportRows ─────────────────────────────────────────────────────────
+
+test('groupReportRows by company keeps the sort order inside and across groups', () => {
+  const rows = [
+    row({ company: 'Globex', role: 'A' }),
+    row({ company: 'Acme', role: 'B' }),
+    row({ company: 'globex', role: 'C' }),
+  ]
+  const groups = groupReportRows(rows, 'company')
+  assert.deepEqual(groups.map(g => g.label), ['Globex', 'Acme'])
+  assert.deepEqual(groups[0].rows.map(r => r.role), ['A', 'C'])
+})
+
+test('groupReportRows by city files a report under its listing\'s first city, unknown last', () => {
+  const at = (role: string, location: string | null): FixabilityRow => ({
+    ...row({ role }),
+    scoreEntry: location == null ? null : makeScoreEntry({ role, location }),
+  })
+  const rows = [at('A', null), at('B', 'Lyon, France'), at('C', 'Lyon; Nantes'), at('D', 'Nantes, France')]
+  const groups = groupReportRows(rows, 'city')
+  assert.deepEqual(groups.map(g => [g.label, g.rows.map(r => r.role)]), [
+    ['Lyon', ['B', 'C']],
+    ['Nantes', ['D']],
+    ['No location', ['A']],
+  ])
+  assert.equal(reportCity(at('E', '')), null)
 })

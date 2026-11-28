@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState, useMemo } from 'react'
 import { useDataStore } from '@/store/data'
 import { useNavStore } from '@/store/nav'
-import { useDatabaseFilters } from '@/store/databaseFilters'
+import { useDatabaseFilters, effectiveQuery, orderedChips } from '@/store/databaseFilters'
+import { useDiscardListing } from '@/components/shared/DiscardListingDialog'
 import { FacetSidebar } from '@/components/shared/FacetSidebar'
 import { FilterBar } from './FilterBar'
 import { OffersTable } from './OffersTable'
@@ -29,6 +30,7 @@ export function DatabaseView() {
   const liveness = useDataStore(s => s.liveness)
   const loaded = useDataStore(s => s.loaded)
   const discarded = useDataStore(s => s.discarded)
+  const hidden = useDataStore(s => s.hidden)
   const applications = useDataStore(s => s.applications)
   const databaseFilter = useNavStore(s => s.databaseFilter)
 
@@ -38,17 +40,35 @@ export function DatabaseView() {
   // "help me find what's left to chase" lens, reset on relaunch.
   const [untappedOnly, setUntappedOnly] = useState(false)
 
-  // Drop tombstoned rows up-front. The tombstone set is keyed by
-  // livenessKey(company, role) — identical to the key used for the
-  // liveness lookup, so the popover's "Mark not interested" click hides
-  // every sibling row of the same listing in one shot. Memo only on the
-  // two inputs so unrelated re-renders don't re-walk the array.
+  const showHidden    = useDatabaseFilters(s => s.showHidden)
+  const setShowHidden = useDatabaseFilters(s => s.setShowHidden)
+
+  // Discarded listings never show; hidden ones only with "Show hidden" (then
+  // dimmed, with Unhide). Both sets are keyed by livenessKey(company, role),
+  // the liveness key, so one click covers every sibling row of the listing.
   const scoreHistory = useMemo(
-    () => discarded.size === 0
+    () => discarded.size === 0 && (hidden.size === 0 || showHidden)
       ? scoreHistoryRaw
-      : scoreHistoryRaw.filter(r => !discarded.has(livenessKey(r.company, r.role))),
-    [scoreHistoryRaw, discarded],
+      : scoreHistoryRaw.filter(r => {
+          const k = livenessKey(r.company, r.role)
+          return !discarded.has(k) && (showHidden || !hidden.has(k))
+        }),
+    [scoreHistoryRaw, discarded, hidden, showHidden],
   )
+  // Hidden listings that are still in the data (so the toggle's count is honest).
+  const hiddenCount = useMemo(() => {
+    const keys = new Set<string>()
+    for (const r of scoreHistoryRaw) {
+      const k = livenessKey(r.company, r.role)
+      if (hidden.has(k) && !discarded.has(k)) keys.add(k)
+    }
+    return keys.size
+  }, [scoreHistoryRaw, hidden, discarded])
+  // Once nothing is hidden the toggle goes away, so turn it off too: the next
+  // Hide should hide.
+  useEffect(() => {
+    if (hiddenCount === 0 && showHidden) setShowHidden(false)
+  }, [hiddenCount, showHidden, setShowHidden])
 
   // Filter state lives in a Zustand store (useDatabaseFilters) so the
   // user's chip / search / show-closed selections survive tab switches.
@@ -56,6 +76,13 @@ export function DatabaseView() {
   const setFilters    = useDatabaseFilters(s => s.setFilters)
   const query         = useDatabaseFilters(s => s.query)
   const setQuery      = useDatabaseFilters(s => s.setQuery)
+  const tokens        = useDatabaseFilters(s => s.tokens)
+  const chipOrder     = useDatabaseFilters(s => s.chipOrder)
+  const addToken      = useDatabaseFilters(s => s.addToken)
+  const removeChip    = useDatabaseFilters(s => s.removeChip)
+  const removeLastChip = useDatabaseFilters(s => s.removeLastChip)
+  const resetFilters  = useDatabaseFilters(s => s.reset)
+  const chips = useMemo(() => orderedChips({ filters, tokens, chipOrder }), [filters, tokens, chipOrder])
   const showClosed    = useDatabaseFilters(s => s.showClosed)
   const setShowClosed = useDatabaseFilters(s => s.setShowClosed)
   const applyCommandKFilter = useDatabaseFilters(s => s.applyCommandKFilter)
@@ -82,7 +109,9 @@ export function DatabaseView() {
   const entities  = useMemo(() => dedupeEntities(scoreHistory),     [scoreHistory])
 
   // Parse token query
-  const { tokenFilters, freeText } = useMemo(() => parseTokenQuery(query), [query])
+  // Committed token chips plus the text still being typed.
+  const { tokenFilters, freeText } = useMemo(() => parseTokenQuery(effectiveQuery({ tokens, query })), [tokens, query])
+  const discard = useDiscardListing()
 
   // Apply all filters and group siblings into parent rows (one row per
   // company+role-canonical; liveness applied at the group level so a group
@@ -137,7 +166,15 @@ export function DatabaseView() {
 
         {/* Search row */}
         <div className="h-14 flex items-center gap-4 px-4 shrink-0">
-          <FilterBar value={query} onChange={setQuery} />
+          <FilterBar
+            value={query}
+            onChange={setQuery}
+            chips={chips}
+            onRemoveChip={removeChip}
+            onRemoveLastChip={() => { removeLastChip() }}
+            onCommitToken={addToken}
+            onClearAll={() => resetFilters({ keepToggles: true })}
+          />
           {/* A view option lives in the window body with the other filters,
               not in the title bar (HIG › Toggles: "Use switches, checkboxes,
               and radio buttons in the window body, not the window frame."). */}
@@ -150,6 +187,17 @@ export function DatabaseView() {
             />
             Show unscored
           </label>
+          {hiddenCount > 0 && (
+            <label className="flex items-center gap-1.5 shrink-0 text-label text-text-3 hover:text-text-2 select-none transition-colors duration-150" title="Listings you hid stay in your data; show them here (dimmed) to unhide one">
+              <input
+                type="checkbox"
+                checked={showHidden}
+                onChange={e => setShowHidden(e.target.checked)}
+                className="w-[13px] h-[13px] accent-accent"
+              />
+              Show hidden ({hiddenCount})
+            </label>
+          )}
         </div>
 
         {/* Main area */}
@@ -166,6 +214,7 @@ export function DatabaseView() {
                 rows={visibleRows}
                 setPopoverState={setPopoverState}
                 setSelectedEntry={setSelectedEntry}
+                onDiscard={discard.request}
                 popoverState={popoverState}
                 selectedEntry={selectedEntry}
               />
@@ -183,8 +232,10 @@ export function DatabaseView() {
           anchor={popoverState.anchor}
           onClose={() => setPopoverState(null)}
           onViewReport={() => setSelectedEntry(popoverState.entry)}
+          onDiscard={() => discard.request(popoverState.entry.company, popoverState.entry.role)}
         />
       )}
+      {discard.element}
 
       {/* Report slide-over (opened from popover or report-indicator icon).
           We're already on the Database tab, so the "View in Database"
@@ -257,9 +308,10 @@ function TableSkeleton() {
 // from props — so clicking a row doesn't make the table reflow.
 
 function DatabaseTable({
-  rows, setPopoverState, setSelectedEntry, popoverState, selectedEntry,
+  rows, setPopoverState, setSelectedEntry, onDiscard, popoverState, selectedEntry,
 }: {
   rows: ScoreEntry[]
+  onDiscard: (company: string, role: string) => void
   setPopoverState: React.Dispatch<React.SetStateAction<{ entry: ScoreEntry; anchor: { x: number; y: number } } | null>>
   setSelectedEntry: React.Dispatch<React.SetStateAction<ScoreEntry | null>>
   popoverState: { entry: ScoreEntry; anchor: { x: number; y: number } } | null
@@ -275,6 +327,10 @@ function DatabaseTable({
     (entry: ScoreEntry) => setSelectedEntry(entry),
     [setSelectedEntry],
   )
+  const onDiscardRow = useCallback(
+    (entry: ScoreEntry) => onDiscard(entry.company, entry.role),
+    [onDiscard],
+  )
   const selectedId = popoverState
     ? `${popoverState.entry.company}-${popoverState.entry.role}`
     : selectedEntry
@@ -285,6 +341,7 @@ function DatabaseTable({
       rows={rows}
       onRowClick={onRowClick}
       onOpenReport={onOpenReport}
+      onDiscard={onDiscardRow}
       selectedId={selectedId}
     />
   )

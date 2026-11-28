@@ -9,17 +9,18 @@ import { useWriteGate } from '@/store/dataRoot'
 import { ipc, type DbReportRow } from '@/lib/ipc'
 import {
   Search, FileText, X, ExternalLink, Sparkles, Square,
-  Copy, Check, ArrowUp, ArrowDown,
+  Copy, Check, ArrowUp, ArrowDown, EyeOff, Eye, Trash2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ReportFile, ScoreEntry } from '@/types'
 import { CompanyLogo } from '@/components/shared/CompanyLogo'
-import { Button, Panel, PageHeader, isSecondaryClick, useContextMenu } from '@/components/ui'
+import { Button, Chip, Panel, PageHeader, SectionHeading, isSecondaryClick, useContextMenu, type ContextMenuItemInput } from '@/components/ui'
+import { useDiscardListing } from '@/components/shared/DiscardListingDialog'
+import { livenessKey } from '@/lib/scanHistory'
 import { ReportSlideOver } from './ReportSlideOver'
 import {
   getScoreBand, BAND_DETAILS, type ScoreBand,
-  filterReportRows, sortReportRows,
-  corpusBands as computeCorpusBands, bandCounts as computeBandCounts,
+  filterReportRows, sortReportRows, groupReportRows, type ReportGroupBy,
   buildScoreIndex, matchScore,
   type FixabilityRow,
 } from '@/lib/reportsList'
@@ -61,12 +62,18 @@ interface PositioningReportInfo {
   content: string
 }
 
-// Sort keys for the toolbar's segmented control. `score` sorts by Priority
-// (√(Match × Ease)) — a sort key only, never shown as a number.
+// Sort keys for the toolbar's segmented control. `score` sorts by the mean of
+// Match and Ease (lib/scoreSort) — a sort key only, never shown as a number.
 const SORT_OPTIONS = [
-  { field: 'score' as const,   label: 'Priority' },
+  { field: 'score' as const,   label: 'Score' },
   { field: 'date' as const,    label: 'Date' },
   { field: 'tier' as const,    label: 'Tier' },
+]
+
+// Grouping for the list (the toolbar's right side).
+const GROUP_OPTIONS: ReadonlyArray<{ by: ReportGroupBy; label: string }> = [
+  { by: 'city',    label: 'City' },
+  { by: 'company', label: 'Company' },
 ]
 
 export function ReportsView() {
@@ -90,7 +97,12 @@ export function ReportsView() {
 
   const [reportRows, setReportRows] = useState<DbReportRow[]>([])
   const [query, setQuery] = useState('')
-  const [selectedBands, setSelectedBands] = useState<Set<ScoreBand>>(new Set())
+  // Group the list by city or company (null = one flat list).
+  const [groupBy, setGroupBy] = useState<ReportGroupBy | null>(null)
+  const [showHidden, setShowHidden] = useState(false)
+  const discarded = useDataStore(s => s.discarded)
+  const hidden = useDataStore(s => s.hidden)
+  const discard = useDiscardListing()
   const [selected, setSelected] = useState<ReportFile | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   
@@ -245,38 +257,49 @@ export function ReportsView() {
     [reportRows, scoreIndex],
   )
 
-  const filteredFiles = useMemo(
-    () => sortReportRows(
-      filterReportRows(rowsWithFix, { query, bands: selectedBands }),
-      sortBy, sortOrder,
-    ),
-    [rowsWithFix, query, selectedBands, sortBy, sortOrder],
+  // Hide and Discard act on the listing (the score-history row the report
+  // resolves to, else the report's own company and role), the same keys the
+  // Database uses. Discarded reports never show; hidden ones with Show hidden.
+  const listingOf = (r: DbReportRow & FixabilityRow) => ({
+    company: r.scoreEntry?.company ?? r.company,
+    role: r.scoreEntry?.role ?? r.role,
+  })
+  const marked = (set: Set<string>, r: DbReportRow & FixabilityRow) =>
+    set.has(livenessKey(r.company, r.role)) ||
+    (r.scoreEntry != null && set.has(livenessKey(r.scoreEntry.company, r.scoreEntry.role)))
+  const keptRows = useMemo(
+    () => rowsWithFix.filter(r => !marked(discarded, r)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rowsWithFix, discarded],
+  )
+  const hiddenCount = useMemo(
+    () => keptRows.filter(r => marked(hidden, r)).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [keptRows, hidden],
+  )
+  // Nothing hidden any more: the toggle goes away, so it turns off too.
+  useEffect(() => {
+    if (hiddenCount === 0 && showHidden) setShowHidden(false)
+  }, [hiddenCount, showHidden])
+  const listedRows = useMemo(
+    () => showHidden ? keptRows : keptRows.filter(r => !marked(hidden, r)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [keptRows, hidden, showHidden],
   )
 
-  const toggleBand = (band: ScoreBand) => {
-    const next = new Set(selectedBands)
-    if (next.has(band)) { next.delete(band) } else { next.add(band) }
-    setSelectedBands(next)
-  }
+  const filteredFiles = useMemo(
+    () => sortReportRows(filterReportRows(listedRows, { query }), sortBy, sortOrder),
+    [listedRows, query, sortBy, sortOrder],
+  )
+  const groups = useMemo(
+    () => groupBy ? groupReportRows(filteredFiles, groupBy) : null,
+    [filteredFiles, groupBy],
+  )
 
-  // Verdict bands present anywhere in the corpus — the stable chip set.
-  // T3/T4 listings rarely get a full report, so 'skip'/'blocked' typically
-  // don't appear; computing this from the data keeps the chip row
-  // honest instead of always rendering seven chips, most of which match zero.
-  const corpusBands = useMemo(() => computeCorpusBands(reportRows), [reportRows])
-
-  // Per-band report counts under the active search query but BEFORE the band
-  // selection itself — bands are an OR multi-select, so each chip's count
-  // shows how many reports it would add given the current search. This is the
-  // same facet-count rule the Database filter sidebar uses (count a dimension
-  // with every OTHER active filter applied, but not its own selection).
-  const bandCounts = useMemo(() => computeBandCounts(reportRows, query), [reportRows, query])
-
-  const hasActiveFilters = query.trim() !== '' || selectedBands.size > 0
+  const hasActiveFilters = query.trim() !== ''
 
   const clearFilters = () => {
     setQuery('')
-    setSelectedBands(new Set())
   }
 
   // `/` focuses the search box from anywhere in the view (matching the kbd
@@ -298,13 +321,71 @@ export function ReportsView() {
 
   const selectedScore = selected ? scoreFor(selected) : null
 
+  const renderRow = (report: DbReportRow & FixabilityRow) => {
+    const score = report.scoreEntry ?? scoreFor(report)
+    const url = report.url || score?.url || ''
+    const validUrl = url && /^https?:\/\//i.test(url) ? url : null
+    const listing = listingOf(report)
+    const isHidden = marked(hidden, report)
+    const open = () => setSelected({
+      path: report.path,
+      company: report.company,
+      role: report.role,
+      tier: report.tier,
+      url: report.url ?? '',
+    })
+    // Secondary click: open the report or the posting, then Hide / Unhide
+    // and Discard (the Database row's two, same keys).
+    const menuItems: ContextMenuItemInput[] = [
+      { label: 'Open report', icon: FileText, onSelect: open },
+      validUrl != null && { label: 'Open listing', icon: ExternalLink, onSelect: () => ipc.openExternal(validUrl) },
+      'separator',
+      {
+        label: isHidden ? 'Unhide' : 'Hide',
+        icon: isHidden ? Eye : EyeOff,
+        disabled: !canWrite,
+        title: canWrite ? undefined : readOnlyTitle ?? undefined,
+        onSelect: () => {
+          const store = useDataStore.getState()
+          if (isHidden) {
+            // Unhide every key the report answers to.
+            void store.unhideListing(listing.company, listing.role)
+            if (listing.company !== report.company || listing.role !== report.role) void store.unhideListing(report.company, report.role)
+          } else {
+            void store.hideListing(listing.company, listing.role)
+          }
+        },
+      },
+      {
+        label: 'Discard…',
+        icon: Trash2,
+        tone: 'danger',
+        disabled: !canWrite,
+        title: canWrite ? undefined : readOnlyTitle ?? undefined,
+        onSelect: () => discard.request(listing.company, listing.role),
+      },
+    ]
+    return (
+      <ReportRow
+        key={report.path}
+        report={report}
+        scoreEntry={score}
+        url={validUrl}
+        isSelected={selected?.path === report.path}
+        isHidden={isHidden}
+        onClick={open}
+        onContextMenu={(e) => rowMenu.open(e, menuItems)}
+      />
+    )
+  }
+
   const shownReports = showAllHistory ? positioningReports : positioningReports.slice(0, 6)
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
       <PageHeader
         title="Reports"
-        meta={loaded ? `${filteredFiles.length} of ${reportRows.length}` : '…'}
+        meta={loaded ? `${filteredFiles.length} of ${listedRows.length}` : '…'}
         actions={
           // Generate top 5 spawns the deep-template run: "5 deep, defensible
           // reports beats 8 shallow ones". Live progress on the Activity tab.
@@ -434,7 +515,7 @@ export function ReportsView() {
                       }
                     }}
                     title={field === 'score'
-                      ? 'Rank by √(Match × Ease); blocked and unscored reports last'
+                      ? 'Rank by the average of Match and Ease; blocked and unscored reports last'
                       : undefined}
                     trailing={on
                       ? (sortOrder === 'asc' ? <ArrowUp size={12} aria-hidden /> : <ArrowDown size={12} aria-hidden />)
@@ -449,33 +530,39 @@ export function ReportsView() {
 
           <div className="flex-1" />
 
-          <div className="flex items-center gap-1.5">
-            {/* Verdict filters: only verdicts that actually have reports. T3/T4
-                listings get a short report or none, so Skip / Blocked rarely
-                show. */}
-            {corpusBands.map(band => {
-              const details = BAND_DETAILS[band]
-              const active = selectedBands.has(band)
-              const count = bandCounts[band]
-              // Grey out bands the current search excludes: still clickable,
-              // but selecting it adds nothing right now. Never mute an active one.
-              const muted = count === 0 && !active
-              return (
-                <button
-                  key={band}
-                  onClick={() => toggleBand(band)}
-                  title={`${details.label} · ${count} report${count === 1 ? '' : 's'}`}
-                  className={cn(
-                    'chip chip-md transition-colors duration-150',
-                    active ? 'chip-accent' : 'hover:border-border-strong hover:text-text-1',
-                    muted && 'opacity-40',
-                  )}
-                >
-                  {details.label}
-                  <span className="text-text-4 tabular-nums">{count}</span>
-                </button>
-              )
-            })}
+          {hiddenCount > 0 && (
+            <label className="flex items-center gap-1.5 shrink-0 text-label text-text-3 hover:text-text-2 select-none transition-colors duration-150" title="Reports you hid stay on disk; show them here (dimmed) to unhide one">
+              <input
+                type="checkbox"
+                checked={showHidden}
+                onChange={e => setShowHidden(e.target.checked)}
+                className="w-[13px] h-[13px] accent-accent"
+              />
+              Show hidden ({hiddenCount})
+            </label>
+          )}
+
+          {/* Group the list by city or by company; the active one again
+              returns to the flat list. */}
+          <div className="flex items-center gap-2">
+            <span className="label">Group</span>
+            <div className="flex items-center gap-0.5" role="group" aria-label="Group reports">
+              {GROUP_OPTIONS.map(({ by, label }) => {
+                const on = groupBy === by
+                return (
+                  <Button
+                    key={by}
+                    tone={on ? 'tinted' : 'ghost'}
+                    size="xs"
+                    aria-pressed={on}
+                    onClick={() => setGroupBy(on ? null : by)}
+                    title={on ? 'Show one list' : `Group reports by ${label.toLowerCase()}`}
+                  >
+                    {label}
+                  </Button>
+                )
+              })}
+            </div>
           </div>
         </div>
 
@@ -517,38 +604,31 @@ export function ReportsView() {
             )}
           </div>
         ) : (
-          <div className="card divide-y divide-border-default overflow-hidden shrink-0">
-            {filteredFiles.map(report => {
-              const score = report.scoreEntry ?? scoreFor(report)
-              const url = report.url || score?.url || ''
-              const validUrl = url && /^https?:\/\//i.test(url) ? url : null
-              const open = () => setSelected({
-                path: report.path,
-                company: report.company,
-                role: report.role,
-                tier: report.tier,
-                url: report.url ?? '',
-              })
-              return (
-                <ReportRow
-                  key={report.path}
-                  report={report}
-                  scoreEntry={score}
-                  url={validUrl}
-                  isSelected={selected?.path === report.path}
-                  onClick={open}
-                  // Secondary click: the row's two actions as a menu.
-                  onContextMenu={(e) => rowMenu.open(e, [
-                    { label: 'Open report', icon: FileText, onSelect: open },
-                    validUrl != null && { label: 'Open listing', icon: ExternalLink, onSelect: () => ipc.openExternal(validUrl) },
-                  ])}
-                />
-              )
-            })}
-          </div>
+          groups ? (
+            <div className="flex flex-col gap-5 shrink-0">
+              {groups.map(g => (
+                <section key={g.key || '—'} aria-label={g.label}>
+                  <SectionHeading
+                    title={g.label}
+                    meta={`${g.rows.length} report${g.rows.length === 1 ? '' : 's'}`}
+                    rule={false}
+                    className="px-1"
+                  />
+                  <div className="card divide-y divide-border-default overflow-hidden">
+                    {g.rows.map(renderRow)}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <div className="card divide-y divide-border-default overflow-hidden shrink-0">
+              {filteredFiles.map(renderRow)}
+            </div>
+          )
         )}
       </div>
 
+      {discard.element}
       {rowMenu.element}
 
       {/* Slide-over for opportunity evaluation report */}
@@ -623,6 +703,7 @@ function ReportRow({
   scoreEntry,
   url,
   isSelected,
+  isHidden,
   onClick,
   onContextMenu,
 }: {
@@ -630,6 +711,8 @@ function ReportRow({
   scoreEntry: ScoreEntry | null
   url: string | null
   isSelected: boolean
+  /** Shown only with Show hidden: dimmed, with a Hidden chip. */
+  isHidden: boolean
   onClick: () => void
   onContextMenu: (e: React.MouseEvent) => void
 }) {
@@ -655,12 +738,13 @@ function ReportRow({
         onClick={(e) => { if (isSecondaryClick(e)) onContextMenu(e); else onClick() }}
         className="flex-1 min-w-0 h-14 pl-4 pr-3 flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
       >
-        <CompanyLogo company={report.company} size={28} className="shrink-0" />
-        <span className="flex-1 min-w-0 flex flex-col">
+        <CompanyLogo company={report.company} size={28} className={cn('shrink-0', isHidden && 'opacity-60')} />
+        <span className={cn('flex-1 min-w-0 flex flex-col', isHidden && 'opacity-60')}>
           <span className="text-body font-semibold text-text-1 leading-tight truncate">{report.company}</span>
           <span className="text-label text-text-3 truncate">{report.role}</span>
         </span>
-        <span className="w-[150px] shrink-0 flex items-center justify-end gap-1.5 min-w-0">
+        {isHidden && <Chip tone="muted" pill className="shrink-0">Hidden</Chip>}
+        <span className={cn('w-[150px] shrink-0 flex items-center justify-end gap-1.5 min-w-0', isHidden && 'opacity-60')}>
           <EligibilityChip status={eligibility} reason={red?.reason ?? (amberReasons || null)} compact className="shrink-0" />
           <MatchEase
             match={match}

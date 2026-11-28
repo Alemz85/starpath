@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, KeyboardEvent } from 'react'
 import { Search, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { onAppCommand } from '@/lib/appCommands'
+import { splitTrailingToken, type FilterChip } from '@/lib/filterChips'
 
 const TOKEN_SUGGESTIONS = [
   { token: 'company:',   hint: 'filter by company name' },
@@ -18,11 +19,21 @@ const TOKEN_SUGGESTIONS = [
 ]
 
 interface FilterBarProps {
+  /** The text still being typed. */
   value: string
   onChange: (v: string) => void
+  /** Applied filters, oldest first, shown as chips before the text. */
+  chips: FilterChip[]
+  onRemoveChip: (id: string) => void
+  /** Backspace in an empty box: remove the most recent chip. */
+  onRemoveLastChip: () => void
+  /** A complete token typed in the box (`company:Acme`) becomes a chip. */
+  onCommitToken: (token: string) => void
+  /** The clear button: text and every chip. */
+  onClearAll: () => void
 }
 
-export function FilterBar({ value, onChange }: FilterBarProps) {
+export function FilterBar({ value, onChange, chips, onRemoveChip, onRemoveLastChip, onCommitToken, onClearAll }: FilterBarProps) {
   const [focused, setFocused] = useState(false)
   const [activeIdx, setActiveIdx] = useState(-1)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -30,6 +41,20 @@ export function FilterBar({ value, onChange }: FilterBarProps) {
 
   const isEmpty = value.trim() === ''
   const showSuggestions = focused && isEmpty
+  const hasAnything = !isEmpty || chips.length > 0
+
+  // A token followed by a space (or Enter) leaves the text and becomes a chip.
+  const commitTrailing = (text: string): boolean => {
+    const split = splitTrailingToken(text)
+    if (!split) return false
+    onCommitToken(split.token)
+    onChange(split.rest ? `${split.rest} ` : '')
+    return true
+  }
+  const handleChange = (text: string) => {
+    if (/\s$/.test(text) && commitTrailing(text)) return
+    onChange(text)
+  }
 
   // Reset active index whenever dropdown opens/closes
   useEffect(() => {
@@ -50,8 +75,15 @@ export function FilterBar({ value, onChange }: FilterBarProps) {
 
   const handleKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') {
-      onChange('')
-      inputRef.current?.blur()
+      if (value) onChange('')
+      else inputRef.current?.blur()
+      return
+    }
+
+    // Backspace with nothing typed (caret at the start) removes the last chip.
+    if (e.key === 'Backspace' && value === '' && chips.length > 0) {
+      e.preventDefault()
+      onRemoveLastChip()
       return
     }
 
@@ -73,6 +105,8 @@ export function FilterBar({ value, onChange }: FilterBarProps) {
         return
       }
     }
+
+    if (e.key === 'Enter' && commitTrailing(value)) e.preventDefault()
   }
 
   // Global "/" shortcut: focus the search box from anywhere in the
@@ -100,6 +134,53 @@ export function FilterBar({ value, onChange }: FilterBarProps) {
 
   return (
     <div className="relative w-full">
+      {/* The box: the applied filters as chips, then the text. Styled as an
+          input (focus ring on the whole box); clicking anywhere focuses the
+          text field. */}
+      <div
+        onMouseDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); inputRef.current?.focus() } }}
+        className={clsx(
+          'h-9 w-full flex items-center gap-1 pl-9 pr-9 rounded-md border bg-bg-base cursor-text',
+          'transition-[border-color,box-shadow] duration-150',
+          focused ? 'border-accent/60 ring-[3px] ring-accent/15' : 'border-border-default',
+        )}
+      >
+        {chips.length > 0 && (
+          <div className="flex items-center gap-1 min-w-0 shrink overflow-x-auto no-scrollbar" role="list" aria-label="Applied filters">
+            {chips.map(chip => (
+              <span key={chip.id} role="listitem" className="chip chip-accent shrink-0 max-w-[220px] pr-0.5">
+                <span className="truncate" title={chip.label}>{chip.label}</span>
+                <button
+                  type="button"
+                  onMouseDown={e => { e.preventDefault(); onRemoveChip(chip.id) }}
+                  className="inline-flex items-center justify-center w-4 h-4 rounded-full text-current opacity-70 hover:opacity-100 hover:bg-accent/15 transition-[opacity,background-color] duration-150"
+                  aria-label={`Remove filter ${chip.label}`}
+                  tabIndex={-1}
+                >
+                  <X size={11} aria-hidden />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <input
+          ref={inputRef}
+          type="text"
+          value={value}
+          onChange={e => handleChange(e.target.value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setTimeout(() => setFocused(false), 150)}
+          onKeyDown={handleKey}
+          placeholder={chips.length > 0 ? 'Add a filter…' : 'Search listings or type a token filter…'}
+          aria-label="Search and filter listings"
+          aria-expanded={showSuggestions}
+          aria-haspopup="listbox"
+          aria-activedescendant={activeIdx >= 0 ? `token-suggestion-${activeIdx}` : undefined}
+          role="combobox"
+          className="flex-1 min-w-[120px] h-full bg-transparent text-body text-text-1 placeholder:text-text-4 outline-none"
+          spellCheck={false}
+        />
+      </div>
       <Search
         size={14}
         className={clsx(
@@ -108,35 +189,19 @@ export function FilterBar({ value, onChange }: FilterBarProps) {
         )}
         aria-hidden
       />
-      <input
-        ref={inputRef}
-        type="text"
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setTimeout(() => setFocused(false), 150)}
-        onKeyDown={handleKey}
-        placeholder="Search listings or type a token filter…"
-        aria-label="Search and filter listings"
-        aria-expanded={showSuggestions}
-        aria-haspopup="listbox"
-        aria-activedescendant={activeIdx >= 0 ? `token-suggestion-${activeIdx}` : undefined}
-        role="combobox"
-        className="input h-9 rounded-md pl-9 pr-9 text-[13.5px]"
-        spellCheck={false}
-      />
       <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center">
-        {!isEmpty && (
+        {hasAnything && (
           <button
             type="button"
-            onMouseDown={e => { e.preventDefault(); onChange('') }}
+            onMouseDown={e => { e.preventDefault(); onClearAll() }}
             className="inline-flex items-center justify-center w-5 h-5 rounded text-text-4 hover:text-text-2 hover:bg-bg-elevated transition-colors duration-150"
-            aria-label="Clear search"
+            aria-label="Clear search and filters"
+            title="Clear search and filters"
           >
             <X size={13} aria-hidden />
           </button>
         )}
-        {isEmpty && <kbd className="kbd pointer-events-none">/</kbd>}
+        {!hasAnything && <kbd className="kbd pointer-events-none">/</kbd>}
       </div>
 
       {showSuggestions && (
