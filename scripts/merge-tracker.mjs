@@ -10,7 +10,11 @@
  *
  * The score column is a v2 "M8.3 E5.6" cell (legacy "7.4/10" still accepted).
  *
- * Dedup: company normalized + role fuzzy match + report number match
+ * Dedup: an addition updates a row only when it is the SAME listing
+ * (lib/scouting-identity.mjs, as in merge-scouting): same posting URL / id
+ * (report header **URL:**, else data/score-history.tsv), else same company and
+ * row number, else same company + role (boilerplate dropped) + city. A similar
+ * title, or a report number alone, adds a new row and warns instead.
  * If duplicate with a higher Priority (sqrt(match × ease) for v2 cells, the
  * legacy number for legacy cells; v2 beats legacy on a tie) → update in-place,
  * update report link
@@ -39,8 +43,6 @@ import { execFileSync } from 'child_process';
 import {
   companyKey,
   normalizeRoleForIndex,
-  roleFuzzyMatch,
-  extractReportNum,
   compareScoreCells,
   describeReEval,
   parseAppRow,
@@ -50,6 +52,8 @@ import { acquireLockSync, lockPathFor } from './lib/dir-lock.mjs';
 import { writeFileAtomic } from './lib/write-file-atomic.mjs';
 import { isReserved, pickEntryNum, releaseNum } from './lib/report-nums.mjs';
 import { appendLedger, ledgerPathFor } from './lib/status-ledger.mjs';
+import { resolveIdentity, findSameListing } from './lib/scouting-identity.mjs';
+import { identityReader } from './lib/listing-identity-io.mjs';
 
 const CAREER_OPS = process.env.CAREER_OPS_ROOT || dirname(dirname(fileURLToPath(import.meta.url)));
 // Support both layouts: data/applications.md (boilerplate) and applications.md (original)
@@ -109,6 +113,7 @@ for (const line of appLines) {
 }
 
 console.log(`📊 Existing: ${existingApps.length} entries, max #${maxNum}`);
+const ids = identityReader(CAREER_OPS);
 
 // Read tracker additions
 if (!existsSync(ADDITIONS_DIR)) {
@@ -144,33 +149,16 @@ for (const file of tsvFiles) {
   if (!addition) { skipped++; continue; }
   mergedNums.push(addition.num);
 
-  // Check for duplicate by:
-  // 1. Exact report number match
-  // 2. Company + role fuzzy match
-  const reportNum = extractReportNum(addition.report);
-  let duplicate = null;
-
-  if (reportNum) {
-    // Check if this report number already exists
-    duplicate = existingApps.find(app => {
-      const existingReportNum = extractReportNum(app.report);
-      return existingReportNum === reportNum;
-    });
-  }
-
-  if (!duplicate) {
-    // Exact entry number match
-    duplicate = existingApps.find(app => app.num === addition.num);
-  }
-
-  if (!duplicate) {
-    // Company + role fuzzy match
-    const normCompany = companyKey(addition.company);
-    duplicate = existingApps.find(app => {
-      if (companyKey(app.company) !== normCompany) return false;
-      return roleFuzzyMatch(addition.role, app.role);
-    });
-  }
+  // Update a row only when this is the SAME listing (lib/scouting-identity.mjs,
+  // shared with merge-scouting): same posting URL / id, else same company + row
+  // number, else (no URL on a side) same company + role + city. A report or
+  // entry number alone, or a similar title, never picks a row: that once
+  // overwrote a different application's company, role and report.
+  const path = ids.reportPath(addition.report);
+  const additionIdentity = resolveIdentity(addition, { report: ids.reportHeader(addition.report), history: ids.history });
+  const candidates = existingApps.map((app) => ({ num: app.num, company: app.company, role: app.role, date: app.date, identity: ids.identityOf(app, path), entry: app }));
+  const found = findSameListing({ ...addition, identity: additionIdentity }, candidates);
+  const duplicate = found.row ? found.row.entry : null;
 
   if (duplicate) {
     const better = compareScoreCells(addition.score, duplicate.score) > 0;
@@ -182,6 +170,8 @@ for (const file of tsvFiles) {
       if (lineIdx >= 0) {
         const updatedLine = `| ${duplicate.num} | ${addition.date} | ${addition.company} | ${addition.role} | ${addition.score} | ${duplicate.status} | ${duplicate.pdf} | ${addition.deadline || duplicate.deadline || 'n/d'} | ${addition.report} | Re-eval ${addition.date} ${change}. ${addition.notes} |`;
         appLines[lineIdx] = updatedLine;
+        Object.assign(duplicate, parseAppRow(updatedLine) ?? {}, { raw: updatedLine }); // later additions see the new row
+        ids.setIdentity(duplicate, additionIdentity);
         updated++;
         appendDedupIndex(addition.company, addition.role, addition.date);
       }
@@ -199,6 +189,15 @@ for (const file of tsvFiles) {
     newLines.push(newLine);
     added++;
     console.log(`➕ Add #${entryNum}: ${addition.company} — ${addition.role} (${addition.score})`);
+    for (const c of found.conflicts) {
+      const other = c.row.entry;
+      const prefix = c.verdict === 'ambiguous' ? '⚠️  Possible duplicate' : 'ℹ️  Kept apart';
+      console.warn(`${prefix}: new #${entryNum} ${addition.company} — ${addition.role} (${addition.date}) vs existing #${other.num} ${other.company} — ${other.role} (${other.date}): ${c.reason}.` +
+        (c.verdict === 'ambiguous' ? ' Added as its own row; if they are one listing, run node scripts/dedup-tracker.mjs.' : ''));
+    }
+    // Later additions in this run can match the new row too.
+    const added_ = parseAppRow(newLine);
+    if (added_) { existingApps.push(added_); ids.setIdentity(added_, additionIdentity); }
     origins.push({
       num: entryNum, date: addition.date, company: addition.company, role: addition.role,
       from: '', to: addition.status, stage: '', source: 'merge-tracker', note: '', logged_at: new Date().toISOString(),

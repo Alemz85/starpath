@@ -316,6 +316,39 @@ test('merge-tracker: higher Priority replaces (with a M/E re-eval note), lower i
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('merge-tracker: a shared report or entry number never overwrites another company\'s application', () => {
+  const root = makeRoot();
+  try {
+    appsWith(root, '| 7 | 2026-06-01 | Nimbus Robotics | Strategy Analyst | M6 E5 | Applied | ✅ | n/d | [#7](reports/tier-2/N.md) | orig |');
+    addTracker(root, '7-contoso.tsv', '7', '2026-06-22', 'Contoso Labs', 'Data Analyst', 'Evaluated', 'M9 E8', '❌', 'n/d', '[#7](reports/tier-1/C.md)', 'other company');
+    const { code, out } = run('merge-tracker.mjs', [], root);
+    assert.equal(code, 0, out);
+    const apps = appRows(root);
+    assert.equal(apps.length, 2);
+    const nimbus = apps.find((a) => a.company === 'Nimbus Robotics');
+    assert.equal(nimbus.num, 7);
+    assert.equal(nimbus.score, 'M6 E5');
+    assert.equal(nimbus.status, 'Applied');
+    assert.ok(apps.find((a) => a.company === 'Contoso Labs' && a.num !== 7));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('merge-tracker: the same title in another city (different posting URL) gets its own row', () => {
+  const root = makeRoot();
+  try {
+    writeFileSync(join(root, 'reports/tier-2/Nimbus Lyon.md'), '# Nimbus\n\n**Date:** 2026-06-01\n**URL:** https://jobs.lever.co/nimbus/aaaa1111-0000-0000-0000-000000000001\n**Location:** Lyon, France\n');
+    writeFileSync(join(root, 'reports/tier-1/Nimbus Porto.md'), '# Nimbus\n\n**Date:** 2026-06-22\n**URL:** https://jobs.lever.co/nimbus/bbbb2222-0000-0000-0000-000000000002\n**Location:** Porto, Portugal\n');
+    appsWith(root, '| 1 | 2026-06-01 | Nimbus Robotics | Strategy Analyst | M6 E5 | Applied | ✅ | n/d | [#1](reports/tier-2/Nimbus%20Lyon.md) | Lyon |');
+    addTracker(root, '9-nimbus.tsv', '9', '2026-06-22', 'Nimbus Robotics', 'Strategy Analyst', 'Evaluated', 'M9 E8', '❌', 'n/d', '[#9](reports/tier-1/Nimbus%20Porto.md)', 'Porto');
+    const { code, out } = run('merge-tracker.mjs', [], root);
+    assert.equal(code, 0, out);
+    const apps = appRows(root);
+    assert.equal(apps.length, 2, out);
+    assert.equal(apps.find((a) => a.num === 1).score, 'M6 E5');
+    assert.match(out, /Kept apart/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('dedup-tracker: keeps the highest-Priority duplicate and the most advanced status', () => {
   const root = makeRoot();
   try {

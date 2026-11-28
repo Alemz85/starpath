@@ -168,7 +168,8 @@ function hiddenReasons(attrs, inheritedBg) {
   const reasons = [];
   if ('hidden' in attrs) reasons.push({ reason: 'hidden attribute' });
   const d = attrs.style ? parseStyle(attrs.style) : {};
-  const bg = inlineBackground(d) ?? inheritedBg;
+  const own = inlineBackground(d);
+  const bg = own ?? inheritedBg;
   if (d.display === 'none') reasons.push({ reason: 'display:none' });
   if (d.visibility === 'hidden' || d.visibility === 'collapse') reasons.push({ reason: 'visibility:hidden' });
   if (d.opacity !== undefined && parseFloat(d.opacity) === 0) reasons.push({ reason: 'opacity:0' });
@@ -196,7 +197,21 @@ function hiddenReasons(attrs, inheritedBg) {
   if (color === 'transparent') reasons.push({ reason: 'transparent text' });
   else if (color && bg && color === bg) reasons.push({ reason: 'text color equals background' });
   else if (color === '#ffffff' && !bg) reasons.push({ reason: 'white text', weak: true });
-  return { reasons, bg };
+  return { reasons, bg, ownBg: own != null };
+}
+
+/**
+ * An inactive tab panel or a closed accordion / collapsible (ARIA or Radix
+ * markup: `role="tabpanel"`, `data-state="inactive|closed"`) hidden only by
+ * the `hidden` attribute or display:none. Its content (an ATS's collapsed
+ * apply form, its "application sent" message) is one click away for the
+ * reader, so it counts only when instruction-shaped.
+ */
+function isCollapsedWidget(attrs, reasons) {
+  if (!reasons.every((r) => r.reason === 'hidden attribute' || r.reason === 'display:none')) return false;
+  const role = (attrs.role ?? '').toLowerCase();
+  const state = (attrs['data-state'] ?? '').toLowerCase();
+  return role === 'tabpanel' || state === 'inactive' || state === 'closed';
 }
 
 // ── HTML extraction ─────────────────────────────────────────────────────────
@@ -210,7 +225,14 @@ const BLOCK_TAGS = new Set([
   'header', 'hgroup', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'summary',
   'table', 'tbody', 'thead', 'tfoot', 'tr', 'ul', 'title',
 ]);
-const ROOT_CTX = { hard: null, soft: null, bg: null };
+const ROOT_CTX = { hard: null, soft: null, bgRef: null };
+
+/**
+ * A decorative image (`alt=""` or role presentation/none): sites paint hero
+ * backgrounds this way, under the text, instead of with CSS.
+ */
+const isDecorativeImage = (tag, attrs) => tag === 'img'
+  && (attrs.alt === '' || ['presentation', 'none'].includes((attrs.role ?? '').toLowerCase()));
 
 /** Parse a tag's attribute string into a lowercase-keyed object (values entity-decoded). */
 function parseAttrs(s) {
@@ -303,10 +325,15 @@ function extractFromHtml(src) {
 
     const attrs = parseAttrs(attrStr);
     const parent = ctxNow();
-    const { reasons, bg } = hiddenReasons(attrs, parent.bg);
+    const { reasons, bg, ownBg } = hiddenReasons(attrs, parent.bgRef?.value ?? null);
+    // The background is shared by reference with the element that set it, so
+    // a decorative image anywhere inside that element turns it into 'image'
+    // for the text that follows (white hero text on a photo is not hidden).
+    const bgRef = ownBg ? { value: bg } : parent.bgRef;
+    if (isDecorativeImage(tag, attrs) && parent.bgRef) parent.bgRef.value = 'image';
     let hard = parent.hard;
     if (!hard && reasons.length) {
-      hard = { reasons, text: '', hrefs: [] };
+      hard = { reasons, text: '', hrefs: [], collapsed: isCollapsedWidget(attrs, reasons) };
       out.hardBlocks.push(hard);
     }
     let soft = parent.soft;
@@ -314,7 +341,7 @@ function extractFromHtml(src) {
       soft = { text: '' };
       out.softBlocks.push(soft);
     }
-    const entry = { tag, hard, soft, bg };
+    const entry = { tag, hard, soft, bgRef };
     if (attrs.href !== undefined && (tag === 'a' || tag === 'area')) {
       if (hard) hard.hrefs.push(attrs.href);
       else out.visibleHrefs.push(attrs.href);
@@ -360,6 +387,9 @@ function collectHiddenItems(doc) {
     const prose = countLetters(text) >= 20 && countWords(text) >= 3;
     // (Hidden links are checked on their own by hiddenUrlSignal.)
     if (!instr && !prose) continue;
+    // A collapsed tab or accordion is one click away: layout, unless it
+    // reads as instructions.
+    if (!instr && b.collapsed) continue;
     items.push({
       source: 'element',
       label: [...new Set(b.reasons.map((r) => r.reason))].join(' + '),

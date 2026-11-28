@@ -299,3 +299,12 @@ test('parseScoreHistory reads a pre-rename `want` column as match', () => {
   const [r] = parseScoreHistory(`${header}\n${row}\n`)
   assert.equal(r.match, 8.5)
 })
+
+test('primaryArchetype: first part of a compound tag; profile spelling when only a parenthetical differs', async () => {
+  const { primaryArchetype } = await import('./targeting-core.mjs')
+  assert.equal(primaryArchetype('Ops Analyst + Graduate Programme'), 'Ops Analyst')
+  assert.equal(primaryArchetype('Ops  Analyst/Strategy'), 'Ops Analyst / Strategy')
+  assert.equal(primaryArchetype(''), 'Unknown')
+  assert.equal(primaryArchetype('Strategy Consulting + Ops', ['Strategy Consulting (boutiques)']), 'Strategy Consulting (boutiques)')
+  assert.equal(primaryArchetype('Strategy', ['Strategy Consulting (boutiques)']), 'Strategy')
+})

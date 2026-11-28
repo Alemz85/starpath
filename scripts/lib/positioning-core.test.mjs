@@ -430,3 +430,19 @@ test('positioningIntel output carries no v1 fields', () => {
   const text = JSON.stringify(intel)
   assert.doesNotMatch(text, /ease_of_entry|strategic_fit|sales_trap|current_fit|aspirational_fit/)
 })
+
+// ─── compound archetype tags ──────────────────────────────────────────────────
+
+test('positioningIntel: a compound "A + B" tag counts toward A; a label missing the profile\'s parenthetical folds in', () => {
+  const rows = parse(
+    { archetype: 'Pricing Analyst' },
+    { archetype: 'Pricing Analyst + Graduate Programme' },
+    { archetype: 'Pricing Analyst (consumer goods)' },
+  )
+  // Without the profile's names: "Pricing Analyst" has 2 rows (plain + compound), below minRoles 3.
+  assert.equal(positioningIntel(rows).fingerprints.length, 0)
+  const out = positioningIntel(rows, { archetypes: ['Pricing Analyst (consumer goods)'] })
+  assert.equal(out.fingerprints.length, 1)
+  assert.equal(out.fingerprints[0].archetype, 'Pricing Analyst (consumer goods)')
+  assert.equal(out.fingerprints[0].count, 3)
+})

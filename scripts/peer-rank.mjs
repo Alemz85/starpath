@@ -67,7 +67,7 @@ import { existsSync } from 'fs'
 import { resolve } from 'path'
 import { GATES, confidenceTier } from './lib/scoring-stats.mjs'
 import {
-  parseScoreHistory, isScored, normalizeArchetype, DIMENSIONS,
+  parseScoreHistory, isScored, primaryArchetype, DIMENSIONS,
 } from './lib/targeting-core.mjs'
 import {
   computePriority, rollupMatch, rollupEase, MATCH_DIMS, EASE_DIMS,
@@ -88,7 +88,7 @@ function scoreOf(v) {
 }
 
 function primarySegment(archetype) {
-  return normalizeArchetype(archetype ?? '').split(' + ')[0].trim()
+  return primaryArchetype(archetype ?? '')
 }
 
 /** Normalize the v2 input. @returns {{ match, ease, priority, dims, blocked, scoreSource }} */

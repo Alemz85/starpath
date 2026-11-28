@@ -54,20 +54,22 @@ const SCORE_HISTORY_FILE = argVal('--score-history') || join(CAREER_OPS, 'data/s
 const PROFILE_FILE = argVal('--profile') || join(CAREER_OPS, 'user/profile.yml');
 
 function loadProfile(path) {
-  if (!path || !existsSync(path)) return { weights: undefined, calibration: {} };
+  if (!path || !existsSync(path)) return { weights: undefined, calibration: {}, archetypes: [] };
   try {
     const doc = yaml.load(readFileSync(path, 'utf-8')) || {};
     const scoring = doc.scoring || {};
     const calibration = { ...(doc.calibration || {}) };
     const dream = doc?.target_roles?.dream_companies ?? doc?.profile?.dream_companies ?? null;
     if (dream && !calibration.dream_companies) calibration.dream_companies = dream;
+    const archetypes = (doc?.target_roles?.archetypes ?? doc?.archetypes ?? []).map(a => (typeof a === 'string' ? a : a?.name)).filter(Boolean);
     return {
       weights: { match: scoring.match ?? scoring.match_weights ?? scoring.want_weights, ease: scoring.ease ?? scoring.ease_weights },
       calibration,
+      archetypes,
     };
   } catch (e) {
     process.stderr.write(`Could not parse ${path}: ${e.message}\n`);
-    return { weights: undefined, calibration: {} };
+    return { weights: undefined, calibration: {}, archetypes: [] };
   }
 }
 
@@ -205,8 +207,8 @@ function printSummary(result) {
 
 // --- Run ---
 const tsv = existsSync(SCORE_HISTORY_FILE) ? readFileSync(SCORE_HISTORY_FILE, 'utf-8') : '';
-const { weights, calibration } = loadProfile(PROFILE_FILE);
-const result = positioningIntel(parseScoreHistory(tsv), { minRoles: MIN_ROLES, weights, calibration });
+const { weights, calibration, archetypes } = loadProfile(PROFILE_FILE);
+const result = positioningIntel(parseScoreHistory(tsv), { minRoles: MIN_ROLES, weights, calibration, archetypes });
 
 if (summaryMode) {
   printSummary(result);

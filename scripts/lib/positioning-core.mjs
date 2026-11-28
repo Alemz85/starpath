@@ -47,6 +47,7 @@ import {
   scoredRows,
   isScored,
   isBlocked,
+  primaryArchetype,
 } from './targeting-core.mjs'
 import {
   rollupMatch,
@@ -497,7 +498,10 @@ export function easeCanary(fingerprints) {
  *   opts.calibration  user/profile.yml calibration (dream_companies, for the
  *                     per-listing replay)
  */
-export function positioningIntel(rows, { minRoles = 3, weights, calibration } = {}) {
+export function positioningIntel(rows, { minRoles = 3, weights, calibration, archetypes = [] } = {}) {
+  // Compound tags count toward their primary archetype (targeting-core
+  // primaryArchetype), so a listing tagged "A + B" still shapes A's fingerprint.
+  rows = (rows || []).map(r => ({ ...r, archetype: primaryArchetype(r.archetype, archetypes) }))
   if (!rows || rows.length === 0) {
     return { error: 'No scouting evaluations found in score-history.tsv.' }
   }
