@@ -131,11 +131,9 @@ export function companyLogoUrl(company: string): string {
     'Stripe':     'stripe.com',
     'Revolut':    'revolut.com',
     'N26':        'n26.com',
-    'Factorial':  'factorialhr.com',
     'EY':         'ey.com',
     'Adyen':      'adyen.com',
     'HelloFresh': 'hellofresh.com',
-    'SumUp':      'sumup.com',
   }
   const domain = domainMap[company] ?? `${slugify(company)}.com`
   return `https://logo.clearbit.com/${domain}`
