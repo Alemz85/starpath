@@ -165,6 +165,14 @@ test('Match: interns ignore the salary hygiene term and its veto', () => {
   assert.deepEqual(w.vetoes, ['hygiene'])
 })
 
+test('Match: pay policy weights the salary term and gates its veto (mirrors score-bands.mjs)', () => {
+  const dims = { ...motiv(8, 8, 8, 8), best_cities: 6, salary_adj_city: 1, work_life_balance: 6 }
+  const half = computeMatch(dims, { is_intern: true, pay: { salary_weight: 0.5, salary_veto: false } })
+  assert.equal(half.hygiene.salary_adj_city, -0.6)
+  assert.equal(half.score, 7.4)
+  assert.deepEqual(half.vetoes, [])
+})
+
 test('Match: dream floor lifts to 8.0, vetoes still win over it', () => {
   const low = { ...motiv(6, 6, 6, 6), best_cities: 6, salary_adj_city: 6, work_life_balance: 6 }
   assert.equal(computeMatch(low, { dream: true }).score, 8)

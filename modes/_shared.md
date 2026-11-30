@@ -264,11 +264,11 @@ Read the candidate's `work_authorisation` from `user/profile.yml` → `eligibili
 ```
 M         = weighted mean of the 4 motivators (user/profile.yml → scoring.match_weights; default equal)
 penalty   = −0.30 per motivator scoring ≤ 2
-H         = h(City) + h(Salary Adj)* + h(WLB)      * salary term is 0 for interns
+H         = h(City) + s·h(Salary Adj) + h(WLB)     s = salary_weight for the role type (default 1; interns 0)
 h(x)      = +0.25 (x ≥ 8) · 0 (5–7) · −0.40 (4) · −0.80 (3) · −1.20 (< 3)
 P         = +0.25 for a lower-tier dream company (preference), else 0
 Match      = clamp(M − penalty + H + P, 1, 10); dream floor 8.0
-vetoes    : any hygiene factor < 3 (salary ignored for interns) → Match ≤ 5.0
+vetoes    : any hygiene factor < 3 (salary only when salary_veto) → Match ≤ 5.0
             Role content ≤ 3                                     → Match ≤ 6.0
 ```
 
@@ -298,9 +298,11 @@ The math is encoded in `scripts/score-listing.mjs` (and `scripts/lib/score-bands
 
 WebSearch `{company} benefits {city} site:glassdoor.com OR site:levels.fyi` if the posting doesn't surface enough to judge. Apply in 0.1 steps mid-bucket; when it moves the score, say why in plain words in the Comp section (*"generous leave and two office days a week"*).
 
-**Internships** — pass `is_intern: true`; the script halves the city baseline (shared housing assumed) unless the JD states company-provided housing, and the salary hygiene term drops out of Match (stipends are not salaries).
+**Internships** — pass `is_intern: true`; the script halves the city baseline (shared housing assumed) unless the JD states company-provided housing.
 
-**Poverty-wage discard:** if the script returns `score: 1` (savings < −€400/mo), `modes/pipeline.md` § Step 2c discards the listing before scoring.
+**Pay policy by role type** (`user/profile.yml` → `scoring.pay_by_role_type`, keys `internship` and `full_time`; the script reads it, `is_intern` picks the key). Each sets `poverty_wage` (`discard` or `score`), `salary_weight` (0–1, multiplies the salary hygiene term) and `salary_veto` (whether salary < 3 caps Match at 5.0). Defaults: full-time `discard`, weight 1, veto on; internship `discard`, weight 0, veto off (a stipend is neutral in Match). The script returns the resolved policy as `pay`.
+
+**Poverty-wage discard:** a disclosed wage whose savings base score is 1 (savings < −€400/mo) is a poverty wage. Only when its role type's policy is `discard` does `modes/pipeline.md` § Step 2c drop it before scoring: the script's `pay.poverty_discard` says so (`--salary-only` gives it without judgment scores). With `score`, the listing is scored and its pay counts through `salary_weight`.
 
 #### Comp cache (`data/comp-cache.tsv`)
 

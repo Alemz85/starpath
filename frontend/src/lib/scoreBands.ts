@@ -208,6 +208,12 @@ export type MatchDims = Record<MotivatorKey, number> & Partial<Record<HygieneKey
 
 export interface MatchOptions {
   is_intern?: boolean
+  /**
+   * Pay policy for the role type (scripts/lib/score-bands.mjs › resolvePayPolicy,
+   * profile.yml → scoring.pay_by_role_type). Absent → the is_intern default:
+   * internship weight 0 / no salary veto, full-time weight 1 / veto.
+   */
+  pay?: { salary_weight?: number; salary_veto?: boolean }
   /** company ∈ calibration.dream_companies → Match floored at 8.0. */
   dream?: boolean
   weights?: Partial<Record<MotivatorKey, number>>
@@ -235,12 +241,15 @@ export function computeMatch(d: MatchDims, opts: MatchOptions = {}): MatchBreakd
   const M = den > 0 ? num / den : 0
   const penalty = MOTIVATOR_BOTTOM_PENALTY * bottom
 
+  const pw = opts.pay?.salary_weight
+  const salaryWeight = pw != null && Number.isFinite(pw) && pw >= 0 && pw <= 1 ? pw : opts.is_intern ? 0 : 1
+  const salaryVeto = typeof opts.pay?.salary_veto === 'boolean' ? opts.pay.salary_veto : !opts.is_intern
+
   const hyg: Record<HygieneKey, number> = { best_cities: 0, salary_adj_city: 0, work_life_balance: 0 }
   for (const k of HYGIENE_DIMS) {
     const x = d[k]
     if (x == null || !Number.isFinite(x)) continue
-    if (k === 'salary_adj_city' && opts.is_intern) continue // stipends are not salaries
-    hyg[k] = hygieneDelta(x)
+    hyg[k] = k === 'salary_adj_city' ? round2(salaryWeight * hygieneDelta(x)) || 0 : hygieneDelta(x)
   }
   const H = hyg.best_cities + hyg.salary_adj_city + hyg.work_life_balance
 
@@ -252,7 +261,7 @@ export function computeMatch(d: MatchDims, opts: MatchOptions = {}): MatchBreakd
   }
   const vetoes: MatchBreakdown['vetoes'] = []
   const hygieneVeto = HYGIENE_DIMS.some(k => {
-    if (k === 'salary_adj_city' && opts.is_intern) return false
+    if (k === 'salary_adj_city' && !salaryVeto) return false
     const x = d[k]
     return x != null && Number.isFinite(x) && x < HYGIENE_VETO_AT
   })

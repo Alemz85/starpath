@@ -93,6 +93,7 @@ function replay(dims, status, amberCount, context) {
   const match = rollupMatch(dims, {
     weights: context?.weights?.match,
     is_intern: context?.is_intern === true,
+    pay: context?.pay,
     dream: context?.dream === true,
     preference: context?.preference ?? 0,
   })
@@ -429,7 +430,8 @@ export function sensitivity({ dims, eligibility, context, drop = 1 }) {
  *   dims         final dimension values (calibrated, competition incl. the
  *                referral bonus, salary_adj_city computed); null when blocked
  *   eligibility  evaluateEligibility() result
- *   context      { is_intern, dream, preference, weights: { match, ease } }
+ *   context      { is_intern, pay, dream, preference, weights: { match, ease } }
+ *                pay = resolvePayPolicy() (salary_weight, salary_veto); absent → the is_intern default
  *
  * Returns { verdict, bindingConstraints, drivers, levers, sensitivity,
  *           headline, holdingItBack, closestLever, whyThisScore }

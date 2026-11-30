@@ -768,6 +768,42 @@ for (const fixture of FIXTURES) {
   }
 }
 
+// Pay policy by role type (scoring.pay_by_role_type): a €600/mo internship in a
+// high-cost city is a poverty wage. With the internship policy at `score` it is
+// scored, not discarded, and its pay drags Match at half weight; a full-time
+// role with the same −€900 gap is still discarded under the same profile.
+{
+  const PAY_SCORE_INTERNS = { pay_by_role_type: { internship: { poverty_wage: 'score', salary_weight: 0.5 } } };
+  const intern = {
+    company: 'Nimbus Robotics', role_archetype: 'Strategy Intern', city: 'Lyon', country: 'FR',
+    comp: { base: 7200 },   // €600/mo gross
+    tax_override: { rate: 0, source: 'fixture' },
+    col_override: { baseline_eur: 3000, source: 'fixture' },   // intern: half → €1,500
+    is_intern: true,
+  };
+  const fullTime = { ...intern, role_archetype: 'Strategy Analyst', comp: { base: 25200 }, is_intern: false };   // €2,100 − €3,000 = −€900
+  const cases = [
+    ['intern, policy score → kept', { ...intern, scoring_weights: PAY_SCORE_INTERNS }, false],
+    ['intern, default policy → discarded (old behaviour)', { ...intern, scoring_weights: {} }, true],
+    ['full-time, same gap, interns set to score → still discarded', { ...fullTime, scoring_weights: PAY_SCORE_INTERNS }, true],
+  ];
+  for (const [label, input, discard] of cases) {
+    try {
+      const r = await scoreListing({ today: FX_TODAY, ...input }, { salaryOnly: true });
+      if (r.salary_adj_for_city?.computed?.savings === -900 && r.pay?.is_poverty_wage === true && r.pay.poverty_discard === discard) pass(`--salary-only poverty wage: ${label}`);
+      else fail(`--salary-only poverty wage: ${label} — got savings ${r.salary_adj_for_city?.computed?.savings}, pay ${JSON.stringify(r.pay ?? r)}`);
+    } catch (e) { fail(`--salary-only poverty wage: ${label} — threw: ${e.message}`); }
+  }
+  try {
+    const r = await scoreListing(fx({ ...intern, scoring_weights: PAY_SCORE_INTERNS, eligibility_facts: FX_INTERN_FACTS, judgment_scores: JS() }));
+    // M 7, salary 1 → h −1.20 × 0.5 = −0.60, no salary veto → 6.40
+    const ok = r.salary_adj_for_city?.score === 1 && r.match?.hygiene?.salary_adj_city === -0.6
+      && r.match.vetoes.length === 0 && r.match.score === 6.4 && r.pay?.poverty_discard === false && r.verdict === 'skip';
+    if (ok) pass('Scored poverty-wage internship: salary drags Match at weight 0.5, no veto');
+    else fail(`Scored poverty-wage internship — got salary ${r.salary_adj_for_city?.score}, term ${r.match?.hygiene?.salary_adj_city}, match ${r.match?.score}, vetoes ${r.match?.vetoes?.length}, verdict ${r.verdict}`);
+  } catch (e) { fail(`Scored poverty-wage internship — threw: ${e.message}`); }
+}
+
 // --eligibility-only returns just the gate, with no comp / scores needed.
 try {
   const r = await scoreListing(

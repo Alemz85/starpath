@@ -110,6 +110,17 @@ location:
 # scoring:
 #   match_weights: { growth_mobility: 1, optionality_exit: 1, brand_value: 1, role_content: 1 }
 #   ease_weights: { skills_match: 0.35, experience_bar: 0.35, competition: 0.30 }
+#   pay_by_role_type:            # how pay counts, per role type (defaults shown)
+#     full_time:                 # full-time and graduate roles
+#       poverty_wage: discard    # discard | score: a disclosed wage that leaves you
+#                                # over €400/month short after living costs is
+#                                # dropped before scoring, or scored like any pay
+#       salary_weight: 1         # 0–1, multiplies the salary term in Match
+#       salary_veto: true        # salary < 3 caps Match at 5.0
+#     internship:                # is_intern listings
+#       poverty_wage: discard    # set `score` where low stipends are the norm and an
+#       salary_weight: 0         # internship is a door to a paid graduate role, e.g.
+#       salary_veto: false       # { poverty_wage: score, salary_weight: 0.5 }
 
 # ── Calibration (optional — applied by scripts/score-listing.mjs) ───────────
 # calibration:

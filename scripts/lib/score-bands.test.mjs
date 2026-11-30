@@ -19,6 +19,9 @@ import {
   hygieneTerm,
   rollupMatch,
   rollupEase,
+  resolvePayPolicy,
+  isPovertyWage,
+  DEFAULT_PAY_POLICY,
   assignVerdict,
   verdictRank,
   promotionHint,
@@ -182,6 +185,40 @@ test('rollupMatch: intern salary carve-out — salary term is 0 and salary canno
   assert.equal(rollupMatch(MATCH({ salary_adj_city: 9 }), { is_intern: true }).score, 7)
   // other hygiene factors still bite interns
   assert.equal(rollupMatch(MATCH({ work_life_balance: 2 }), { is_intern: true }).score, 5)
+})
+
+test('resolvePayPolicy: defaults are the old behaviour; profile fields override one by one', () => {
+  assert.deepEqual(resolvePayPolicy(undefined, false), { role_type: 'full_time', ...DEFAULT_PAY_POLICY.full_time })
+  assert.deepEqual(resolvePayPolicy({}, true), { role_type: 'internship', poverty_wage: 'discard', salary_weight: 0, salary_veto: false })
+  const cfg = { internship: { poverty_wage: 'score', salary_weight: 0.5 } }
+  assert.deepEqual(resolvePayPolicy(cfg, true), { role_type: 'internship', poverty_wage: 'score', salary_weight: 0.5, salary_veto: false })
+  // the internship entry never touches full-time roles
+  assert.deepEqual(resolvePayPolicy(cfg, false), { role_type: 'full_time', poverty_wage: 'discard', salary_weight: 1, salary_veto: true })
+  // invalid values fall back per field
+  const bad = resolvePayPolicy({ full_time: { poverty_wage: 'maybe', salary_weight: 2, salary_veto: 'no' } }, false)
+  assert.deepEqual(bad, { role_type: 'full_time', ...DEFAULT_PAY_POLICY.full_time })
+})
+
+test('isPovertyWage: base score 1 only', () => {
+  assert.equal(isPovertyWage(1), true)
+  assert.equal(isPovertyWage(2), false)
+  assert.equal(isPovertyWage(null), false)
+})
+
+test('rollupMatch: pay policy weights the salary term and gates its veto', () => {
+  // poverty stipend (1) at weight 0.5, no veto: 7 − 0.60
+  const half = rollupMatch(MATCH({ salary_adj_city: 1 }), { is_intern: true, pay: { salary_weight: 0.5, salary_veto: false } })
+  assert.equal(half.hygiene.salary_adj_city, -0.6)
+  assert.equal(half.score, 6.4)
+  assert.deepEqual(half.vetoes, [])
+  assert.deepEqual(half.pay, { salary_weight: 0.5, salary_veto: false })
+  // the +0.25 for a good salary is weighted too
+  assert.equal(rollupMatch(MATCH({ salary_adj_city: 9 }), { is_intern: true, pay: { salary_weight: 0.5 } }).hygiene.salary_adj_city, 0.13)
+  // veto on for an intern caps Match like a full-time salary
+  assert.equal(rollupMatch(MATCH({ salary_adj_city: 2 }), { is_intern: true, pay: { salary_weight: 1, salary_veto: true } }).score, 5)
+  // no pay option = the is_intern default (unchanged callers)
+  assert.equal(rollupMatch(MATCH({ salary_adj_city: 1 }), { is_intern: true }).hygiene.salary_adj_city, 0)
+  assert.equal(rollupMatch(MATCH({ salary_adj_city: 2 })).vetoes.length, 1)
 })
 
 test('rollupMatch: −0.30 per motivator ≤ 2, compounding; a 3 is not bottom-range', () => {

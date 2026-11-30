@@ -148,8 +148,8 @@ Eligibility runs **first**: `node scripts/score-listing.mjs --eligibility-only` 
 weights      = user/profile.yml → scoring.match_weights, else { growth_mobility: 1, optionality_exit: 1, brand_value: 1, role_content: 1 }
 M            = Σ wᵢ·xᵢ / Σ wᵢ                              over the 4 motivators
 M_penalty    = 0.30 × (number of motivators scoring ≤ 2)
-H            = h(best_cities) + h(salary_adj_city)* + h(work_life_balance)
-               * salary term is 0 when is_intern (stipends are not salaries)
+H            = h(best_cities) + s·h(salary_adj_city) + h(work_life_balance)
+               s = salary_weight of the role type's pay policy (below); default 1, interns 0
 h(x)         = +0.25  if x ≥ 8
                 0     if 5 ≤ x < 8
                −0.40  if 4 ≤ x < 5
@@ -160,14 +160,22 @@ P            = PREFERRED_COMPANY_MATCH_BONUS (0.25) when company ∈ calibration
 Match_raw     = clamp(M − M_penalty + H + P, 1, 10)
 dream floor  : company ∈ calibration.dream_companies → Match = max(Match_raw, 8.0)
 vetoes (applied after the floor; they win over it):
-               any hygiene factor < 3 (salary ignored for interns) → Match = min(Match, 5.0)
+               any hygiene factor < 3 (salary only when salary_veto) → Match = min(Match, 5.0)
                role_content ≤ 3                                 → Match = min(Match, 6.0)
 Match         = round to 2 decimals
 ```
 
 Constants live in `scripts/lib/score-bands.mjs` as `HYGIENE_STEPS`, `MOTIVATOR_BOTTOM_PENALTY = 0.30`, `HYGIENE_VETO_CAP = 5.0`, `ROLE_CONTENT_VETO_AT = 3`, `ROLE_CONTENT_VETO_CAP = 6.0`, `DREAM_MATCH_FLOOR = 8.0`, `PREFERRED_COMPANY_MATCH_BONUS = 0.25`, `DEFAULT_MATCH_WEIGHTS`.
 
-Poverty-wage discard (salary score 1) stays a pre-scoring discard in `modes/pipeline.md` Step 2c.
+**Pay policy by role type** — `user/profile.yml` → `scoring.pay_by_role_type.{internship,full_time}`, resolved by `resolvePayPolicy()` (`is_intern` picks the key):
+
+| Field | Meaning | Default full_time | Default internship |
+|---|---|---|---|
+| `poverty_wage` | `discard`: a disclosed wage with salary base score 1 is dropped by the relevance gate before scoring. `score`: it is scored. | `discard` | `discard` |
+| `salary_weight` | `s` above, 0–1 | 1 | 0 |
+| `salary_veto` | salary < 3 caps Match at 5.0 | true | false |
+
+The poverty-wage discard is a pre-scoring discard in `modes/pipeline.md` Step 2c, applied only when the policy says `discard`; `score-listing.mjs` returns `pay.poverty_discard` (and `--salary-only` returns it without judgment scores). Constants: `DEFAULT_PAY_POLICY`, `POVERTY_WAGE_BASE_SCORE = 1`.
 
 ---
 
@@ -236,7 +244,7 @@ Promotion hint: `READY` for `go`; `MONITOR` for `stretch` and `solid`; blank oth
 {
   "eligibility_facts": { ... §1.1 ... },
   "eligibility_profile": { ... optional; else read from user/profile.yml ... },
-  "scoring_weights": { "match": {...}, "ease": {...} },   // optional; else user/profile.yml → scoring.*
+  "scoring_weights": { "match": {...}, "ease": {...}, "pay_by_role_type": {...} },   // optional; else user/profile.yml → scoring.*
   "referral": "warm-direct" | "warm-intro" | null,
   "judgment_scores": {
     "growth_mobility": 8, "optionality_exit": 8, "brand_value": 9, "role_content": 7,
@@ -247,6 +255,7 @@ Promotion hint: `READY` for `go`; `MONITOR` for `stretch` and `solid`; blank oth
 ```
 
 `--eligibility-only`: needs only `eligibility_facts` (+ profile); returns `{ eligibility }`.
+`--salary-only`: needs only the pay inputs (`comp` / `comp_source`, tax, city, `is_intern`) (+ profile); returns `{ salary_adj_for_city, pay }` for the relevance gate's poverty-wage check.
 On red: returns eligibility + `verdict: "blocked"`, `tier: "T4"`, `match: null`, `ease: null`, `priority: null`, and skips the tax/COL lookups (no `judgment_scores` needed).
 
 **Output:**
@@ -255,6 +264,7 @@ On red: returns eligibility + `verdict: "blocked"`, `tier: "T4"`, `match: null`,
 {
   "eligibility": { "status": "amber", "amber_count": 1, "checks": [ { "check": "start_date", "status": "amber", "reason": "...", "question": "..." }, ... ] },
   "salary_adj_for_city": { "score": 5.3, "base_score": 5, "modifier": 0.3, "summary": "About €260 a month left after living costs in Lyon.", "math": "comp €… → net … → savings … → final 5.3", "provenance": {...}, "computed": {...} },   // summary = the Salary cell; math = the footer line, markdown-safe
+  "pay": { "role_type": "full_time", "poverty_wage": "discard", "salary_weight": 1, "salary_veto": true, "is_poverty_wage": false, "poverty_discard": false },
   "calibrated_dims": { "brand_value": {...}, "growth_mobility": {...}, "competition": { "raw": 5, "final": 6, "adjustments": [ { "source": "warm-direct referral", "value": 1 } ] } },
   "match": { "score": 8.25, "motivators_mean": 8.0, "motivator_penalty": 0, "hygiene": { "best_cities": 0.25, "salary_adj_city": 0, "work_life_balance": 0 }, "floor": null, "vetoes": [] },
   "ease": { "score": 5.6, "geometric": 6.1, "wall": false, "amber_penalty": 0.5 },

@@ -168,7 +168,9 @@ const RELEVANCE_GATE =
   '(b) wrong seniority: 5+ YoE required, or Senior/Lead/Principal/Director/Manager-with-reports title ' +
   '(internships, graduate programmes, and 0-3 YoE roles stay in); ' +
   '(c) excluded domain (defense, oil & gas, gambling, adult, MLM, predatory lending, tobacco — unless opted in via user/_profile.md); ' +
-  '(d) disclosed poverty wage (would score 1 on savings power); ' +
+  '(d) disclosed poverty wage that its role type\'s pay policy discards: write the comp, tax, city and is_intern inputs to a batch/work/ JSON file and run ' +
+  '`node scripts/score-listing.mjs --input <that file> --salary-only`; discard only when it returns `pay.poverty_discard: true` ' +
+  '(user/profile.yml → scoring.pay_by_role_type set to `score` keeps the listing and scores its low pay); ' +
   '(e) matches a stated red flag in user/_profile.md. ' +
   'Work-authorisation, location, language, start-date, duration and graduation walls are NOT discards: ' +
   'they are the eligibility gate. Run it first (`node scripts/score-listing.mjs --eligibility-only`); ' +

@@ -38,6 +38,7 @@
  *   echo '{ ...inputs... }' | node scripts/score-listing.mjs
  *   echo '{ ...inputs... }' | node scripts/score-listing.mjs --write-cache
  *   echo '{ "eligibility_facts": {...} }' | node scripts/score-listing.mjs --eligibility-only
+ *   echo '{ "city": "...", "comp": {...}, "is_intern": true, ... }' | node scripts/score-listing.mjs --salary-only
  *   echo '{ "company": "...", "role": "...", "url": "..." }' | node scripts/score-listing.mjs --prior-only
  *   node scripts/score-listing.mjs --input batch/work/<id>-score.json [--flags]
  *
@@ -45,6 +46,11 @@
  * stdin. Background workers use it: their shell permissions refuse some
  * quoting (a JSON with an apostrophe escaped as '"'"'), and a file written
  * with the Write tool needs no quoting at all.
+ *
+ * `--salary-only` returns { salary_adj_for_city, pay } — the pay math and the
+ * role type's pay policy (scoring.pay_by_role_type) with `pay.poverty_discard`,
+ * which is what the relevance gate's poverty-wage check reads. It needs the
+ * comp / tax / city inputs and is_intern, nothing else.
  *
  * `--prior-only` returns { prior } — the previous evaluation's dimension
  * scores (or null) — so a re-score can start from them before judging.
@@ -56,7 +62,8 @@
  *   - empty `eligibility:` → every check is "not checked" (green): no
  *     availability date, no blocked windows, no language / work-auth /
  *     graduation / duration constraints. The gate lets everything through.
- *   - empty `scoring:`     → DEFAULT_MATCH_WEIGHTS / DEFAULT_EASE_WEIGHTS.
+ *   - empty `scoring:`     → DEFAULT_MATCH_WEIGHTS / DEFAULT_EASE_WEIGHTS and
+ *                            DEFAULT_PAY_POLICY (scoring.pay_by_role_type).
  *
  * SCHEMA (input) — fictional values:
  *   {
@@ -81,7 +88,7 @@
  *     "calibration": { ...see scripts/lib/calibration.mjs... },
  *     "eligibility_facts": { ...docs/scoring-v2.md §1.1 (+ "other": [...]) ... },
  *     "eligibility_profile": { ...optional, else user/profile.yml → eligibility... },
- *     "scoring_weights": { "match": {...}, "ease": {...} },        // optional, else profile.yml → scoring.*
+ *     "scoring_weights": { "match": {...}, "ease": {...}, "pay_by_role_type": {...} }, // optional, else profile.yml → scoring.*
  *     "referral": "warm-direct" | "warm-intro" | null,
  *     "today": "2026-10-20",                  // optional reference date (default: now)
  *     "judgment_scores": {
@@ -91,7 +98,7 @@
  *     }
  *   }
  *
- * SCHEMA (output): docs/scoring-v2.md §6 — { eligibility, salary_adj_for_city,
+ * SCHEMA (output): docs/scoring-v2.md §6 — { eligibility, salary_adj_for_city, pay,
  * calibrated_dims, dims, match, ease, priority, verdict, verdict_label,
  * verdict_action, tier, tier_reason, promotion_hint, explanation }. Blocked:
  * { eligibility, verdict: 'blocked', tier: 'T4', match/ease/priority: null,
@@ -109,6 +116,7 @@ import {
   savingsToBaseScore, applyBenefitsModifier,
   buildTotalComp, grossToNet,
   rollupMatch, rollupEase, assignVerdict, computePriority, promotionHint,
+  resolvePayPolicy, isPovertyWage,
   VERDICT_LABELS, VERDICT_ACTIONS,
 } from './lib/score-bands.mjs'
 
@@ -172,6 +180,7 @@ async function main() {
   const result = await scoreListing(input, {
     writeCache: process.argv.includes('--write-cache'),
     eligibilityOnly: process.argv.includes('--eligibility-only'),
+    salaryOnly: process.argv.includes('--salary-only'),
     priorOnly: process.argv.includes('--prior-only'),
   })
   process.stdout.write(JSON.stringify(result, null, 2) + '\n')
@@ -220,14 +229,27 @@ function weightsFrom(block) {
 }
 
 /**
+ * The listing's pay policy (score-bands.mjs › resolvePayPolicy) plus the
+ * poverty-wage verdict for its Salary Adj result:
+ *   is_poverty_wage true when the base score is ≤ POVERTY_WAGE_BASE_SCORE
+ *   poverty_discard true when it is a poverty wage AND the role type's
+ *                   policy is 'discard' — the relevance gate drops it
+ * Undisclosed pay (comp_source "none") is never a poverty wage.
+ */
+export function payVerdict(salary, policy) {
+  const poverty = salary?.computed != null && isPovertyWage(salary.base_score)
+  return { ...policy, is_poverty_wage: poverty, poverty_discard: poverty && policy.poverty_wage === 'discard' }
+}
+
+/**
  * Function form so test-all.mjs can import + assert without shelling out.
  * Side effects: reads user/profile.yml (only when the input lacks the
  * profile keys) and the cache TSVs; writes caches only with writeCache.
  *
- *   opts { writeCache, eligibilityOnly, priorOnly, profilePath, historyPath }
+ *   opts { writeCache, eligibilityOnly, salaryOnly, priorOnly, profilePath, historyPath }
  */
 export async function scoreListing(input, opts = {}) {
-  const { writeCache = false, eligibilityOnly = false, priorOnly = false, profilePath, historyPath } = opts
+  const { writeCache = false, eligibilityOnly = false, salaryOnly = false, priorOnly = false, profilePath, historyPath } = opts
 
   let prior = null
   try { prior = await loadPrior(input, historyPath) }
@@ -244,7 +266,18 @@ export async function scoreListing(input, opts = {}) {
     }
   }
   const eligibilityProfile = 'eligibility_profile' in input ? (input.eligibility_profile ?? {}) : fileBlocks.eligibility
-  const weights = weightsFrom('scoring_weights' in input ? input.scoring_weights : fileBlocks.scoring)
+  const scoringBlock = 'scoring_weights' in input ? input.scoring_weights : fileBlocks.scoring
+  const weights = weightsFrom(scoringBlock)
+  const isIntern = input.is_intern === true
+  const payPolicy = resolvePayPolicy(scoringBlock?.pay_by_role_type, isIntern)
+
+  // --salary-only: the relevance gate's poverty-wage check. Pay math and the
+  // role type's pay policy, no eligibility facts or judgment scores needed.
+  if (salaryOnly) {
+    const salary = await salaryAdjForCity(input, { isIntern, writeCache })
+    if (salary.error) return salary
+    return { salary_adj_for_city: salary, pay: payVerdict(salary, payPolicy) }
+  }
 
   // 1. Eligibility gate — always first.
   const facts = { ...(input.eligibility_facts ?? {}) }
@@ -292,7 +325,6 @@ export async function scoreListing(input, opts = {}) {
     }
   }
   // 2. Salary Adj for City.
-  const isIntern = input.is_intern === true
   const salary = await salaryAdjForCity(input, { isIntern, writeCache })
   if (salary.error) return { ...salary, eligibility }
   const finalSalaryAdjScore = salary.score
@@ -317,7 +349,7 @@ export async function scoreListing(input, opts = {}) {
   const pref = matchPreference(input.company, calibration)
 
   // 4. Match and Ease.
-  const match = rollupMatch(dims, { weights: weights.match, is_intern: isIntern, dream, preference: pref.bonus })
+  const match = rollupMatch(dims, { weights: weights.match, is_intern: isIntern, pay: payPolicy, dream, preference: pref.bonus })
   const ease = rollupEase(dims, { weights: weights.ease, amber_count: eligibility.amber_count })
 
   // 5. Verdict + Priority.
@@ -328,13 +360,14 @@ export async function scoreListing(input, opts = {}) {
   const explanation = explainScore({
     dims,
     eligibility,
-    context: { is_intern: isIntern, dream, preference: pref.bonus, weights },
+    context: { is_intern: isIntern, pay: payPolicy, dream, preference: pref.bonus, weights },
   })
 
   return {
     eligibility,
     eligibility_flags: eligibilityFlags(eligibility),
     salary_adj_for_city: salary,
+    pay: payVerdict(salary, payPolicy),
     calibrated_dims: {
       brand_value:     { raw: j.brand_value,     final: brandCal.value,  adjustments: brandCal.adjustments },
       growth_mobility: { raw: j.growth_mobility, final: growthCal.value, adjustments: growthCal.adjustments },

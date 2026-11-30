@@ -165,6 +165,52 @@ export const VERDICT_TIERS = Object.freeze({
   go: 'T1', stretch: 'T2', solid: 'T2', thin: 'T2', growth: 'T3', skip: 'T4', blocked: 'T4',
 })
 
+/* ───── Pay policy by role type ─────────────────────────────────── */
+//
+// How pay counts, per role type (profile.yml → scoring.pay_by_role_type):
+//   poverty_wage   'discard' — a disclosed wage whose Salary Adj base score is
+//                  ≤ POVERTY_WAGE_BASE_SCORE is dropped by the relevance gate
+//                  before scoring; 'score' — it is scored like any other pay.
+//   salary_weight  multiplier on the salary hygiene term h(salary_adj_city), 0–1.
+//   salary_veto    whether a salary < HYGIENE_VETO_BELOW caps Match at 5.0.
+// The defaults are the engine's long-standing behaviour: a full-time salary
+// counts fully and can veto; an internship stipend is neutral in Match and
+// can't veto; a poverty wage is discarded for both.
+
+export const POVERTY_WAGE_BASE_SCORE = 1   // savings < −€400/mo (savingsToBaseScore)
+export const PAY_ROLE_TYPES = Object.freeze(['internship', 'full_time'])
+export const POVERTY_WAGE_ACTIONS = Object.freeze(['discard', 'score'])
+export const DEFAULT_PAY_POLICY = Object.freeze({
+  internship: Object.freeze({ poverty_wage: 'discard', salary_weight: 0, salary_veto: false }),
+  full_time:  Object.freeze({ poverty_wage: 'discard', salary_weight: 1, salary_veto: true }),
+})
+
+export const payRoleType = (isIntern) => (isIntern ? 'internship' : 'full_time')
+
+/**
+ * The pay policy for one listing: the profile's `pay_by_role_type` entry for
+ * its role type, field by field over DEFAULT_PAY_POLICY. An unknown
+ * poverty_wage value, or a salary_weight that isn't a number in [0, 1], falls
+ * back to the default for that field.
+ *
+ * Returns { role_type, poverty_wage, salary_weight, salary_veto }.
+ */
+export function resolvePayPolicy(payByRoleType, isIntern) {
+  const role_type = payRoleType(isIntern)
+  const def = DEFAULT_PAY_POLICY[role_type]
+  const cfg = payByRoleType?.[role_type] ?? {}
+  const w = Number(cfg.salary_weight)
+  return {
+    role_type,
+    poverty_wage: POVERTY_WAGE_ACTIONS.includes(cfg.poverty_wage) ? cfg.poverty_wage : def.poverty_wage,
+    salary_weight: cfg.salary_weight != null && Number.isFinite(w) && w >= 0 && w <= 1 ? w : def.salary_weight,
+    salary_veto: typeof cfg.salary_veto === 'boolean' ? cfg.salary_veto : def.salary_veto,
+  }
+}
+
+/** True when a Salary Adj base score is a poverty wage (before the soft-benefits modifier). */
+export const isPovertyWage = (baseScore) => Number.isFinite(baseScore) && baseScore <= POVERTY_WAGE_BASE_SCORE
+
 const round2 = (n) => Number(n.toFixed(2))
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n))
 
@@ -187,16 +233,26 @@ function resolveWeights(custom, defaults) {
   return total > 0 ? out : { ...defaults }
 }
 
+// The valid salary_weight / salary_veto fields of a caller's pay option.
+function pickPay(pay) {
+  const out = {}
+  if (Number.isFinite(pay?.salary_weight) && pay.salary_weight >= 0 && pay.salary_weight <= 1) out.salary_weight = pay.salary_weight
+  if (typeof pay?.salary_veto === 'boolean') out.salary_veto = pay.salary_veto
+  return out
+}
+
 /**
  * Match rollup (spec §2.2).
  *
  *   dims  { growth_mobility, optionality_exit, brand_value, role_content,
  *           best_cities, salary_adj_city, work_life_balance }
  *         — calibrated values (Brand / Growth already adjusted).
- *   opts  { weights, is_intern, dream }
+ *   opts  { weights, is_intern, pay, dream }
  *         weights:   scoring.match_weights (partial OK, merged over defaults)
- *         is_intern: the salary term is 0 and salary can't veto (stipends
- *                    are not salaries)
+ *         is_intern: picks the role type's default pay policy (internship:
+ *                    salary term 0, no salary veto; full-time: full term + veto)
+ *         pay:       { salary_weight, salary_veto } from resolvePayPolicy()
+ *                    (scoring.pay_by_role_type); overrides the is_intern default
  *         dream:     company ∈ calibration.dream_companies → floor at 8.0
  *         preference: Match bonus for a liked company (calibration.matchPreference,
  *                    PREFERRED_COMPANY_MATCH_BONUS); 0 by default
@@ -207,15 +263,17 @@ function resolveWeights(custom, defaults) {
  *
  * Returns { score, raw, uncapped, motivators_mean, motivator_penalty,
  *           hygiene: { best_cities, salary_adj_city, work_life_balance },
- *           hygiene_total, floor, vetoes, weights }
+ *           hygiene_total, floor, vetoes, weights, pay }
+ *   hygiene.salary_adj_city = pay.salary_weight × h(salary_adj_city)
  *   raw      = clamp(M − penalty + H + preference, 1, 10)
  *   uncapped = after the floor, before the vetoes (explain-score uses it to
  *              tell whether a veto is what holds the verdict down)
  *   vetoes   = every veto whose condition fired: { kind, dimension, value,
  *              cap, applied } — applied=false when Match was already ≤ cap.
  */
-export function rollupMatch(dims, { weights, is_intern = false, dream = false, preference = 0 } = {}) {
+export function rollupMatch(dims, { weights, is_intern = false, pay, dream = false, preference = 0 } = {}) {
   const w = resolveWeights(weights, DEFAULT_MATCH_WEIGHTS)
+  const policy = { ...resolvePayPolicy(null, is_intern), ...pickPay(pay) }
   let num = 0, den = 0, bottom = 0
   for (const k of MOTIVATOR_DIMS) {
     num += w[k] * dims[k]
@@ -227,7 +285,7 @@ export function rollupMatch(dims, { weights, is_intern = false, dream = false, p
 
   const hygiene = {
     best_cities:       hygieneTerm(dims.best_cities),
-    salary_adj_city:   is_intern ? 0 : hygieneTerm(dims.salary_adj_city),
+    salary_adj_city:   round2(policy.salary_weight * hygieneTerm(dims.salary_adj_city)) || 0,
     work_life_balance: hygieneTerm(dims.work_life_balance),
   }
   const H = hygiene.best_cities + hygiene.salary_adj_city + hygiene.work_life_balance
@@ -245,7 +303,7 @@ export function rollupMatch(dims, { weights, is_intern = false, dream = false, p
 
   const vetoes = []
   for (const k of HYGIENE_DIMS) {
-    if (k === 'salary_adj_city' && is_intern) continue
+    if (k === 'salary_adj_city' && !policy.salary_veto) continue
     if (dims[k] < HYGIENE_VETO_BELOW) {
       vetoes.push({ kind: 'hygiene_veto', dimension: k, value: dims[k], cap: HYGIENE_VETO_CAP, applied: match > HYGIENE_VETO_CAP })
       match = Math.min(match, HYGIENE_VETO_CAP)
@@ -268,6 +326,7 @@ export function rollupMatch(dims, { weights, is_intern = false, dream = false, p
     floor,
     vetoes,
     weights: w,
+    pay: { salary_weight: policy.salary_weight, salary_veto: policy.salary_veto },
   }
 }
 
