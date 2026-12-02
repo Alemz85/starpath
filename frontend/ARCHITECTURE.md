@@ -75,6 +75,10 @@ For v1, version mismatch drops and rebuilds. This is safe because the cache is f
 
 `better-sqlite3` is a native addon. After `npm install`, `electron-rebuild` runs via `postinstall` to compile against Electron's Node ABI (different from the system Node ABI). `electron-builder.asarUnpack` includes `better-sqlite3` so the `.node` binary is available at runtime in packaged builds.
 
+### What goes in `dependencies`
+
+electron-builder copies every `dependencies` package (and its tree) into `app.asar`. The renderer ships as the static Next export in `out/`, which already bundles React, Next, Radix, three and the rest, so those belong in `devDependencies`. `dependencies` holds only what the compiled main process `require`s at runtime: `better-sqlite3`, `chokidar`, `electron-serve`, `js-yaml`. A new main-process import of a package goes in `dependencies`; anything only the renderer uses goes in `devDependencies`. The `build.files` list also drops source maps and better-sqlite3's C sources (`deps/`, `src/`), which are only needed to compile it.
+
 ## IPC layer
 
 The renderer never touches the database directly. `electron/preload.ts` exposes a typed `electron.db*` surface; `src/lib/ipc.ts` wraps it as `ipc.db.*`. No raw SQL crosses the boundary — only higher-level queries.
