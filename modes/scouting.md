@@ -131,7 +131,7 @@ Physical storage uses the tier keys: `go` → `T1` · `stretch` / `solid` / `thi
 **Archetype:** {primary, plus secondary if hybrid}
 **Match:** {match}/10 · **Ease:** {ease}/10
 **Eligibility:** {green | amber — reasons ;-joined}
-**Verdict:** {verdict_label} — {action}
+**Verdict:** {verdict_label} — {verdict_action}
 **TL;DR:** {one plain sentence: the deciding factor and the call}
 **Tier:** {T1|T2|T3}
 **URL:** {listing-specific url or "—"}
@@ -140,7 +140,7 @@ Physical storage uses the tier keys: `go` → `T1` · `stretch` / `solid` / `thi
 **Documents:** {CV {state} · cover letter {state} · transcript {state} · references {state} · language test {state} · {upload limits} · from the posting | not stated}
 ```
 
-The Verdict line is `{verdict_label} — {action}` exactly as `_shared.md` § Standard report block format lists it (`Go — apply now`, `Stretch — apply with prep`, `Solid — apply`, `If pipeline thin — apply only if your pipeline is thin`, `Growth target — close the gap first`).
+The Verdict line is `{verdict_label} — {verdict_action}` exactly as `_shared.md` § Standard report block format lists it (`Strong fit — apply now`, `Good fit, competitive — apply with prep`, `Decent fit — apply`, `Weak fit — apply only as a backup`, `Out of reach for now — close the gap first`).
 
 **Header discipline.** Each value is a clean short key/value pair — no parentheticals, no run-context annotations. The Tier line is mandatory and must match the report's tier directory.
 
@@ -152,13 +152,13 @@ The Verdict line is `{verdict_label} — {action}` exactly as `_shared.md` § St
 
 **URL discipline (NEVER write a generic portal URL).** The `**URL:**` field MUST be listing-specific — a job identifier (`/jobs/{id}`, a job-token slug, a UUID, `?gh_jid=...`). If the only URL you have is a portal homepage (`https://boards.greenhouse.io/{company}`, `https://jobs.ashbyhq.com/{company}`, `https://jobs.lever.co/{company}`, `https://careers.{company}.com`) — write `—` instead (`n/d` in the `url` column of `data/score-history.tsv`). A portal URL collides across every listing at the company and the frontend cache would link the wrong report.
 
-Every report body is `## Eligibility`, `## Dimensional scoring` (see `_shared.md` § Standard report block format), then the tier's prose sections, and it **ends with the footer line** `Salary math: {salary_adj_for_city.math}`. The Growth target report uses the title prefix `# Gap & Growth:` and Mode `scouting (growth target)`.
+Every report body is `## Eligibility`, `## Dimensional scoring` (see `_shared.md` § Standard report block format), then the tier's prose sections, and it **ends with the footer line** `Salary math: {salary_adj_for_city.math}`. The `growth` report uses the title prefix `# Gap & Growth:` and Mode `scouting (gap & growth)`.
 
-### `go` — Go: apply now (T1)
+### `go` — Strong fit: apply now (T1)
 
 Generate a **full report** — header + tables + the sections under "T1 body" below. Saved to `reports/tier-1/`. Promotion hint `READY`.
 
-Surface to the user with: *"Go — full evaluation ready. If you want a tailored CV, run `/career-ops pdf` against the URL. If you're ready to apply, click Apply in the Database to move it to your active applications, then click Prep Application for interview intel."*
+Surface to the user with: *"Strong fit — full evaluation ready. If you want a tailored CV, run `/career-ops pdf` against the URL. If you're ready to apply, click Apply in the Database to move it to your active applications, then click Prep Application for interview intel."*
 
 ### `stretch`, `solid`, `thin` (T2)
 
@@ -170,7 +170,7 @@ Generate a **short summary report**. Universal header (`**Tier:** T2`, `reports/
 - **Biggest gap:** {the deciding factor, in plain words. Same one the Recommendation names.}
 
 ## Recommendation
-{One line, the plain call: "Stretch — apply, but first fix X" | "Solid — apply" | "Only if your pipeline is thin: …". Use "Track company only" only when a constraint the gate couldn't model (deadline passed, an application cap at this company) overrides the grid — and name it in the same line.}
+{One line, the plain call: "Good fit, competitive — apply, but first fix X" | "Decent fit — apply" | "Weak fit — apply only as a backup: …". Use "Track company only" only when a constraint the gate couldn't model (deadline passed, an application cap at this company) overrides the grid — and name it in the same line.}
 
 ## Path forward
 {ONE sentence: the one thing to do before submitting ("Ask the recruiter about the start date before you spend time on the application"). No timelines, no bullets.}
@@ -178,7 +178,7 @@ Generate a **short summary report**. Universal header (`**Tier:** T2`, `reports/
 
 Promotion hint: `MONITOR` for `stretch` and `solid`; blank for `thin`. All three write `T2` to scouting.md, report headers and score-history.tsv.
 
-### `growth` — Growth target: close the gap first (T3)
+### `growth` — Out of reach for now: close the gap first (T3)
 
 Match ≥ 8.0 but Ease < 5.0 (often the experience wall). Generate a **Gap & Growth Report** — a roadmap, not a rejection. Universal header (title `# Gap & Growth:`, `**Tier:** T3`, `reports/tier-3/`):
 
@@ -233,7 +233,7 @@ After the tables, five short sections. Each says what matters for *this* listing
 {One or two real consequences for your path — where this role takes you that you want to go (name your actual targets from your profile), or what it pulls you away from. Grounded in the Optionality and Growth scores; no template bullets, no filler.}
 
 ## Calibration note (optional — only when this evaluation reveals a NEW generalizable pattern)
-> **Calibration note for your profile:** {one copy-pasteable rule, e.g. "rotational programmes in your base city keep landing Go — worth a dedicated scan query"}
+> **Calibration note for your profile:** {one copy-pasteable rule, e.g. "rotational programmes in your base city keep landing Strong fit — worth a dedicated scan query"}
 ```
 
 **Do NOT include:**

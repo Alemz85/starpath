@@ -49,7 +49,7 @@ test('getScoreBand falls back to the folder tier for an orphan report', () => {
 
 test('every band has display details from its tier tokens; ALL_BANDS is best → worst', () => {
   assert.deepEqual([...ALL_BANDS], ['go', 'stretch', 'solid', 'growth', 'thin', 'skip', 'blocked'])
-  assert.equal(BAND_DETAILS.go.label, 'Go')
+  assert.equal(BAND_DETAILS.go.label, 'Strong fit')
   assert.equal(BAND_DETAILS.go.text, TIER_COLORS.T1.text)
   assert.equal(BAND_DETAILS.stretch.bg, TIER_COLORS.T2.bg)
   assert.equal(BAND_DETAILS.growth.border, TIER_COLORS.T3.border)

@@ -18,7 +18,7 @@ test('facetChips: the default state has no chips', () => {
 
 test('facetChips: one chip per selected value, labelled', () => {
   const f = { ...empty(), companies: new Set(['Acme']), verdicts: new Set(['go']), eligibilities: new Set(['amber']), matchMin: 7 }
-  assert.deepEqual(facetChips(f).map(c => c.label), ['Eligibility: Check first', 'Verdict: Go', 'Company: Acme', 'Match ≥ 7'])
+  assert.deepEqual(facetChips(f).map(c => c.label), ['Eligibility: Check first', 'Verdict: Strong fit', 'Company: Acme', 'Match ≥ 7'])
 })
 
 test('facetChips: liveness shows only when it differs from the default', () => {

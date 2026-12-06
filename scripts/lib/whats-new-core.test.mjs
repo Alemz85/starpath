@@ -232,7 +232,7 @@ test('buildDigest surfaces only postings new since the cutoff, bucketed and rank
   const [hi, st, fresh, red] = d.items
   assert.equal(hi.company, 'Northwind Analytics')
   assert.equal(hi.verdict, 'go')
-  assert.equal(hi.verdictLabel, 'Go')
+  assert.equal(hi.verdictLabel, 'Strong fit')
   assert.ok(hi.match >= 8 && hi.ease >= 7)
   assert.ok(Number.isFinite(hi.priority))
   assert.equal(st.verdict, 'stretch')

@@ -33,24 +33,37 @@ export const VERDICTS: readonly Verdict[] = ['go', 'stretch', 'growth', 'solid',
 
 /** Short labels (spec §4 `VERDICT_LABELS`). */
 export const VERDICT_LABELS: Record<Verdict, string> = {
-  go: 'Go',
-  stretch: 'Stretch',
-  growth: 'Growth target',
-  solid: 'Solid',
-  thin: 'If pipeline thin',
-  skip: 'Skip',
-  blocked: 'Blocked',
+  go: 'Strong fit',
+  stretch: 'Good fit, competitive',
+  growth: 'Out of reach for now',
+  solid: 'Decent fit',
+  thin: 'Weak fit',
+  skip: 'Poor fit',
+  blocked: 'Not eligible',
 }
 
-/** The one-line action that goes with each verdict cell (spec §4 grid). */
+/** The one-line action that goes with each verdict cell (spec §4 grid).
+ *  `blocked` has none: its label already says it all. */
 export const VERDICT_ACTIONS: Record<Verdict, string> = {
   go: 'apply now',
   stretch: 'apply with prep',
   growth: 'close the gap first',
   solid: 'apply',
-  thin: 'only if your pipeline is thin',
+  thin: 'apply only as a backup',
   skip: "don't apply",
-  blocked: 'not eligible',
+  blocked: '',
+}
+
+/** Labels reports used before the plain wording (2026-12). Older report
+ *  headers still carry them, so parsers keep reading them. */
+export const LEGACY_VERDICT_LABELS: Record<Verdict, readonly string[]> = {
+  go: ['Go'],
+  stretch: ['Stretch'],
+  growth: ['Growth target', 'Growth'],
+  solid: ['Solid'],
+  thin: ['If pipeline thin', 'Thin', 'Only if your pipeline is thin'],
+  skip: ['Skip'],
+  blocked: ['Blocked'],
 }
 
 /** Verdict → legacy storage tier (spec §4). Verdict chips take their colour
@@ -427,9 +440,23 @@ export function normalizeTier(raw: string | null | undefined): TierKey | null {
   return null
 }
 
+const VERDICT_BY_TEXT = new Map<string, Verdict>()
+for (const v of VERDICTS) {
+  for (const t of [v, VERDICT_LABELS[v], ...LEGACY_VERDICT_LABELS[v]]) VERDICT_BY_TEXT.set(t.toLowerCase(), v)
+}
+
+/** A stored verdict cell → key. Takes the key, the label, or a pre-2026-12
+ *  label (`Stretch`), case-insensitive. */
 export function normalizeVerdict(raw: string | null | undefined): Verdict | null {
-  const t = (raw ?? '').trim().toLowerCase()
-  return (VERDICTS as readonly string[]).includes(t) ? (t as Verdict) : null
+  return VERDICT_BY_TEXT.get((raw ?? '').trim().toLowerCase()) ?? null
+}
+
+/** A verdict key, label or legacy label (`go`, `Strong fit`, `If pipeline
+ *  thin`) → verdict key, or null. Case-insensitive; a trailing `:`/`.` is
+ *  ignored. Mirror of `verdictFromLabel` in score-bands.mjs. */
+export function verdictFromLabel(raw: string | null | undefined): Verdict | null {
+  const t = (raw ?? '').trim().toLowerCase().replace(/[:.]$/, '').trim()
+  return VERDICT_BY_TEXT.get(t) ?? null
 }
 
 /** A row's verdict: the stored key, else replayed from the grid. */

@@ -581,7 +581,7 @@ const FIXTURES = [
     expect: {
       'eligibility.status': 'red',
       'verdict': 'blocked',
-      'verdict_label': 'Blocked',
+      'verdict_label': 'Not eligible',
       'tier': 'T4',
       'match': null,
       'ease': null,

@@ -112,7 +112,7 @@ test('amber resolve is a lever (+0.5 Ease) and wins a one-step tie', () => {
   assert.equal(r.best?.dimension, null)
   assert.equal(r.best?.toVerdict, 'go')
   assert.equal(r.best?.lift, 1)
-  assert.match(leverSentence(r.best!), /^Resolve start date → Go$/)
+  assert.match(leverSentence(r.best!), /^Resolve start date → Strong fit$/)
 })
 
 test('amber resolve also works for the `other` check', () => {

@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { VERDICT_LABELS, verdictLine } from './lib/score-bands.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const shared = readFileSync(join(ROOT, 'modes/_shared.md'), 'utf8')
@@ -113,14 +114,18 @@ test('the six eligibility checks are named in both files', () => {
 })
 
 test('verdict keys and labels agree (spec §4)', () => {
-  const LABELS = {
-    go: 'Go', stretch: 'Stretch', growth: 'Growth target', solid: 'Solid',
-    thin: 'If pipeline thin', skip: 'Skip', blocked: 'Blocked',
-  }
-  // _shared.md carries the canonical label list; the bundle names every key.
-  for (const [key, label] of Object.entries(LABELS)) {
+  // _shared.md carries the canonical label list (from score-bands.mjs); the
+  // bundle names every key.
+  for (const [key, label] of Object.entries(VERDICT_LABELS)) {
     assert.ok(shared.includes(`\`${key}\` "${label}"`), `_shared.md labels ${key} as "${label}"`)
     assert.ok(prompt.includes(key), `batch prompt names verdict ${key}`)
+  }
+  // Every verdict that writes a report shows its exact header wording in the
+  // _shared.md list, scouting.md and the batch bundle.
+  for (const key of ['go', 'stretch', 'growth', 'solid', 'thin']) {
+    for (const [name, text] of [['_shared.md', shared], ['scouting.md', scouting], ['batch prompt', prompt]]) {
+      assert.ok(text.includes(verdictLine(key)), `${name} spells the ${key} header as "${verdictLine(key)}"`)
+    }
   }
   for (const [name, text] of BOTH) {
     assert.match(text, /`READY` for `go`/, `${name} maps READY to go`)
@@ -282,9 +287,9 @@ test('verdict → tier → report depth agrees between the bundle and modes/scou
   assert.match(scouting, /Generate a \*\*Gap & Growth Report\*\*/)
   assert.match(scouting, /Do NOT write a report file/)
   // The grid itself lives in _shared.md.
-  for (const cell of ['`go` — Go: apply now (T1)', '`stretch` — Stretch: apply with prep (T2)',
-                      '`growth` — Growth target: close the gap first (T3)', '`solid` — Solid: apply (T2)',
-                      '`thin` — Only if your pipeline is thin (T2)', '`blocked` (T4)']) {
+  for (const cell of ['`go` — Strong fit: apply now (T1)', '`stretch` — Good fit, competitive: apply with prep (T2)',
+                      '`growth` — Out of reach for now: close the gap first (T3)', '`solid` — Decent fit: apply (T2)',
+                      '`thin` — Weak fit: apply only as a backup (T2)', '`blocked` (T4)']) {
     assert.ok(shared.includes(cell), `_shared.md grid cell "${cell}"`)
   }
 })

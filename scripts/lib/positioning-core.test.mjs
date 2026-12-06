@@ -134,7 +134,7 @@ test('hand anchor: motivators 8, neutral hygiene, Ease stages 8 → Match 8.0, E
   assert.equal(lever.match, 8)
   assert.equal(lever.ease, 8)
   assert.equal(lever.verdict, 'go')
-  assert.equal(lever.verdictLabel, 'Go')
+  assert.equal(lever.verdictLabel, 'Strong fit')
   assert.equal(lever.tier, 'T1')
   assert.equal(lever.cheapestLever, null)
 })

@@ -15,7 +15,7 @@ const REPORT = `# Acme — Analyst
 **Mode:** scouting
 **Match:** 8.25/10 · **Ease:** 5.6/10
 **Eligibility:** amber — start date not stated
-**Verdict:** Stretch — apply with prep
+**Verdict:** Good fit, competitive — apply with prep
 **Tier:** T2
 **URL:** https://jobs.example.com/acme/1
 **Location:** City, Country
@@ -99,11 +99,29 @@ test('parseReportHeader reads Match, Ease, Eligibility, Verdict and Tier', () =>
 
 test('parseReportHeader maps every verdict label back to its key', () => {
   const v = (line: string) => parseReportHeader(`**Verdict:** ${line}`).verdict
+  assert.equal(v('Strong fit — apply now'), 'go')
+  assert.equal(v('Good fit, competitive — apply with prep'), 'stretch')
+  assert.equal(v('Out of reach for now — close the gap first'), 'growth')
+  assert.equal(v('Decent fit — apply'), 'solid')
+  assert.equal(v('Weak fit — apply only as a backup'), 'thin')
+  assert.equal(v("Poor fit — don't apply"), 'skip')
+  assert.equal(v('Not eligible'), 'blocked')
+})
+
+test('parseReportHeader still reads the pre-2026-12 verdict wording', () => {
+  const v = (line: string) => parseReportHeader(`**Verdict:** ${line}`).verdict
   assert.equal(v('Go — apply now'), 'go')
+  assert.equal(v('Stretch — apply with prep'), 'stretch')
   assert.equal(v('Growth target — close the gap first'), 'growth')
   assert.equal(v('Solid — apply'), 'solid')
   assert.equal(v('If pipeline thin — only if your pipeline is thin'), 'thin')
+  assert.equal(v('If pipeline thin — apply only if your pipeline is thin'), 'thin')
   assert.equal(v('Skip'), 'skip')
+  assert.equal(v('Blocked'), 'blocked')
+  const h = parseReportHeader('**Match:** 7.2/10 · **Ease:** 6.1/10\n**Eligibility:** green\n**Verdict:** If pipeline thin — apply only if your pipeline is thin\n**Tier:** T2')
+  assert.equal(h.verdict, 'thin')
+  assert.equal(h.verdictAction, 'apply only if your pipeline is thin')
+  assert.equal(h.tier, 'T2')
 })
 
 test('parseReportHeader: a red header is blocked with no scores', () => {

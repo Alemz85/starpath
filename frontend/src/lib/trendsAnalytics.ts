@@ -181,7 +181,7 @@ export function listingKey(e: Pick<ScoreEntry, 'url' | 'company' | 'role'>): str
 }
 
 /** A strong match: the high-Match row of the verdict grid (Go,
- *  Stretch, Growth target): Match ≥ MATCH_HIGH and not blocked. */
+ *  Good fit, competitive, Out of reach for now): Match ≥ MATCH_HIGH and not blocked. */
 export function isStrongMatch(e: Pick<ScoreEntry, 'match' | 'eligibility'>): boolean {
   return e.eligibility !== 'red' && e.match != null && Number.isFinite(e.match) && e.match >= MATCH_HIGH
 }

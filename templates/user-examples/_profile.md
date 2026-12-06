@@ -151,7 +151,7 @@ Adjust the standard rubric for your career stage. **All scores on 1-10 scale.**
 
 - **Growth:** Mentorship, structured onboarding, learning path = **+1.0 bonus**. Sink-or-swim = **-1.0**.
 - **Brand:** Companies in your target network (e.g., your school's alumni heavy hitters) = **+0.6**.
-- **Verdict bar:** Apply on **Go / Stretch / Solid**; "If pipeline thin" only when the pipeline really is thin; Skip and Blocked are "not worth it at this stage."
+- **Verdict bar:** Apply on **Strong fit / Good fit, competitive / Decent fit**; Weak fit only as a backup; Poor fit and Not eligible are "not worth it at this stage."
 - **Red flags for entry roles:** No clear learning path, expected to manage people from day one, salary not disclosed for intern roles, >3 years experience required.
 
 ### Comp Scoring — 1-10 Scale

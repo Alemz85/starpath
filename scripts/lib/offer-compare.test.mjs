@@ -67,7 +67,7 @@ test('fitFactorFromDims: score is the replayed Match; Ease + verdict ride along 
   assert.equal(r.ease, ease)
   assert.equal(r.verdict, assignVerdict({ match, ease, eligibility: 'green' }).verdict)
   assert.equal(r.verdict, 'stretch')
-  assert.equal(r.verdictLabel, 'Stretch')
+  assert.equal(r.verdictLabel, 'Good fit, competitive')
   assert.equal(r.tier, 'T2')
   assert.equal(r.matchDetail.score, match)
   assert.equal(r.easeDetail.score, ease)
@@ -125,7 +125,7 @@ test('scoreOffer derives fit from Match and passes Ease/verdict through for disp
   assert.equal(r.match, 8.25)
   assert.equal(r.ease, 7.2)
   assert.equal(r.verdict, 'go')
-  assert.equal(r.verdictLabel, 'Go')
+  assert.equal(r.verdictLabel, 'Strong fit')
   // A hand-typed fit has no Match/Ease to show.
   const manual = scoreOffer({ label: 'Manual', scores: baseScores() }, w)
   assert.equal(manual.match, null)

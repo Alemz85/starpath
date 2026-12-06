@@ -130,7 +130,7 @@ export function ListingsChart({
           : postedCount === 0
             ? `: no posting dates on file, so the ${granularity} it was first evaluated. `
             : ` (${postedCount} of ${listings} have a posting date from the scans or their report; the rest use the ${granularity} they were first evaluated). `}
-        Strong match means Match {MATCH_HIGH.toFixed(1)} or more and not blocked (a Go, Stretch or Growth target verdict).
+        Strong match means Match {MATCH_HIGH.toFixed(1)} or more and not blocked (a Strong fit, Good fit (competitive) or Out of reach for now verdict).
       </p>
     </Panel>
   )

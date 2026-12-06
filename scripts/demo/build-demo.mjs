@@ -33,7 +33,7 @@ import { spawnSync } from 'node:child_process'
 
 import { scoreListing } from '../score-listing.mjs'
 import { eligibilityFlags } from '../lib/eligibility.mjs'
-import { VERDICT_LABELS } from '../lib/score-bands.mjs'
+import { VERDICT_LABELS, verdictLine } from '../lib/score-bands.mjs'
 import { roundToBand } from '../lib/tax-cache.mjs'
 import {
   SCORE_HISTORY_HEADER, SCOUTING_SCAFFOLD, APPLICATIONS_SCAFFOLD, PIPELINE_SCAFFOLD, DISCARDED_HEADER,
@@ -71,16 +71,6 @@ export const PRESERVED_DIRS = ['chat']
 
 const TAX_SOURCE = 'demo tax table'
 const COL_SOURCE = 'demo cost-of-living table'
-
-// The report header's action phrase, as modes/_shared.md § Standard report
-// block format lists it.
-const REPORT_ACTIONS = {
-  go: 'apply now',
-  stretch: 'apply with prep',
-  solid: 'apply',
-  thin: 'apply only if your pipeline is thin',
-  growth: 'close the gap first',
-}
 
 // ── Small helpers ───────────────────────────────────────────────────────────
 
@@ -301,10 +291,10 @@ function renderReport(rec, ctx) {
   lines.push(`**Date:** ${rec.date}`)
   lines.push(`**Location:** ${L.location}${L.remote ? ` · ${L.remote}` : ''}`)
   lines.push(`**Archetype:** ${L.archetype}`)
-  if (growth) lines.push('**Mode:** scouting (growth target)')
+  if (growth) lines.push('**Mode:** scouting (gap & growth)')
   lines.push(`**Match:** ${rec.match}/10 · **Ease:** ${rec.ease}/10`)
   lines.push(`**Eligibility:** ${eligibilityHeader(r)}`)
-  lines.push(`**Verdict:** ${VERDICT_LABELS[r.verdict]} — ${REPORT_ACTIONS[r.verdict]}`)
+  lines.push(`**Verdict:** ${verdictLine(r.verdict)}`)
   lines.push(`**Tier:** ${r.tier}`)
   lines.push(`**URL:** ${rec.url}`)
   // What the application asks for (modes/scouting.md § Documents), when the seed says.
@@ -567,7 +557,7 @@ export async function buildDemo({ asOf }) {
   ctx.counts = {
     scouting: recs.length,
     verdictLine: ['go', 'stretch', 'solid', 'thin', 'growth', 'skip', 'blocked']
-      .filter(v => verdictCounts[v]).map(v => `${verdictCounts[v]} ${VERDICT_LABELS[v]}`).join(', '),
+      .filter(v => verdictCounts[v]).map(v => `${verdictCounts[v]} ${VERDICT_LABELS[v]}`).join(' · '),
     applications: apps.length,
     statusLine: apps.map(a => a.status).join(', '),
     pending: pendingLines.length,

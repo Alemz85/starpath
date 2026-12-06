@@ -393,10 +393,10 @@ test('computeVerdictFloor: worst verdict among progressed rows + rows below it',
   ];
   const f = computeVerdictFloor(rows);
   assert.equal(f.lowest, 'solid');
-  assert.equal(f.lowestLabel, 'Solid');
+  assert.equal(f.lowestLabel, 'Decent fit');
   assert.equal(f.progressedCount, 3);
   assert.equal(f.belowFloor, 2); // thin + skip
-  assert.match(f.reasoning, /Solid or better/);
+  assert.match(f.reasoning, /Decent fit or better/);
 });
 
 test('computeVerdictFloor: no progressed verdicts → null floor', () => {
@@ -479,8 +479,8 @@ test('analyzeOutcomes: verdict-floor and skip-application recommendations', () =
   assert.equal(r.verdictFloor.belowFloor, 3); // skip, skip, thin
   assert.equal(r.skipApplications, 2);
   const actions = r.recommendations.map(x => x.action).join('\n');
-  assert.match(actions, /verdict Solid or better/);
-  assert.match(actions, /Stop applying to Skip-verdict roles -- 2 applications/);
+  assert.match(actions, /verdict Decent fit or better/);
+  assert.match(actions, /Stop applying to Poor fit roles -- 2 applications/);
   assert.doesNotMatch(actions, /\/5|\/10/);
 });
 

@@ -46,9 +46,11 @@ test('NEUTRAL_SCORE_COLOR is the score-mid token', () => {
 })
 
 test('tierVerdict / verdictTier: v2 verdict copy and its tier', () => {
-  assert.equal(tierVerdict('stretch'), 'Stretch — apply with prep')
-  assert.equal(tierVerdict('growth', { short: true }), 'Growth target')
-  assert.equal(tierVerdict('thin'), 'If pipeline thin — only if your pipeline is thin')
+  assert.equal(tierVerdict('stretch'), 'Good fit, competitive — apply with prep')
+  assert.equal(tierVerdict('growth', { short: true }), 'Out of reach for now')
+  assert.equal(tierVerdict('thin'), 'Weak fit — apply only as a backup')
+  assert.equal(tierVerdict('skip'), "Poor fit — don't apply")
+  assert.equal(tierVerdict('blocked'), 'Not eligible')
   assert.equal(tierVerdict(null), '—')
   assert.equal(verdictTier('go'), 'T1')
   assert.equal(verdictTier('solid'), 'T2')

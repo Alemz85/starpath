@@ -3,10 +3,10 @@
 **Date:** 2026-10-02
 **Location:** Lyon, France · hybrid
 **Archetype:** Pricing & Commercial Analytics
-**Mode:** scouting (growth target)
+**Mode:** scouting (gap & growth)
 **Match:** 8.5/10 · **Ease:** 4.28/10
 **Eligibility:** green
-**Verdict:** Growth target — close the gap first
+**Verdict:** Out of reach for now — close the gap first
 **Tier:** T3
 **URL:** https://example.com/jobs/nimbus-robotics/commercial-excellence-associate-7212
 

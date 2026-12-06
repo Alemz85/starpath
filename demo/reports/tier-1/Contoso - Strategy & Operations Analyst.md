@@ -5,7 +5,7 @@
 **Archetype:** Strategy & Operations
 **Match:** 8.5/10 · **Ease:** 7.34/10
 **Eligibility:** green
-**Verdict:** Go — apply now
+**Verdict:** Strong fit — apply now
 **Tier:** T1
 **URL:** https://example.com/jobs/contoso/strategy-and-operations-analyst-4417
 **Documents:** CV required · cover letter optional · transcript not stated · references not stated · language test not stated · from the posting

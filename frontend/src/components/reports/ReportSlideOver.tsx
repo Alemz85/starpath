@@ -424,7 +424,7 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
             <div className="w-[360px] shrink-0 border-l border-border-default pl-6 py-0.5 flex flex-col gap-3">
               <div className="flex items-center gap-2 min-w-0">
                 <VerdictChip verdict={entryVerdict} size="md" />
-                {entryVerdict && (
+                {entryVerdict && VERDICT_ACTIONS[entryVerdict] && (
                   <span className="text-body font-medium text-text-1 truncate" title={verdictGrid ?? undefined}>
                     {capitalize(VERDICT_ACTIONS[entryVerdict])}
                   </span>

@@ -60,7 +60,7 @@ export function VerdictChip({
   verdict, showAction = false, size = 'sm', className,
 }: {
   verdict: Verdict | null | undefined
-  /** "Stretch — apply with prep" instead of "Stretch". */
+  /** "Strong fit — apply now" instead of "Strong fit". */
   showAction?: boolean
   size?: 'sm' | 'md'
   className?: string

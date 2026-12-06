@@ -5,7 +5,7 @@
 **Archetype:** Business / Data Analyst
 **Match:** 7/10 · **Ease:** 6.33/10
 **Eligibility:** green
-**Verdict:** If pipeline thin — apply only if your pipeline is thin
+**Verdict:** Weak fit — apply only as a backup
 **Tier:** T2
 **URL:** https://example.com/jobs/adatum/junior-data-analyst-2716
 **Documents:** not stated
@@ -42,7 +42,7 @@
 - **Biggest gap:** There is no visible path beyond the job, and they want a year of reporting experience you don’t quite have.
 
 ## Recommendation
-Only if your pipeline is thin: keep it as the fallback if the Contoso process stalls, since both are in Vienna and Contoso is the better seat.
+Weak fit — apply only as a backup: keep it in reserve in case the Contoso process stalls, since both are in Vienna and Contoso is the better seat.
 
 ## Path forward
 Wait for the Contoso outcome before you spend time on this application.

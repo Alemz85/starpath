@@ -13,7 +13,7 @@ This folder has the same layout as a private data root (`private/`), so the app 
 | Path | What |
 |------|------|
 | `user/` | CV, `profile.yml` (eligibility, calibration, preferred cities), `_profile.md`, `portals.yml`, `career-bank.md` |
-| `data/scouting.md` | 25 evaluated listings: 3 Go, 3 Stretch, 2 Solid, 2 If pipeline thin, 2 Growth target, 11 Skip, 2 Blocked |
+| `data/scouting.md` | 25 evaluated listings: 3 Strong fit · 3 Good fit, competitive · 2 Decent fit · 2 Weak fit · 2 Out of reach for now · 11 Poor fit · 2 Not eligible |
 | `data/applications.md` | 7 applications: Offer, Rejected, Interview, Discarded, Responded, Applied, Evaluated |
 | `data/pipeline.md` | 30 pending inbox URLs and 25 processed |
 | `data/score-history.tsv` | one row per evaluation (25) |
@@ -21,7 +21,7 @@ This folder has the same layout as a private data root (`private/`), so the app 
 | `data/network.md`, `outreach.md`, `follow-ups.md` | 6 contacts, 6 outreach touches, 3 follow-ups |
 | `data/agent-messages.jsonl` | one open sample message for the app's Messages view |
 | `data/*-cache.tsv` | demo tax, cost-of-living and salary-band values |
-| `reports/tier-1..3/` | 12 evaluation reports (Go, Stretch / Solid / If pipeline thin, Growth target); Skip and Blocked write no file |
+| `reports/tier-1..3/` | 12 evaluation reports (Strong fit; Good fit, competitive / Decent fit / Weak fit; Out of reach for now); Poor fit and Not eligible write no file |
 | `reports/briefs/` | one daily brief |
 | `interview-prep/` | a story bank with 6 STAR+R stories and 2 interview-prep files |
 

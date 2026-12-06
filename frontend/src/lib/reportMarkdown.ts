@@ -10,7 +10,7 @@
 // component — only the string parsing lives here.
 
 import type { Eligibility, EligibilityFlag, Verdict } from '@/types'
-import { normalizeEligibility, normalizeTier, normalizeVerdict, ELIGIBILITY_CHECK_LABELS } from './scoreBands'
+import { normalizeEligibility, normalizeTier, verdictFromLabel, ELIGIBILITY_CHECK_LABELS } from './scoreBands'
 
 export interface DimensionRow {
   label: string
@@ -71,7 +71,7 @@ export function extractMetadata(text: string): {
 //
 //   **Match:** 8.25/10 · **Ease:** 5.6/10
 //   **Eligibility:** amber — start date not stated
-//   **Verdict:** Stretch — apply with prep
+//   **Verdict:** Good fit, competitive — apply with prep
 //   **Tier:** T2
 
 export interface ReportHeader {
@@ -84,12 +84,6 @@ export interface ReportHeader {
   /** The verdict line's action text (`apply with prep`), dash stripped. */
   verdictAction: string
   tier: string | null
-}
-
-const VERDICT_BY_LABEL: Record<string, Verdict> = {
-  'go': 'go', 'stretch': 'stretch', 'growth target': 'growth', 'growth': 'growth',
-  'solid': 'solid', 'if pipeline thin': 'thin', 'thin': 'thin', 'only if your pipeline is thin': 'thin',
-  'skip': 'skip', 'blocked': 'blocked',
 }
 
 function headerValue(md: string, key: string): string | null {
@@ -120,9 +114,8 @@ export function parseReportHeader(md: string): ReportHeader {
   const eligibility = normalizeEligibility(eligHead)
   const verdictRaw = headerValue(md, 'Verdict') ?? ''
   const [verdictHead, verdictAction] = splitDash(verdictRaw.replace(/\*\*/g, ''))
-  const verdict = normalizeVerdict(verdictHead)
-    ?? VERDICT_BY_LABEL[verdictHead.toLowerCase().replace(/[:.]$/, '')]
-    ?? null
+  // New labels ("Strong fit") and the pre-2026-12 ones ("Go") both resolve.
+  const verdict = verdictFromLabel(verdictHead)
   const tier = normalizeTier(headerValue(md, 'Tier'))
   return {
     match: eligibility === 'red' ? null : match,

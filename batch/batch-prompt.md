@@ -173,7 +173,7 @@ Leave `referral` null — batch workers don't look up `data/network.md`.
 
 then run `node scripts/score-listing.mjs --input batch/work/{{ID}}-score.json`.
 
-The script returns `eligibility`, `match` and `ease` (use `.score`), `priority`, `verdict`, `verdict_label`, `tier`, `tier_reason`, `salary_adj_for_city.summary`, `salary_adj_for_city.math` and `explanation`. **The Salary Adj cell is `salary_adj_for_city.summary`; `salary_adj_for_city.math` goes only in the report's last line.** Use the returned verdict and tier — do not re-derive them. `explanation` (binding constraint + closest lever) is not rendered; it tells you what the report leads with. `prior` is the previous evaluation (or null) and `prior.changes` the dimensions that moved by 1 or more — see Step 4.
+The script returns `eligibility`, `match` and `ease` (use `.score`), `priority`, `verdict`, `verdict_label`, `verdict_action`, `tier`, `tier_reason`, `salary_adj_for_city.summary`, `salary_adj_for_city.math` and `explanation`. **The Salary Adj cell is `salary_adj_for_city.summary`; `salary_adj_for_city.math` goes only in the report's last line.** Use the returned verdict and tier — do not re-derive them. `explanation` (binding constraint + closest lever) is not rendered; it tells you what the report leads with. `prior` is the previous evaluation (or null) and `prior.changes` the dimensions that moved by 1 or more — see Step 4.
 
 ### Step 6 — Write the report
 
@@ -213,7 +213,7 @@ Header:
 **Archetype:** {primary, plus secondary if hybrid}
 **Match:** {match}/10 · **Ease:** {ease}/10
 **Eligibility:** {green | amber — reasons ;-joined}
-**Verdict:** {verdict_label} — {apply now | apply with prep | close the gap first | apply | apply only if your pipeline is thin}
+**Verdict:** {verdict_label} — {verdict_action}   (e.g. Strong fit — apply now · Good fit, competitive — apply with prep · Decent fit — apply · Weak fit — apply only as a backup · Out of reach for now — close the gap first)
 **TL;DR:** {one plain sentence: the deciding factor and the call}
 **Tier:** {T1|T2|T3}
 **URL:** {listing-specific URL, or "—" if you only have a portal homepage}
@@ -229,7 +229,7 @@ Header:
 Body (all tiers that write a file): `## Eligibility` (table `Check | Status | Reason`, one row per check, then an "Ask the recruiter:" list of the amber questions — omit the list when nothing is amber), then `## Dimensional scoring` (exactly that heading — the frontend parser keys on it) holding one table in this row order with these exact tags: `Growth / Mobility (match)`, `Optionality / Exit (match)`, `Brand Value (match)`, `Role content (match)`, `City (hygiene)`, `Salary Adj for City (hygiene)`, `Work-Life Balance (hygiene)`, `**Match (rollup)**`, `Skills Match (ease)`, `Experience bar (ease)`, `Competition (ease)`, `**Ease (rollup)**`, `Best-fit Early-career Roles (context)`. Salary row = `salary_adj_for_city.summary`; rollup rows = the number plus a few plain words, never the formula. Then the tier's sections below. The report's **last line** is `Salary math: {salary_adj_for_city.math}`.
 
 - **T1 adds**, as separate short sections: `## A) Role summary` (small table: domain, function, seniority, remote, one-line TL;DR) · `## B) Gaps and opportunities` (only gaps that move the decision — often one, sometimes none, never padded; each = what they ask for, why it matters for you, the closing move and its effort shape; a structural wall is a constraint, said in one line) · `## C) Comp & demand` (one row: source + date in plain words, band, what it means for you after living costs — same gross as the Salary Adj score) · `## D) Recommendation` (2–4 sentences opening with the deciding factor and a plain call, e.g. "Message a recruiter about the start date first, then decide"; weigh live constraints such as an application cap at this company; consistent with the verdict grid) · `## E) Career path impact` (one or two real consequences for the user's actual targets in `user/profile.yml`, not a template).
-- **T2 adds:** `## Fit / gaps` (strongest match + biggest gap = the deciding factor) · `## Recommendation` (opens with the deciding factor, then one plain call consistent with the grid; `thin` carries "only if your pipeline is thin") · `## Path forward` (ONE sentence, no timelines).
+- **T2 adds:** `## Fit / gaps` (strongest match + biggest gap = the deciding factor) · `## Recommendation` (opens with the deciding factor, then one plain call consistent with the grid; `thin` says plainly it is a backup: "apply only as a backup") · `## Path forward` (ONE sentence, no timelines).
 - **T3 (title `# Gap & Growth:`) adds:** `## Gaps and opportunities` (the one thing standing between the user and the role) · Revisit when (a capability trigger, never a calendar date).
 - **Never write** a `## Why this score` section, a per-dimension gap sweep, or a requirement tick list.
 

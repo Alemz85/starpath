@@ -141,25 +141,61 @@ export const EASE_MID  = 5.0
 export const VERDICT_ORDER = Object.freeze(['blocked', 'skip', 'thin', 'growth', 'solid', 'stretch', 'go'])
 
 export const VERDICT_LABELS = Object.freeze({
-  go:      'Go',
-  stretch: 'Stretch',
-  growth:  'Growth target',
-  solid:   'Solid',
-  thin:    'If pipeline thin',
-  skip:    'Skip',
-  blocked: 'Blocked',
+  go:      'Strong fit',
+  stretch: 'Good fit, competitive',
+  growth:  'Out of reach for now',
+  solid:   'Decent fit',
+  thin:    'Weak fit',
+  skip:    'Poor fit',
+  blocked: 'Not eligible',
 })
 
-// The action phrase from the §4 grid, for "**Verdict:** Stretch — apply with prep".
+// The action phrase from the §4 grid, for "**Verdict:** Strong fit — apply now".
+// `blocked` has none: its label already says it all.
 export const VERDICT_ACTIONS = Object.freeze({
   go:      'apply now',
   stretch: 'apply with prep',
   growth:  'close the gap first',
   solid:   'apply',
-  thin:    'only if your pipeline is thin',
-  skip:    'recommend against applying',
-  blocked: 'not eligible',
+  thin:    'apply only as a backup',
+  skip:    "don't apply",
+  blocked: '',
 })
+
+// The words a person reads for a verdict: "Strong fit — apply now", or just
+// "Not eligible" when there is no action.
+export function verdictLine(verdict) {
+  const label = VERDICT_LABELS[verdict]
+  if (!label) return ''
+  const action = VERDICT_ACTIONS[verdict]
+  return action ? `${label} — ${action}` : label
+}
+
+// Labels reports used before the plain wording (2026-12). Older report headers
+// still carry them, so parsers must keep reading them.
+export const LEGACY_VERDICT_LABELS = Object.freeze({
+  go:      ['Go'],
+  stretch: ['Stretch'],
+  growth:  ['Growth target', 'Growth'],
+  solid:   ['Solid'],
+  thin:    ['If pipeline thin', 'Thin', 'Only if your pipeline is thin'],
+  skip:    ['Skip'],
+  blocked: ['Blocked'],
+})
+
+const VERDICT_BY_TEXT = new Map()
+for (const key of VERDICT_ORDER) {
+  for (const t of [key, VERDICT_LABELS[key], ...LEGACY_VERDICT_LABELS[key]]) {
+    VERDICT_BY_TEXT.set(t.toLowerCase(), key)
+  }
+}
+
+// A verdict key, label or legacy label ("go", "Strong fit", "If pipeline thin")
+// → verdict key, or null. Case-insensitive; a trailing ":" or "." is ignored.
+export function verdictFromLabel(text) {
+  const t = String(text ?? '').trim().toLowerCase().replace(/[:.]$/, '').trim()
+  return VERDICT_BY_TEXT.get(t) ?? null
+}
 
 export const VERDICT_TIERS = Object.freeze({
   go: 'T1', stretch: 'T2', solid: 'T2', thin: 'T2', growth: 'T3', skip: 'T4', blocked: 'T4',

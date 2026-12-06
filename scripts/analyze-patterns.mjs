@@ -23,7 +23,7 @@ import { dataRootFor } from './lib/data-root.mjs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { parseScoreHistory, analyzeScouting } from './lib/targeting-core.mjs';
-import { VERDICT_ORDER, VERDICT_LABELS } from './lib/score-bands.mjs';
+import { VERDICT_ORDER, verdictFromLabel } from './lib/score-bands.mjs';
 import { parseTracker, enrichEntries, analyzeOutcomes, archetypeFromReportHeader, buildArchetypeLookup } from './lib/patterns-core.mjs';
 import { loadOutcomeInputs } from './lib/outcome-inputs.mjs';
 import { analyzeApplicationOutcomes, rejectionPatterns } from './lib/outcome-stats.mjs';
@@ -49,16 +49,6 @@ const MIN_THRESHOLD = minThresholdIdx !== -1 && args[minThresholdIdx + 1] !== un
 // the pure, unit-tested ./lib/patterns-core.mjs. This file is the thin
 // file-reading wrapper: it reads applications.md + the linked report files off
 // disk, then hands the parsed data to the core.
-
-// "Stretch" / "If pipeline thin" / "go" → verdict key, or null.
-function verdictKeyFromLabel(text) {
-  const t = String(text || '').trim().toLowerCase();
-  if (!t) return null;
-  for (const key of VERDICT_ORDER) {
-    if (t === key || t === VERDICT_LABELS[key].toLowerCase()) return key;
-  }
-  return null;
-}
 
 // --- Parse a single report file ---
 function parseReport(reportPath) {
@@ -111,7 +101,7 @@ function parseReport(reportPath) {
   // v2 report header (docs/scoring-v2.md §8.5), bold already stripped:
   //   Match: 8.25/10 · Ease: 5.6/10
   //   Eligibility: amber — start date not stated
-  //   Verdict: Stretch — apply with prep
+  //   Verdict: Good fit, competitive — apply with prep
   const matchLine = plain.match(/^\s*(?:Match|Want):\s*([\d.]+)(?:\s*\/\s*10)?/im);
   const easeMatch = plain.match(/\bEase:\s*([\d.]+)(?:\s*\/\s*10)?/i);
   if (matchLine && easeMatch) {
@@ -121,7 +111,7 @@ function parseReport(reportPath) {
   const eligMatch = plain.match(/^\s*Eligibility:\s*(green|amber|red)\b/im);
   if (eligMatch) report.eligibility = eligMatch[1].toLowerCase();
   const verdictMatch = plain.match(/^\s*Verdict:\s*([^—\n-]+)/im);
-  if (verdictMatch) report.verdict = verdictKeyFromLabel(verdictMatch[1]);
+  if (verdictMatch) report.verdict = verdictFromLabel(verdictMatch[1]);  // new and pre-2026-12 labels
 
   // Extract gaps table
   const gapTableRegex = /\|\s*Gap\s*\|\s*Severity\s*\|.*?\n\|[-|\s]+\n([\s\S]*?)(?:\n\n|\n##|\n\*\*|$)/i;
@@ -229,7 +219,7 @@ function printSummary(result) {
     console.log('-'.repeat(40));
     console.log(`  ${mix}`);
     if (actionableRate !== null) console.log(`  ${actionableRate}% actionable (go / stretch / solid)`);
-    if (skipApplications > 0) console.log(`  ${skipApplications} application(s) sent to Skip-verdict listings`);
+    if (skipApplications > 0) console.log(`  ${skipApplications} application(s) sent to Poor fit listings`);
   }
 
   // Match / Ease by outcome (Priority is the sort key only; legacy X/10 rows are

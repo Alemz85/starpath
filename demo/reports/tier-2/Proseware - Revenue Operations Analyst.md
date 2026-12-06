@@ -5,7 +5,7 @@
 **Archetype:** Strategy & Operations
 **Match:** 6.75/10 · **Ease:** 6.33/10
 **Eligibility:** green
-**Verdict:** If pipeline thin — apply only if your pipeline is thin
+**Verdict:** Weak fit — apply only as a backup
 **Tier:** T2
 **URL:** https://example.com/jobs/proseware/revenue-operations-analyst-4930
 
@@ -41,7 +41,7 @@
 - **Biggest gap:** Half the job is CRM administration, which is neither the work you want nor a skill you have yet.
 
 ## Recommendation
-Only if your pipeline is thin: it is a reasonable job, but it pulls you towards sales operations rather than pricing.
+Weak fit — apply only as a backup: it is a reasonable job, but it pulls you towards sales operations rather than pricing.
 
 ## Path forward
 If you apply, ask in the first call how the week splits between analysis and CRM administration.

@@ -57,8 +57,8 @@ test('constants carry the spec values', () => {
 
 test('verdict labels and tiers match the spec grid', () => {
   assert.deepEqual(VERDICT_LABELS, {
-    go: 'Go', stretch: 'Stretch', growth: 'Growth target', solid: 'Solid',
-    thin: 'If pipeline thin', skip: 'Skip', blocked: 'Blocked',
+    go: 'Strong fit', stretch: 'Good fit, competitive', growth: 'Out of reach for now', solid: 'Decent fit',
+    thin: 'Weak fit', skip: 'Poor fit', blocked: 'Not eligible',
   })
   assert.deepEqual(VERDICT_TIER, {
     go: 'T1', stretch: 'T2', solid: 'T2', thin: 'T2', growth: 'T3', skip: 'T4', blocked: 'T4',

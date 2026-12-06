@@ -682,7 +682,7 @@ export function buildOutcomeRecommendations({
   if (verdictFloor?.lowest && verdictFloor.progressedCount >= 3 && verdictFloor.belowFloor >= 2) {
     const label = verdictFloor.lowestLabel
     recommendations.push({
-      action: `Focus PDFs and applications on verdict ${label} or better -- every application that progressed was ${label}+`,
+      action: `Focus PDFs and applications on verdict ${label} or better -- every application that progressed was ${label} or better`,
       reasoning: `${verdictFloor.progressedCount} applications progressed, none below ${label}; ${verdictFloor.belowFloor} with a lower verdict have not.`,
       impact: 'medium',
     })
@@ -691,7 +691,7 @@ export function buildOutcomeRecommendations({
   // 3b. Applications sent to Skip-verdict listings (the grid recommends against them).
   if (skipApplications >= 2) {
     recommendations.push({
-      action: `Stop applying to Skip-verdict roles -- ${skipApplications} applications went to listings the verdict grid says to skip`,
+      action: `Stop applying to Poor fit roles -- ${skipApplications} applications went to listings the verdict grid says not to apply to`,
       reasoning: 'Skip means the role is not worth applying to on Match and Ease; that effort is better spent on go / stretch / solid listings.',
       impact: 'medium',
     })

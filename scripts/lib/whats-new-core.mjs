@@ -187,11 +187,11 @@ export function indexScoresByUrl(scoreRows) {
  *
  *   go          verdict go: apply now.
  *   apply       verdict stretch or solid: apply (stretch: with prep).
- *   consider    verdict thin or growth: only if the pipeline is thin / close
- *               the gap first — worth a look, not a priority.
+ *   consider    verdict thin or growth: apply only as a backup / close the
+ *               gap first — worth a look, not a priority.
  *   needs-eval  added to the pipeline but never scored (or the score row has
  *               no usable verdict): unknown, go evaluate it.
- *   skip        verdict skip: recommend against applying.
+ *   skip        verdict skip: don't apply.
  *   blocked     eligibility red: not eligible. Rendered "blocked: <reason>".
  *   noise       surfaced but filtered/skipped by the scanner (not `added`).
  *
@@ -364,12 +364,12 @@ export function verdictStars(verdict) {
 }
 
 export const BUCKET_LABELS = {
-  go: 'Go — apply now',
-  apply: 'Apply (stretch / solid)',
-  consider: 'Worth a look (thin / growth)',
+  go: 'Strong fit — apply now',
+  apply: 'Apply (good or decent fit)',
+  consider: 'Worth a look (weak fit or out of reach for now)',
   'needs-eval': 'Needs eval',
-  skip: 'Skip',
-  blocked: 'Blocked',
+  skip: "Poor fit — don't apply",
+  blocked: 'Not eligible',
   noise: 'Filtered',
 }
 

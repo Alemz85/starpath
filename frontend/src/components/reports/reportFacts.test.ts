@@ -31,7 +31,7 @@ const T2 = `# Scouting: Lumen Freight — Operations Analyst
 Some fit notes.
 
 ## Recommendation
-Only if your pipeline is thin: the
+Weak fit — apply only as a backup: the
 team is small.
 
 ## Path forward
@@ -51,7 +51,7 @@ test('reportSummary: a bold TL;DR line also counts', () => {
 
 test('reportSummary: falls back to the Recommendation paragraph, joined onto one line', () => {
   assert.deepEqual(reportSummary(T2), {
-    text: 'Only if your pipeline is thin: the team is small.',
+    text: 'Weak fit — apply only as a backup: the team is small.',
     source: 'recommendation',
   })
 })

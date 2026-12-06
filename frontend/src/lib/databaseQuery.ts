@@ -11,7 +11,7 @@
 import type { ScoreEntry } from '@/types'
 import { canonicalizeArchetype } from './archetype'
 import { parseCities } from './entityId'
-import { VERDICT_LABELS, verdictOf } from './scoreBands'
+import { verdictFromLabel, verdictOf } from './scoreBands'
 
 export interface TokenFilters {
   company?: string
@@ -20,7 +20,7 @@ export interface TokenFilters {
   archetype?: string
   location?: string
   type?: string
-  /** Verdict key or label (`stretch`, `"growth target"`). */
+  /** Verdict key or label, current or legacy (`stretch`, `"out of reach for now"`, `"growth target"`). */
   verdict?: string
   /** green | amber | red */
   eligibility?: string
@@ -98,9 +98,8 @@ export function matchesTokenQuery(r: ScoreEntry, t: TokenFilters, freeText: stri
   }
   if (t.type && !r.employment_type.toLowerCase().includes(t.type.toLowerCase())) return false
   if (t.verdict) {
-    const wantedVerdict = t.verdict.toLowerCase()
     const v = verdictOf(r)
-    if (!v || (v !== wantedVerdict && VERDICT_LABELS[v].toLowerCase() !== wantedVerdict)) return false
+    if (!v || v !== verdictFromLabel(t.verdict)) return false
   }
   if (t.eligibility && (r.eligibility ?? '').toLowerCase() !== t.eligibility.toLowerCase()) return false
   if (t.minMatch != null && Number.isFinite(t.minMatch) && !(r.match != null && r.match >= t.minMatch)) return false

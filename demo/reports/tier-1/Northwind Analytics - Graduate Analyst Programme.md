@@ -5,7 +5,7 @@
 **Archetype:** Graduate / Rotational Programme
 **Match:** 8.5/10 · **Ease:** 7.63/10
 **Eligibility:** green
-**Verdict:** Go — apply now
+**Verdict:** Strong fit — apply now
 **Tier:** T1
 **URL:** https://example.com/jobs/northwind-analytics/graduate-analyst-programme-1042
 **Documents:** CV required · cover letter required · transcript required · references not stated · language test not stated · 1 file, 2 MB max · all documents in one PDF · from the posting

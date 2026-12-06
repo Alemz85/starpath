@@ -456,10 +456,10 @@ export function explainScore({ dims, eligibility, context }) {
     const reds = redItems(eligibility).map(r => `${CHECK_LABELS[r.check] ?? r.check}: ${r.reason}`)
     headline = `Blocked by eligibility (${reds.join('; ') || 'red'}).`
   } else if (verdict === 'go') {
-    holdingItBack = `Nothing: Match ${drv.match.score} and Ease ${drv.ease.score} both clear the Go thresholds.`
+    holdingItBack = `Nothing: Match ${drv.match.score} and Ease ${drv.ease.score} both clear the ${vLabel('go')} thresholds.`
     closestLever = 'None needed: already the top cell.'
     headline =
-      `Go: Match ${drv.match.score}, Ease ${drv.ease.score}; ` +
+      `${vLabel('go')}: Match ${drv.match.score}, Ease ${drv.ease.score}; ` +
       `${drv.match.topLift.label} and ${drv.ease.topLift.label} lead.`
   } else {
     holdingItBack = constraints[0]?.message ?? `${vLabel(verdict)} cell.`

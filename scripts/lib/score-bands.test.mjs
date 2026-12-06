@@ -45,6 +45,9 @@ import {
   EASE_MID,
   VERDICT_ORDER,
   VERDICT_LABELS,
+  VERDICT_ACTIONS,
+  verdictLine,
+  verdictFromLabel,
 } from './score-bands.mjs'
 
 // ─── savingsToBaseScore: the 10-tier savings band ─────────────────────────────
@@ -142,9 +145,30 @@ test('named constants match the spec', () => {
   assert.deepEqual([MATCH_HIGH, MATCH_MID, EASE_HIGH, EASE_MID], [8.0, 6.5, 7.0, 5.0])
   assert.deepEqual([...VERDICT_ORDER], ['blocked', 'skip', 'thin', 'growth', 'solid', 'stretch', 'go'])
   assert.deepEqual({ ...VERDICT_LABELS }, {
-    go: 'Go', stretch: 'Stretch', growth: 'Growth target', solid: 'Solid',
-    thin: 'If pipeline thin', skip: 'Skip', blocked: 'Blocked',
+    go: 'Strong fit', stretch: 'Good fit, competitive', growth: 'Out of reach for now', solid: 'Decent fit',
+    thin: 'Weak fit', skip: 'Poor fit', blocked: 'Not eligible',
   })
+  assert.deepEqual({ ...VERDICT_ACTIONS }, {
+    go: 'apply now', stretch: 'apply with prep', growth: 'close the gap first', solid: 'apply',
+    thin: 'apply only as a backup', skip: "don't apply", blocked: '',
+  })
+  assert.equal(verdictLine('stretch'), 'Good fit, competitive — apply with prep')
+  assert.equal(verdictLine('blocked'), 'Not eligible')
+})
+
+test('verdictFromLabel reads keys, current labels and pre-2026-12 labels', () => {
+  for (const v of VERDICT_ORDER) {
+    assert.equal(verdictFromLabel(v), v)
+    assert.equal(verdictFromLabel(VERDICT_LABELS[v]), v)
+    assert.equal(verdictFromLabel(VERDICT_LABELS[v].toUpperCase()), v)
+  }
+  assert.equal(verdictFromLabel('Go'), 'go')
+  assert.equal(verdictFromLabel('Growth target'), 'growth')
+  assert.equal(verdictFromLabel('If pipeline thin'), 'thin')
+  assert.equal(verdictFromLabel('Blocked'), 'blocked')
+  assert.equal(verdictFromLabel('Weak fit:'), 'thin')
+  assert.equal(verdictFromLabel('nonsense'), null)
+  assert.equal(verdictFromLabel(null), null)
 })
 
 // ─── v2: rollupMatch ───────────────────────────────────────────────────────────

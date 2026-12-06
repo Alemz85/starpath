@@ -5,7 +5,7 @@
 **Archetype:** Business / Data Analyst
 **Match:** 8.25/10 · **Ease:** 6.13/10
 **Eligibility:** amber — German B2 required, you have B1 (1 step below)
-**Verdict:** Stretch — apply with prep
+**Verdict:** Good fit, competitive — apply with prep
 **Tier:** T2
 **URL:** https://example.com/jobs/fabrikam/business-analyst-supply-chain-5381
 
@@ -44,7 +44,7 @@
 - **Biggest gap:** German. They ask for B2 and yours is B1, which could end the process at the first call.
 
 ## Recommendation
-Stretch — apply, but ask the recruiter first whether B1 German is enough for this team.
+Good fit, competitive — apply, but ask the recruiter first whether B1 German is enough for this team.
 
 ## Path forward
 Message the recruiter about the German level before you spend time on the cover letter.

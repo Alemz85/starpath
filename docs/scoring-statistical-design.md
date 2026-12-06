@@ -333,8 +333,8 @@ Ease, each against its own floor, and the actionable share). It asserts a direct
 The Trends time chart counts distinct listings per week or month **by the
 period they were posted** (scan-history's `posted_date`, else the period they
 were first evaluated). Each bar is split into the **strong-match** listings (Match ≥
-`MATCH_HIGH` and not blocked: the high-Match row of the verdict grid, i.e. Go,
-Stretch or Growth target) and the rest, with the blocked share on top. The
+`MATCH_HIGH` and not blocked: the high-Match row of the verdict grid, i.e. Strong fit,
+Good fit, competitive or Out of reach for now) and the rest, with the blocked share on top. The
 count and the split are tallies, not score claims, so they are **ungated**.
 No score statistic (no mean Match) is drawn on this chart: at one person's
 volume a per-week mean would sit under § 3.3's gate almost every week.

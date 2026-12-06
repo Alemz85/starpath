@@ -3,10 +3,10 @@
 **Date:** 2026-09-14
 **Location:** Vienna, Austria · hybrid
 **Archetype:** Strategy & Operations
-**Mode:** scouting (growth target)
+**Mode:** scouting (gap & growth)
 **Match:** 9/10 · **Ease:** 4.4/10
 **Eligibility:** green
-**Verdict:** Growth target — close the gap first
+**Verdict:** Out of reach for now — close the gap first
 **Tier:** T3
 **URL:** https://example.com/jobs/alpine-ski-house/corporate-strategy-associate-5520
 
