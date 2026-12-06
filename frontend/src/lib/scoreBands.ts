@@ -34,34 +34,35 @@ export const VERDICTS: readonly Verdict[] = ['go', 'stretch', 'growth', 'solid',
 /** Short labels (spec §4 `VERDICT_LABELS`). */
 export const VERDICT_LABELS: Record<Verdict, string> = {
   go: 'Strong fit',
-  stretch: 'Good fit, competitive',
-  growth: 'Out of reach for now',
-  solid: 'Decent fit',
-  thin: 'Weak fit',
+  stretch: 'Competitive',
+  growth: 'Too early',
+  solid: 'Good fit',
+  thin: 'Backup',
   skip: 'Poor fit',
   blocked: 'Not eligible',
 }
 
-/** The one-line action that goes with each verdict cell (spec §4 grid).
+/** The short action that goes with each verdict cell (spec §4 grid).
  *  `blocked` has none: its label already says it all. */
 export const VERDICT_ACTIONS: Record<Verdict, string> = {
-  go: 'apply now',
-  stretch: 'apply with prep',
-  growth: 'close the gap first',
+  go: 'apply',
+  stretch: 'prepare first',
+  growth: 'build first',
   solid: 'apply',
-  thin: 'apply only as a backup',
-  skip: "don't apply",
+  thin: 'optional',
+  skip: 'skip',
   blocked: '',
 }
 
-/** Labels reports used before the plain wording (2026-12). Older report
- *  headers still carry them, so parsers keep reading them. */
+/** Labels reports used before the current wording, so parsers keep reading
+ *  older report headers: the original grid names (until 2026-12) and the
+ *  longer plain labels briefly used in 2026-12. Mirror of score-bands.mjs. */
 export const LEGACY_VERDICT_LABELS: Record<Verdict, readonly string[]> = {
   go: ['Go'],
-  stretch: ['Stretch'],
-  growth: ['Growth target', 'Growth'],
-  solid: ['Solid'],
-  thin: ['If pipeline thin', 'Thin', 'Only if your pipeline is thin'],
+  stretch: ['Stretch', 'Good fit, competitive'],
+  growth: ['Growth target', 'Growth', 'Out of reach for now'],
+  solid: ['Solid', 'Decent fit'],
+  thin: ['If pipeline thin', 'Thin', 'Only if your pipeline is thin', 'Weak fit'],
   skip: ['Skip'],
   blocked: ['Blocked'],
 }

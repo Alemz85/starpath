@@ -70,7 +70,7 @@ export function tierColor(tier: TierKey | string | undefined | null, alpha?: num
 
 // The verdict copy (scoring v2, docs/scoring-v2.md §4) — the ONE place a
 // verdict key becomes words. `short` → the label ("Strong fit"); default → the
-// label with its action ("Strong fit — apply now"; "Not eligible" has none). A verdict has no colour
+// label with its action ("Strong fit — apply"; "Not eligible" has none). A verdict has no colour
 // of its own: use `verdictTier(v)` with the tier tokens / TierChip.
 export function tierVerdict(verdict: Verdict | string | null | undefined, opts: { short?: boolean } = {}): string {
   const v = normalizeVerdict(verdict ?? '')

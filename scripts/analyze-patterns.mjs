@@ -101,7 +101,7 @@ function parseReport(reportPath) {
   // v2 report header (docs/scoring-v2.md §8.5), bold already stripped:
   //   Match: 8.25/10 · Ease: 5.6/10
   //   Eligibility: amber — start date not stated
-  //   Verdict: Good fit, competitive — apply with prep
+  //   Verdict: Competitive — prepare first
   const matchLine = plain.match(/^\s*(?:Match|Want):\s*([\d.]+)(?:\s*\/\s*10)?/im);
   const easeMatch = plain.match(/\bEase:\s*([\d.]+)(?:\s*\/\s*10)?/i);
   if (matchLine && easeMatch) {

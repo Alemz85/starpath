@@ -5,7 +5,7 @@
 **Archetype:** Marketing Analytics
 **Match:** 7.25/10 · **Ease:** 7.69/10
 **Eligibility:** green
-**Verdict:** Decent fit — apply
+**Verdict:** Good fit — apply
 **Tier:** T2
 **URL:** https://example.com/jobs/litware/marketing-analytics-associate-5862
 
@@ -41,7 +41,7 @@
 - **Biggest gap:** It is a step sideways from pricing, and Porto pays the least of your cities.
 
 ## Recommendation
-Decent fit — apply; the posting closes soon.
+Good fit — apply; the posting closes soon.
 
 ## Path forward
 Before you submit, move one line on customer segmentation from your capstone to the top of your CV.

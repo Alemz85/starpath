@@ -5,7 +5,7 @@
 **Archetype:** Graduate / Rotational Programme
 **Match:** 8.25/10 · **Ease:** 6.5/10
 **Eligibility:** green
-**Verdict:** Good fit, competitive — apply with prep
+**Verdict:** Competitive — prepare first
 **Tier:** T2
 **URL:** https://example.com/jobs/woodgrove-bank/data-and-strategy-graduate-programme-7731
 
@@ -41,7 +41,7 @@
 - **Biggest gap:** The crowd. Thousands apply, and they say they prefer a previous finance internship, which your CV doesn’t show.
 
 ## Recommendation
-Good fit, competitive — apply, but first make your finance angle visible: your thesis is about pricing, and a bank prices products too.
+Competitive — prepare first: make your finance angle visible, since your thesis is about pricing, and a bank prices products too.
 
 ## Path forward
 Rewrite your CV summary so the thesis and the forecasting capstone read as finance-relevant work before you submit.

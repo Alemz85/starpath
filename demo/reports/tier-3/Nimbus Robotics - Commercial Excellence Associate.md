@@ -6,7 +6,7 @@
 **Mode:** scouting (gap & growth)
 **Match:** 8.5/10 · **Ease:** 4.28/10
 **Eligibility:** green
-**Verdict:** Out of reach for now — close the gap first
+**Verdict:** Too early — build first
 **Tier:** T3
 **URL:** https://example.com/jobs/nimbus-robotics/commercial-excellence-associate-7212
 

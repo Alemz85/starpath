@@ -140,7 +140,7 @@ Physical storage uses the tier keys: `go` → `T1` · `stretch` / `solid` / `thi
 **Documents:** {CV {state} · cover letter {state} · transcript {state} · references {state} · language test {state} · {upload limits} · from the posting | not stated}
 ```
 
-The Verdict line is `{verdict_label} — {verdict_action}` exactly as `_shared.md` § Standard report block format lists it (`Strong fit — apply now`, `Good fit, competitive — apply with prep`, `Decent fit — apply`, `Weak fit — apply only as a backup`, `Out of reach for now — close the gap first`).
+The Verdict line is `{verdict_label} — {verdict_action}` exactly as `_shared.md` § Standard report block format lists it (`Strong fit — apply`, `Competitive — prepare first`, `Good fit — apply`, `Backup — optional`, `Too early — build first`).
 
 **Header discipline.** Each value is a clean short key/value pair — no parentheticals, no run-context annotations. The Tier line is mandatory and must match the report's tier directory.
 
@@ -154,7 +154,7 @@ The Verdict line is `{verdict_label} — {verdict_action}` exactly as `_shared.m
 
 Every report body is `## Eligibility`, `## Dimensional scoring` (see `_shared.md` § Standard report block format), then the tier's prose sections, and it **ends with the footer line** `Salary math: {salary_adj_for_city.math}`. The `growth` report uses the title prefix `# Gap & Growth:` and Mode `scouting (gap & growth)`.
 
-### `go` — Strong fit: apply now (T1)
+### `go` — Strong fit: apply (T1)
 
 Generate a **full report** — header + tables + the sections under "T1 body" below. Saved to `reports/tier-1/`. Promotion hint `READY`.
 
@@ -170,7 +170,7 @@ Generate a **short summary report**. Universal header (`**Tier:** T2`, `reports/
 - **Biggest gap:** {the deciding factor, in plain words. Same one the Recommendation names.}
 
 ## Recommendation
-{One line, the plain call: "Good fit, competitive — apply, but first fix X" | "Decent fit — apply" | "Weak fit — apply only as a backup: …". Use "Track company only" only when a constraint the gate couldn't model (deadline passed, an application cap at this company) overrides the grid — and name it in the same line.}
+{One line, the plain call: "Competitive — prepare first: fix X, then apply" | "Good fit — apply" | "Backup — optional: …". Use "Track company only" only when a constraint the gate couldn't model (deadline passed, an application cap at this company) overrides the grid — and name it in the same line.}
 
 ## Path forward
 {ONE sentence: the one thing to do before submitting ("Ask the recruiter about the start date before you spend time on the application"). No timelines, no bullets.}
@@ -178,7 +178,7 @@ Generate a **short summary report**. Universal header (`**Tier:** T2`, `reports/
 
 Promotion hint: `MONITOR` for `stretch` and `solid`; blank for `thin`. All three write `T2` to scouting.md, report headers and score-history.tsv.
 
-### `growth` — Out of reach for now: close the gap first (T3)
+### `growth` — Too early: build first (T3)
 
 Match ≥ 8.0 but Ease < 5.0 (often the experience wall). Generate a **Gap & Growth Report** — a roadmap, not a rejection. Universal header (title `# Gap & Growth:`, `**Tier:** T3`, `reports/tier-3/`):
 

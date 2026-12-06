@@ -215,16 +215,16 @@ Constants: `MATCH_HIGH = 8.0`, `MATCH_MID = 6.5`, `EASE_HIGH = 7.0`, `EASE_MID =
 
 | | Ease ≥ 7.0 | 5.0 ≤ Ease < 7.0 | Ease < 5.0 |
 |---|---|---|---|
-| **Match ≥ 8.0** | `go` — Strong fit: apply now (T1) | `stretch` — Good fit, competitive: apply with prep (T2) | `growth` — Out of reach for now: close the gap first (T3) |
-| **6.5 ≤ Match < 8.0** | `solid` — Decent fit: apply (T2) | `thin` — Weak fit: apply only as a backup (T2) | `skip` (T4) |
+| **Match ≥ 8.0** | `go` — Strong fit: apply (T1) | `stretch` — Competitive: prepare first (T2) | `growth` — Too early: build first (T3) |
+| **6.5 ≤ Match < 8.0** | `solid` — Good fit: apply (T2) | `thin` — Backup: optional (T2) | `skip` (T4) |
 | **Match < 6.5** | `skip` — Poor fit: easy, but a weak match (T4) | `skip` (T4) | `skip` (T4) |
 | **Eligibility red** | `blocked` (T4) | | |
 
-`assignVerdict({ match, ease, eligibility })` → `{ verdict, tier, reason }` in `score-bands.mjs`. Labels (`VERDICT_LABELS`): go "Strong fit", stretch "Good fit, competitive", growth "Out of reach for now", solid "Decent fit", thin "Weak fit", skip "Poor fit", blocked "Not eligible". Actions (`VERDICT_ACTIONS`): "apply now", "apply with prep", "close the gap first", "apply", "apply only as a backup", "don't apply", and none for blocked. Reports written before 2026-12 carry the older labels (Go, Stretch, Growth target, Solid, If pipeline thin, Skip, Blocked); `verdictFromLabel()` reads both.
+`assignVerdict({ match, ease, eligibility })` → `{ verdict, tier, reason }` in `score-bands.mjs`. Labels (`VERDICT_LABELS`): go "Strong fit", stretch "Competitive", growth "Too early", solid "Good fit", thin "Backup", skip "Poor fit", blocked "Not eligible". Actions (`VERDICT_ACTIONS`): "apply", "prepare first", "build first", "apply", "optional", "skip", and none for blocked. Older reports carry earlier labels (until 2026-12: Go, Stretch, Growth target, Solid, If pipeline thin, Skip, Blocked; briefly in 2026-12: Good fit, competitive, Out of reach for now, Decent fit, Weak fit); `verdictFromLabel()` reads them all.
 
 Report depth by tier is unchanged: T1 full report, T2 short (Fit/gaps + Verdict + Path forward), T3 Gap & Growth roadmap, T4 no file.
 
-**Ethical-use rule:** recommend against applying when the verdict is `skip` or `blocked` (this replaces "Overall below 7.0"). `thin` is allowed only as a backup, said plainly ("apply only as a backup").
+**Ethical-use rule:** recommend against applying when the verdict is `skip` or `blocked` (this replaces "Overall below 7.0"). `thin` is allowed only as an optional backup, said plainly.
 
 Promotion hint: `READY` for `go`; `MONITOR` for `stretch` and `solid`; blank otherwise.
 
@@ -270,8 +270,8 @@ On red: returns eligibility + `verdict: "blocked"`, `tier: "T4"`, `match: null`,
   "ease": { "score": 5.6, "geometric": 6.1, "wall": false, "amber_penalty": 0.5 },
   "priority": 6.8,
   "verdict": "stretch",
-  "verdict_label": "Good fit, competitive",
-  "verdict_action": "apply with prep",
+  "verdict_label": "Competitive",
+  "verdict_action": "prepare first",
   "tier": "T2",
   "tier_reason": "Match 8.25 ≥ 8.0, Ease 5.6 in 5.0–7.0",
   "explanation": { ... §7 ... }
@@ -328,7 +328,7 @@ Column layout unchanged (10 columns). The `Score` cell for new rows is `M8.3 E5.
 ```
 **Match:** 8.25/10 · **Ease:** 5.6/10
 **Eligibility:** amber — start date not stated
-**Verdict:** Good fit, competitive — apply with prep
+**Verdict:** Competitive — prepare first
 **Tier:** T2
 **URL:** ...
 ```

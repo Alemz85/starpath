@@ -432,18 +432,18 @@ Getting hired is a funnel — each stage multiplies the odds — so one weak dim
 
 | | Ease ≥ 7.0 | 5.0 ≤ Ease < 7.0 | Ease < 5.0 |
 |---|---|---|---|
-| **Match ≥ 8.0** | `go` — Strong fit: apply now (T1) | `stretch` — Good fit, competitive: apply with prep (T2) | `growth` — Out of reach for now: close the gap first (T3) |
-| **6.5 ≤ Match < 8.0** | `solid` — Decent fit: apply (T2) | `thin` — Weak fit: apply only as a backup (T2) | `skip` (T4) |
+| **Match ≥ 8.0** | `go` — Strong fit: apply (T1) | `stretch` — Competitive: prepare first (T2) | `growth` — Too early: build first (T3) |
+| **6.5 ≤ Match < 8.0** | `solid` — Good fit: apply (T2) | `thin` — Backup: optional (T2) | `skip` (T4) |
 | **Match < 6.5** | `skip` — Poor fit: easy, but a weak match (T4) | `skip` (T4) | `skip` (T4) |
 | **Eligibility red** | `blocked` (T4) | | |
 
-Verdict labels: `go` "Strong fit" · `stretch` "Good fit, competitive" · `growth` "Out of reach for now" · `solid` "Decent fit" · `thin` "Weak fit" · `skip` "Poor fit" · `blocked` "Not eligible". The script returns `verdict`, `verdict_label`, `verdict_action`, `tier` and `tier_reason` — use them verbatim.
+Verdict labels: `go` "Strong fit" · `stretch` "Competitive" · `growth` "Too early" · `solid` "Good fit" · `thin` "Backup" · `skip` "Poor fit" · `blocked` "Not eligible". The script returns `verdict`, `verdict_label`, `verdict_action`, `tier` and `tier_reason` — use them verbatim.
 
 **Report depth by tier:** T1 full report · T2 short report (Fit/gaps + Verdict + Path forward) · T3 Gap & Growth roadmap · T4 no file (skip and blocked are still logged).
 
 **Promotion hint:** `READY` for `go`; `MONITOR` for `stretch` and `solid`; blank otherwise.
 
-**Ethical-use rule:** recommend against applying when the verdict is `skip` or `blocked`. `thin` is allowed only as a backup, said plainly ("apply only as a backup"). The verdict is downstream of the scores — if it feels wrong, fix the scores and their evidence, never the prose.
+**Ethical-use rule:** recommend against applying when the verdict is `skip` or `blocked`. `thin` is allowed only as an optional backup, said plainly. The verdict is downstream of the scores — if it feels wrong, fix the scores and their evidence, never the prose.
 
 ### Priority (sort key only)
 
@@ -509,7 +509,7 @@ Sibling roles still differ on **Skills Match** (different stacks), **Role conten
 ```markdown
 **Match:** 8.25/10 · **Ease:** 5.6/10
 **Eligibility:** amber — start date not stated
-**Verdict:** Good fit, competitive — apply with prep
+**Verdict:** Competitive — prepare first
 **TL;DR:** The role fits on skills; the start date is the open question, so ask first.
 **Tier:** T2
 **URL:** {listing-specific url or "—"}
@@ -517,7 +517,7 @@ Sibling roles still differ on **Skills Match** (different stacks), **Role conten
 
 - `**Eligibility:**` is `green`, or `amber — {reasons, ;-joined}`. (Red listings write no report.)
 - `**TL;DR:**` is one plain sentence: the deciding factor and the call. Every report that writes a file carries it (the app shows it as the report's summary).
-- `**Verdict:**` is `{verdict_label} — {verdict_action}`: `Strong fit — apply now` · `Good fit, competitive — apply with prep` · `Out of reach for now — close the gap first` · `Decent fit — apply` · `Weak fit — apply only as a backup`.
+- `**Verdict:**` is `{verdict_label} — {verdict_action}`: `Strong fit — apply` · `Competitive — prepare first` · `Too early — build first` · `Good fit — apply` · `Backup — optional`.
 
 **Body**, in order:
 

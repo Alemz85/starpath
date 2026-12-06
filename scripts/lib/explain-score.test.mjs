@@ -133,7 +133,7 @@ test('verdictLevers: smallest single-dim raise, replayed through the engine', ()
   const l = verdictLevers(X(D(), AMBER1))
   assert.equal(l[0].dimension, 'experience_bar')
   assert.deepEqual([l[0].from, l[0].to, l[0].lift, l[0].fromVerdict, l[0].newVerdict], [6, 9, 3, 'stretch', 'go'])
-  assert.match(l[0].message, /Experience bar 6 → 9 \(\+3\) would move this from Good fit, competitive to Strong fit\./)
+  assert.match(l[0].message, /Experience bar 6 → 9 \(\+3\) would move this from Competitive to Strong fit\./)
   // proof by replay: the lever's target really is a go
   const dims = { ...D(), experience_bar: 9 }
   const v = assignVerdict({ match: rollupMatch(dims).score, ease: rollupEase(dims, { amber_count: 1 }).score, eligibility: 'amber' })
@@ -212,11 +212,11 @@ test('explainScore: verdict matches the engine, and whyThisScore carries both la
   assert.equal(
     out.whyThisScore,
     '- **Holding it back:** Ease 6.14 is below 7.0; its weakest stage is Experience bar 6/10.\n' +
-    '- **Closest lever:** Experience bar 6 → 9 (+3) would move this from Good fit, competitive to Strong fit.',
+    '- **Closest lever:** Experience bar 6 → 9 (+3) would move this from Competitive to Strong fit.',
   )
   assert.equal(out.holdingItBack, out.bindingConstraints[0].message)
   assert.equal(out.closestLever, out.levers[0].message)
-  assert.match(out.headline, /^Good fit, competitive: .* Closest lever: /)
+  assert.match(out.headline, /^Competitive: .* Closest lever: /)
 })
 
 test('explainScore: go headline, nothing holding it back', () => {

@@ -185,13 +185,12 @@ export function indexScoresByUrl(scoreRows) {
  * (docs/scoring-v2.md §4) — never off a cut-off on a number. Order = how
  * loudly to surface:
  *
- *   go          verdict go: apply now.
+ *   go          verdict go: apply.
  *   apply       verdict stretch or solid: apply (stretch: with prep).
- *   consider    verdict thin or growth: apply only as a backup / close the
- *               gap first — worth a look, not a priority.
+ *   consider    verdict thin or growth: an optional backup / build first — worth a look, not a priority.
  *   needs-eval  added to the pipeline but never scored (or the score row has
  *               no usable verdict): unknown, go evaluate it.
- *   skip        verdict skip: don't apply.
+ *   skip        verdict skip: skip it.
  *   blocked     eligibility red: not eligible. Rendered "blocked: <reason>".
  *   noise       surfaced but filtered/skipped by the scanner (not `added`).
  *
@@ -364,11 +363,11 @@ export function verdictStars(verdict) {
 }
 
 export const BUCKET_LABELS = {
-  go: 'Strong fit — apply now',
-  apply: 'Apply (good or decent fit)',
-  consider: 'Worth a look (weak fit or out of reach for now)',
+  go: 'Strong fit — apply',
+  apply: 'Apply (competitive or good fit)',
+  consider: 'Worth a look (backup or too early)',
   'needs-eval': 'Needs eval',
-  skip: "Poor fit — don't apply",
+  skip: "Poor fit — skip",
   blocked: 'Not eligible',
   noise: 'Filtered',
 }

@@ -142,27 +142,27 @@ export const VERDICT_ORDER = Object.freeze(['blocked', 'skip', 'thin', 'growth',
 
 export const VERDICT_LABELS = Object.freeze({
   go:      'Strong fit',
-  stretch: 'Good fit, competitive',
-  growth:  'Out of reach for now',
-  solid:   'Decent fit',
-  thin:    'Weak fit',
+  stretch: 'Competitive',
+  growth:  'Too early',
+  solid:   'Good fit',
+  thin:    'Backup',
   skip:    'Poor fit',
   blocked: 'Not eligible',
 })
 
-// The action phrase from the §4 grid, for "**Verdict:** Strong fit — apply now".
+// The action from the §4 grid, for "**Verdict:** Strong fit — apply".
 // `blocked` has none: its label already says it all.
 export const VERDICT_ACTIONS = Object.freeze({
-  go:      'apply now',
-  stretch: 'apply with prep',
-  growth:  'close the gap first',
+  go:      'apply',
+  stretch: 'prepare first',
+  growth:  'build first',
   solid:   'apply',
-  thin:    'apply only as a backup',
-  skip:    "don't apply",
+  thin:    'optional',
+  skip:    'skip',
   blocked: '',
 })
 
-// The words a person reads for a verdict: "Strong fit — apply now", or just
+// The words a person reads for a verdict: "Strong fit — apply", or just
 // "Not eligible" when there is no action.
 export function verdictLine(verdict) {
   const label = VERDICT_LABELS[verdict]
@@ -171,14 +171,15 @@ export function verdictLine(verdict) {
   return action ? `${label} — ${action}` : label
 }
 
-// Labels reports used before the plain wording (2026-12). Older report headers
-// still carry them, so parsers must keep reading them.
+// Labels reports used before the current wording, so parsers keep reading
+// older report headers: the original grid names (until 2026-12) and the
+// longer plain labels briefly used in 2026-12 ("Good fit, competitive").
 export const LEGACY_VERDICT_LABELS = Object.freeze({
   go:      ['Go'],
-  stretch: ['Stretch'],
-  growth:  ['Growth target', 'Growth'],
-  solid:   ['Solid'],
-  thin:    ['If pipeline thin', 'Thin', 'Only if your pipeline is thin'],
+  stretch: ['Stretch', 'Good fit, competitive'],
+  growth:  ['Growth target', 'Growth', 'Out of reach for now'],
+  solid:   ['Solid', 'Decent fit'],
+  thin:    ['If pipeline thin', 'Thin', 'Only if your pipeline is thin', 'Weak fit'],
   skip:    ['Skip'],
   blocked: ['Blocked'],
 })
@@ -190,7 +191,7 @@ for (const key of VERDICT_ORDER) {
   }
 }
 
-// A verdict key, label or legacy label ("go", "Strong fit", "If pipeline thin")
+// A verdict key, label or legacy label ("go", "Competitive", "If pipeline thin")
 // → verdict key, or null. Case-insensitive; a trailing ":" or "." is ignored.
 export function verdictFromLabel(text) {
   const t = String(text ?? '').trim().toLowerCase().replace(/[:.]$/, '').trim()

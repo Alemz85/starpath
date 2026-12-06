@@ -247,7 +247,7 @@ export const listings = [
     report: {
       strongest: 'A guaranteed two-year path through data and strategy teams, at a bank recruiters everywhere recognise.',
       biggest: 'The crowd. Thousands apply, and they say they prefer a previous finance internship, which your CV doesn’t show.',
-      recommendation: 'Good fit, competitive — apply, but first make your finance angle visible: your thesis is about pricing, and a bank prices products too.',
+      recommendation: 'Competitive — prepare first: make your finance angle visible, since your thesis is about pricing, and a bank prices products too.',
       path: 'Rewrite your CV summary so the thesis and the forecasting capstone read as finance-relevant work before you submit.',
     },
   },
@@ -403,7 +403,7 @@ export const listings = [
     report: {
       strongest: 'A Vienna analyst seat with plain, hands-on SQL work.',
       biggest: 'There is no visible path beyond the job, and they want a year of reporting experience you don’t quite have.',
-      recommendation: 'Weak fit — apply only as a backup: keep it in reserve in case the Contoso process stalls, since both are in Vienna and Contoso is the better seat.',
+      recommendation: 'Backup — optional: keep it in reserve in case the Contoso process stalls, since both are in Vienna and Contoso is the better seat.',
       path: 'Wait for the Contoso outcome before you spend time on this application.',
     },
   },
@@ -459,7 +459,7 @@ export const listings = [
     report: {
       strongest: 'Day-to-day experiment and funnel work at a company where analysts grow into product roles.',
       biggest: 'They ask for a year of product analytics, and your experience is commercial. Your experiment-design coursework is the closest thing you have.',
-      recommendation: 'Good fit, competitive — apply, but first build one small product-analytics example you can show.',
+      recommendation: 'Competitive — prepare first: build one small product-analytics example you can show.',
       path: 'Write up a funnel and A/B analysis on a public product dataset and link it in your application.',
     },
   },
@@ -546,7 +546,7 @@ export const listings = [
     report: {
       strongest: 'Forecasting and inventory work at a manufacturer every recruiter knows.',
       biggest: 'German. They ask for B2 and yours is B1, which could end the process at the first call.',
-      recommendation: 'Good fit, competitive — apply, but ask the recruiter first whether B1 German is enough for this team.',
+      recommendation: 'Competitive — prepare first: ask the recruiter whether B1 German is enough for this team.',
       path: 'Message the recruiter about the German level before you spend time on the cover letter.',
     },
   },
@@ -603,7 +603,7 @@ export const listings = [
     report: {
       strongest: 'Hands-on operations analysis in Lyon, with little competition for the seat.',
       biggest: 'The name. Outside logistics, recruiters won’t recognise it, so it does less for your next move than a bigger brand would.',
-      recommendation: 'Decent fit — apply.',
+      recommendation: 'Good fit — apply.',
       path: 'Message Julien Faure, who lectured your logistics elective and works on the network planning team, before you apply.',
     },
   },
@@ -647,7 +647,7 @@ export const listings = [
     report: {
       strongest: 'Forecast and pipeline analysis at a growing software company.',
       biggest: 'Half the job is CRM administration, which is neither the work you want nor a skill you have yet.',
-      recommendation: 'Weak fit — apply only as a backup: it is a reasonable job, but it pulls you towards sales operations rather than pricing.',
+      recommendation: 'Backup — optional: it is a reasonable job, but it pulls you towards sales operations rather than pricing.',
       path: 'If you apply, ask in the first call how the week splits between analysis and CRM administration.',
     },
   },
@@ -691,7 +691,7 @@ export const listings = [
     report: {
       strongest: 'A steady analytics role you clearly qualify for, with a short hiring process.',
       biggest: 'It is a step sideways from pricing, and Porto pays the least of your cities.',
-      recommendation: 'Decent fit — apply; the posting closes soon.',
+      recommendation: 'Good fit — apply; the posting closes soon.',
       path: 'Before you submit, move one line on customer segmentation from your capstone to the top of your CV.',
     },
   },

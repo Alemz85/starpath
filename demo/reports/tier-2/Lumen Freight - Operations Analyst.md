@@ -5,7 +5,7 @@
 **Archetype:** Strategy & Operations
 **Match:** 7.13/10 · **Ease:** 8/10
 **Eligibility:** green
-**Verdict:** Decent fit — apply
+**Verdict:** Good fit — apply
 **Tier:** T2
 **URL:** https://example.com/jobs/lumen-freight/operations-analyst-2547
 
@@ -41,7 +41,7 @@
 - **Biggest gap:** The name. Outside logistics, recruiters won’t recognise it, so it does less for your next move than a bigger brand would.
 
 ## Recommendation
-Decent fit — apply.
+Good fit — apply.
 
 ## Path forward
 Message Julien Faure, who lectured your logistics elective and works on the network planning team, before you apply.

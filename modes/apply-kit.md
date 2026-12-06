@@ -123,7 +123,7 @@ roster sorted least-ready-first so the user sees where to spend effort.
 - **Respect the verdict.** Readiness is orthogonal to fit. If the scouting
   report's verdict is `skip` or `blocked` (see `modes/_shared.md` § Verdict grid),
   a "ready" kit still shouldn't be sent — surface the verdict caveat alongside
-  readiness; a `thin` verdict says plainly it is a backup ("apply only as a backup").
+  readiness; a `thin` verdict says plainly it is an optional backup.
 - **All logic stays pure + tested.** Status/verdict/ranking live in
   `scripts/lib/apply-kit-core.mjs` (unit-tested); the CLI is only I/O. Keep it
   that way — don't push readiness rules into the CLI or the prose.

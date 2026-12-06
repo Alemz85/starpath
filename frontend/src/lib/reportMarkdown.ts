@@ -71,7 +71,7 @@ export function extractMetadata(text: string): {
 //
 //   **Match:** 8.25/10 · **Ease:** 5.6/10
 //   **Eligibility:** amber — start date not stated
-//   **Verdict:** Good fit, competitive — apply with prep
+//   **Verdict:** Competitive — prepare first
 //   **Tier:** T2
 
 export interface ReportHeader {
@@ -81,7 +81,7 @@ export interface ReportHeader {
   /** Text after the status (`— start date not stated`), dash stripped. */
   eligibilityReason: string
   verdict: Verdict | null
-  /** The verdict line's action text (`apply with prep`), dash stripped. */
+  /** The verdict line's action text (`prepare first`), dash stripped. */
   verdictAction: string
   tier: string | null
 }

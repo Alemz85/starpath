@@ -133,7 +133,7 @@ Example:
 > Key findings:
 > - 9 of 11 exactly dated rejections came within 2 days of sending (moderate confidence) -- consistent with automated screening; 7 of them were roles asking for a language the CV doesn't list
 > - Regional/global remote roles: 6 of 10 got a reply (moderate); geo-restricted: 0 of 7 -- withheld (8 needed), but every one was a US/Canada-only posting
-> - Nothing that scored below Decent fit got a reply (counts only: 0 of 6)
+> - Nothing that scored below Good fit got a reply (counts only: 0 of 6)
 >
 > Full report: `reports/pattern-analysis-2026-04-08.md`
 

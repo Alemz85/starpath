@@ -40,7 +40,7 @@ Render a markdown table directly in chat. Default sort: Priority (`priority` col
 
 | # | Date | Company | Role | Location | Type | Duration | Salary | Archetype | Match | Ease | Eligibility | Verdict | Tier |
 |---|------|---------|------|----------|------|----------|--------|-----------|------|------|-------------|---------|------|
-| 1 | 2026-04-25 | Acme Analytics | Intern Value Advisory | Lyon | internship | 6mo | n/d | Value Engineering | 8.25 | 5.6 | amber | Good fit, competitive | T2 |
+| 1 | 2026-04-25 | Acme Analytics | Intern Value Advisory | Lyon | internship | 6mo | n/d | Value Engineering | 8.25 | 5.6 | amber | Competitive | T2 |
 | 2 | ... | ... | ... | ... | ... | ... | ... | ... | ... | ... | ... | ... | ... |
 
 **Summary:** {N} roles shown · avg Match {X.X} · avg Ease {X.X} · verdict mix {go N · stretch N · …} · top archetype {Y} ({N} roles)
@@ -50,7 +50,7 @@ Render a markdown table directly in chat. Default sort: Priority (`priority` col
 - `#` — row counter for this view (not the tracker entry number)
 - `Match`, `Ease` — from the `match` / `ease` columns; `—` for Blocked rows
 - `Eligibility` — `green` / `amber` / `red`; for red rows append the first `eligibility_flags` reason
-- `Verdict` — the verdict label (`Strong fit`, `Good fit, competitive`, `Out of reach for now`, `Decent fit`, `Weak fit`, `Poor fit`, `Not eligible`)
+- `Verdict` — the verdict label (`Strong fit`, `Competitive`, `Too early`, `Good fit`, `Backup`, `Poor fit`, `Not eligible`)
 - `Location`, `Type`, `Duration`, `Salary` — from the metadata columns (`n/d` when unknown)
 - `Tier` — the `tier` column (`T1`–`T4`)
 

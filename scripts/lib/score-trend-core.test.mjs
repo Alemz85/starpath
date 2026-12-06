@@ -241,7 +241,7 @@ test('a verdict flip on a sub-floor wobble is flagged as not detectable', () => 
   assert.equal(t.verdictMove, 'upgrade')
   assert.equal(t.match.movementClass, 'within-noise')
   assert.equal(t.verdictMoveDetectable, false)
-  assert.match(describeTrajectory(t), /verdict Decent fit → Strong fit · Match flat within noise/)
+  assert.match(describeTrajectory(t), /verdict Good fit → Strong fit · Match flat within noise/)
 })
 
 test('blocked → scored is a visible verdict upgrade with no score movement', () => {
@@ -493,7 +493,7 @@ test('trendRecommendations flags the sharpest decliner and strongest improver', 
   ))
   const recs = trendRecommendations(ts, null)
   assert.equal(recs.length, 2)
-  assert.match(recs[0].action, /^Re-check "Down Co — Analyst": verdict Strong fit → Decent fit · Match 8\.5 → 7 \(-1\.5\)/)
+  assert.match(recs[0].action, /^Re-check "Down Co — Analyst": verdict Strong fit → Good fit · Match 8\.5 → 7 \(-1\.5\)/)
   assert.equal(recs[0].impact, 'high')
   assert.equal(recs[0].confidence, 'low')
   assert.equal(recs[0].sampleSize, 2)

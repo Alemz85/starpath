@@ -145,14 +145,14 @@ test('named constants match the spec', () => {
   assert.deepEqual([MATCH_HIGH, MATCH_MID, EASE_HIGH, EASE_MID], [8.0, 6.5, 7.0, 5.0])
   assert.deepEqual([...VERDICT_ORDER], ['blocked', 'skip', 'thin', 'growth', 'solid', 'stretch', 'go'])
   assert.deepEqual({ ...VERDICT_LABELS }, {
-    go: 'Strong fit', stretch: 'Good fit, competitive', growth: 'Out of reach for now', solid: 'Decent fit',
-    thin: 'Weak fit', skip: 'Poor fit', blocked: 'Not eligible',
+    go: 'Strong fit', stretch: 'Competitive', growth: 'Too early', solid: 'Good fit',
+    thin: 'Backup', skip: 'Poor fit', blocked: 'Not eligible',
   })
   assert.deepEqual({ ...VERDICT_ACTIONS }, {
-    go: 'apply now', stretch: 'apply with prep', growth: 'close the gap first', solid: 'apply',
-    thin: 'apply only as a backup', skip: "don't apply", blocked: '',
+    go: 'apply', stretch: 'prepare first', growth: 'build first', solid: 'apply',
+    thin: 'optional', skip: 'skip', blocked: '',
   })
-  assert.equal(verdictLine('stretch'), 'Good fit, competitive — apply with prep')
+  assert.equal(verdictLine('stretch'), 'Competitive — prepare first')
   assert.equal(verdictLine('blocked'), 'Not eligible')
 })
 
@@ -165,8 +165,13 @@ test('verdictFromLabel reads keys, current labels and pre-2026-12 labels', () =>
   assert.equal(verdictFromLabel('Go'), 'go')
   assert.equal(verdictFromLabel('Growth target'), 'growth')
   assert.equal(verdictFromLabel('If pipeline thin'), 'thin')
+  // the longer plain labels briefly used in 2026-12
+  assert.equal(verdictFromLabel('Good fit, competitive'), 'stretch')
+  assert.equal(verdictFromLabel('Decent fit'), 'solid')
+  assert.equal(verdictFromLabel('Weak fit'), 'thin')
+  assert.equal(verdictFromLabel('Out of reach for now'), 'growth')
   assert.equal(verdictFromLabel('Blocked'), 'blocked')
-  assert.equal(verdictFromLabel('Weak fit:'), 'thin')
+  assert.equal(verdictFromLabel('Backup:'), 'thin')
   assert.equal(verdictFromLabel('nonsense'), null)
   assert.equal(verdictFromLabel(null), null)
 })

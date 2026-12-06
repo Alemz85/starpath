@@ -20,7 +20,7 @@ export interface TokenFilters {
   archetype?: string
   location?: string
   type?: string
-  /** Verdict key or label, current or legacy (`stretch`, `"out of reach for now"`, `"growth target"`). */
+  /** Verdict key or label, current or legacy (`stretch`, `"too early"`, `"growth target"`). */
   verdict?: string
   /** green | amber | red */
   eligibility?: string

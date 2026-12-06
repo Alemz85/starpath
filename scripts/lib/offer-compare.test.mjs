@@ -67,7 +67,7 @@ test('fitFactorFromDims: score is the replayed Match; Ease + verdict ride along 
   assert.equal(r.ease, ease)
   assert.equal(r.verdict, assignVerdict({ match, ease, eligibility: 'green' }).verdict)
   assert.equal(r.verdict, 'stretch')
-  assert.equal(r.verdictLabel, 'Good fit, competitive')
+  assert.equal(r.verdictLabel, 'Competitive')
   assert.equal(r.tier, 'T2')
   assert.equal(r.matchDetail.score, match)
   assert.equal(r.easeDetail.score, ease)

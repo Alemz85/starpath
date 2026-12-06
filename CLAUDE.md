@@ -104,7 +104,7 @@ One evaluation mode (`scouting`); per-listing follow-ups (Tailor CV, Prep Applic
 **This system is designed for quality, not quantity.** Help the user find roles where there is a genuine match — not spam companies with mass applications.
 
 - **NEVER submit an application without the user reviewing it first.** Fill forms, draft answers, generate PDFs — but always STOP before clicking Submit/Send/Apply. The user makes the final call.
-- **Strongly discourage low-fit applications.** If the verdict is `skip` or `blocked`, explicitly recommend against applying (`thin` only as a backup, said plainly: "apply only as a backup"; see `docs/scoring-v2.md` § 4). Only proceed if the user has a specific reason to override.
+- **Strongly discourage low-fit applications.** If the verdict is `skip` or `blocked`, explicitly recommend against applying (`thin` only as an optional backup, said plainly; see `docs/scoring-v2.md` § 4). Only proceed if the user has a specific reason to override.
 - **Quality over speed.** A well-targeted application to 5 companies beats a generic blast to 50.
 - **Respect recruiters' time.** Every application a human reads costs someone's attention. Only send what's worth reading.
 

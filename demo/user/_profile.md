@@ -99,10 +99,10 @@ Most entry-level analysts can fit a model; fewer can explain where it is fragile
 
 ## Scoring Notes
 
-Weight structured programmes and mentoring at this stage. Apply on Strong fit, Good fit (competitive) and Decent fit; treat Weak fit as a backup only; never pursue Poor fit or Not eligible.
+Weight structured programmes and mentoring at this stage. Apply on Strong fit, Competitive and Good fit; treat Backup as optional; never pursue Poor fit or Not eligible.
 
 ## Score Calibration (Entry-Level Lens)
 
 - **Growth:** structured onboarding or a mentor = +1; sink-or-swim = −1 (passed per listing to the scorer).
 - **Brand:** Lumen Freight is better known to Lyon logistics recruiters than its size suggests (+0.5).
-- **Verdict bar:** Strong fit / Good fit, competitive / Decent fit; Poor fit and Not eligible are not worth it at this stage.
+- **Verdict bar:** Strong fit / Competitive / Good fit; Poor fit and Not eligible are not worth it at this stage.

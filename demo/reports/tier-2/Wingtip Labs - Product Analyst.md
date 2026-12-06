@@ -5,7 +5,7 @@
 **Archetype:** Product Analytics
 **Match:** 8.25/10 · **Ease:** 6.33/10
 **Eligibility:** green
-**Verdict:** Good fit, competitive — apply with prep
+**Verdict:** Competitive — prepare first
 **Tier:** T2
 **URL:** https://example.com/jobs/wingtip-labs/product-analyst-3089
 
@@ -41,7 +41,7 @@
 - **Biggest gap:** They ask for a year of product analytics, and your experience is commercial. Your experiment-design coursework is the closest thing you have.
 
 ## Recommendation
-Good fit, competitive — apply, but first build one small product-analytics example you can show.
+Competitive — prepare first: build one small product-analytics example you can show.
 
 ## Path forward
 Write up a funnel and A/B analysis on a public product dataset and link it in your application.

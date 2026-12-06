@@ -5,7 +5,7 @@
 **Archetype:** Pricing & Commercial Analytics
 **Match:** 8.5/10 · **Ease:** 8.01/10
 **Eligibility:** green
-**Verdict:** Strong fit — apply now
+**Verdict:** Strong fit — apply
 **Tier:** T1
 **URL:** https://example.com/jobs/tailspin-toys/pricing-analyst-2204
 

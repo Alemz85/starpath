@@ -287,9 +287,9 @@ test('verdict → tier → report depth agrees between the bundle and modes/scou
   assert.match(scouting, /Generate a \*\*Gap & Growth Report\*\*/)
   assert.match(scouting, /Do NOT write a report file/)
   // The grid itself lives in _shared.md.
-  for (const cell of ['`go` — Strong fit: apply now (T1)', '`stretch` — Good fit, competitive: apply with prep (T2)',
-                      '`growth` — Out of reach for now: close the gap first (T3)', '`solid` — Decent fit: apply (T2)',
-                      '`thin` — Weak fit: apply only as a backup (T2)', '`blocked` (T4)']) {
+  for (const cell of ['`go` — Strong fit: apply (T1)', '`stretch` — Competitive: prepare first (T2)',
+                      '`growth` — Too early: build first (T3)', '`solid` — Good fit: apply (T2)',
+                      '`thin` — Backup: optional (T2)', '`blocked` (T4)']) {
     assert.ok(shared.includes(cell), `_shared.md grid cell "${cell}"`)
   }
 })
