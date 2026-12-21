@@ -2,13 +2,15 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { clsx } from 'clsx'
-import { Check, X as XIcon, AlertTriangle, RotateCw, Trash2, Zap } from 'lucide-react'
+import { Check, X as XIcon, AlertTriangle, RotateCw, Trash2 } from 'lucide-react'
 import { OrbitalLoader } from '@/components/ui/orbital-loader'
 import { Button, Panel } from '@/components/ui'
 import { useSpawnsStore, isAuthFailure, type SpawnRecord, type SpawnStatus } from '@/store/spawns'
 import { useAppStore } from '@/store/app'
 import { ClaudeLogo } from '@/components/shared/Logos'
 import { formatElapsed } from '@/components/command-center/CommandCenter'
+import { EmptyState } from '@/components/shared/EmptyState'
+import { useNavStore } from '@/store/nav'
 
 // Class strings are combined with `clsx`, not `cn` — tailwind-merge reads
 // `text-body` / `text-label` as colours and would drop them.
@@ -64,7 +66,7 @@ export function ActiveProcessesBar({ focusedId, onFocus }: Props) {
       flush
       className="shrink-0"
       title="Active processes"
-      meta={ordered.length}
+      meta={ordered.length > 0 ? ordered.length : undefined}
       action={finishedIds.length > 0 ? (
         <Button
           tone="ghost"
@@ -85,7 +87,7 @@ export function ActiveProcessesBar({ focusedId, onFocus }: Props) {
           : `${ordered.length} process${ordered.length === 1 ? '' : 'es'}`}
       </span>
       {ordered.length === 0 ? (
-        <EmptyState />
+        <NoProcesses />
       ) : (
         // 40px rows — cap the visible window near 4.5 rows so a longer tail
         // hints that it scrolls. role="log" tells screen readers this region
@@ -112,22 +114,18 @@ export function ActiveProcessesBar({ focusedId, onFocus }: Props) {
   )
 }
 
-// Empty state — shown when no spawns exist yet. Points at where runs start
-// (scan buttons live in the Scouting tab).
-function EmptyState() {
+// Nothing has run this session: the shared compact empty state, with the way
+// to start something (the scan buttons live on Scout).
+function NoProcesses() {
+  const navigate = useNavStore(s => s.navigate)
   return (
-    <div
-      className="px-4 pt-2 pb-5 flex flex-col items-center gap-2 text-center"
-      aria-label="No active processes. Start a scan or generate reports from the Scouting tab."
-    >
-      <Zap size={20} className="text-text-4" aria-hidden="true" />
-      <div>
-        <p className="text-label font-medium text-text-3">No processes running</p>
-        <p className="text-label text-text-3 max-w-[280px]">
-          Scans and report runs from Scouting or Applying show up here.
-        </p>
-      </div>
-    </div>
+    <EmptyState
+      compact
+      title="No processes running"
+      hint="Scans and report runs started from Scout or Applying show up here with their live log."
+      action={<Button tone="secondary" size="sm" onClick={() => navigate('scouting')}>Go to Scout</Button>}
+      className="pt-1 pb-5"
+    />
   )
 }
 
