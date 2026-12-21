@@ -515,7 +515,7 @@ select:not([multiple]) {
   overflow-wrap: anywhere;
 }
 .prose-report table code { white-space: normal; }
-.prose-report thead { background: rgb(var(--c-bg-elevated)); }
+/* No fill on the header row: it sits on the table's own surface with a hairline. */
 .prose-report th {
   text-align: left;
   font-size: 12px;

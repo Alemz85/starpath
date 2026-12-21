@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import type { Eligibility, Verdict } from '@/types'
 import { ELIGIBILITY_LABELS } from '@/types'
 import { Chip, type ChipTone } from '@/components/ui/chip'
+import { Tip } from '@/components/ui/tooltip'
 import { tierColor, tierVerdict, verdictTier, TIER_BG } from '@/lib/tier'
 
 const ELIGIBILITY_TONE: Record<Eligibility, ChipTone> = {
@@ -44,9 +45,11 @@ export function EligibilityChip({
   const title = reason ? `${ELIGIBILITY_LABELS[status]} — ${reason}` : ELIGIBILITY_LABELS[status]
   if (compact) {
     return (
-      <span className={cn('inline-flex items-center', className)} title={title} aria-label={title}>
-        <span className={cn('inline-block w-1.5 h-1.5 rounded-full', ELIGIBILITY_DOT[status])} aria-hidden />
-      </span>
+      <Tip label={title}>
+        <span role="img" aria-label={title} className={cn('inline-flex items-center justify-center h-4 w-3 -mx-[3px]', className)}>
+          <span className={cn('inline-block w-1.5 h-1.5 rounded-full', ELIGIBILITY_DOT[status])} aria-hidden />
+        </span>
+      </Tip>
     )
   }
   return (
