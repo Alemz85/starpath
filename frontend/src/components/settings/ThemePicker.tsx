@@ -29,7 +29,7 @@ export function ThemePicker() {
   }
 
   return (
-    <div role="radiogroup" aria-label="Theme" className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3">
+    <div role="radiogroup" aria-label="Theme" className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-x-4 gap-y-5">
       {PALETTES.map((p, i) => {
         const selected = p.id === palette
         return (
@@ -43,14 +43,14 @@ export function ThemePicker() {
             tabIndex={selected ? 0 : -1}
             onClick={() => setPalette(p.id as PaletteId)}
             onKeyDown={e => onKeyDown(e, i)}
-            className="group self-start text-left rounded-lg focus-visible:outline-none"
+            className="group self-start -m-1 p-1 text-left rounded-lg transition-colors duration-150 ease-quart hover:bg-bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           >
             <ThemeSwatches id={p.id} swatches={p.swatches} selected={selected} />
             <span className="mt-2 flex items-center gap-1 text-body font-medium text-text-1">
-              {p.name}
-              {selected && <Check size={13} className="text-accent-text" aria-hidden />}
+              <span className="truncate">{p.name}</span>
+              <Check size={13} className={cn('shrink-0 text-accent-text', !selected && 'invisible')} aria-hidden />
             </span>
-            <span id={`theme-desc-${p.id}`} className="block text-label text-text-3 line-clamp-3">
+            <span id={`theme-desc-${p.id}`} className="mt-0.5 text-label text-text-3 line-clamp-3 text-pretty" title={p.description}>
               {p.description}
             </span>
           </button>
@@ -62,13 +62,14 @@ export function ThemePicker() {
 
 /** The theme's four signature colours as one strip. The strip carries
  *  data-palette={id}, so each swatch reads the token from that theme's own
- *  block; the ring sits outside it and uses the active theme's accent. */
+ *  block; the ring sits outside it and uses the active theme's accent.
+ *  Radii nest: the 10px ring frame holds the 8px strip 2px inside it. */
 function ThemeSwatches({ id, swatches, selected }: { id: string; swatches: readonly ChannelToken[]; selected: boolean }) {
   return (
     <div
       className={cn(
         'rounded-md p-0.5 transition-shadow duration-150 ease-quart',
-        selected ? 'ring-2 ring-accent' : 'group-hover:shadow-card group-focus-visible:ring-2 group-focus-visible:ring-accent/40',
+        selected ? 'ring-2 ring-accent' : 'ring-1 ring-transparent group-hover:ring-border-strong',
       )}
     >
       <div data-palette={id} aria-hidden className="h-11 flex rounded overflow-hidden border border-black/10">
