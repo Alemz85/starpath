@@ -6,6 +6,8 @@ import { canonicalizeArchetype } from '@/lib/archetype'
 import { CompanyLogo } from '@/components/shared/CompanyLogo'
 import { MatchEase } from '@/components/shared/MatchEase'
 import { Panel } from '@/components/ui'
+import { EmptyState } from '@/components/shared/EmptyState'
+import { cn } from '@/lib/utils'
 import { buildTopBy, locationFlag, primaryPlace, type RankAxis, type TopRow } from '@/lib/trendsAnalytics'
 import type { ScoreEntry } from '@/types'
 
@@ -49,7 +51,15 @@ export function buildTopList(rows: ScoreEntry[], kind: TopListKind, limit: numbe
 }
 
 // Every top list has the same anatomy: optional leading icon, label, the
-// Match · Ease pair (both shown, whichever axis ranks), and the listing count.
+// Match · Ease pair (both shown, whichever axis ranks), and the listing count,
+// under a column-header row whose captions sit right-aligned over their
+// numbers. The rows are a read-out, not links: no hover, no tab stop.
+
+// Match, the dot, Ease as three grid columns: Match hugs the dot from the
+// left, Ease from the right, so each caption shares its inner edge with the
+// numbers under it in every row.
+const SCORE_COLS = 'grid grid-cols-[34px_auto_34px] justify-items-end [&>*:last-child]:justify-self-start items-baseline gap-1.5'
+
 export function TopListCard({
   title, items, icon, action, className,
 }: {
@@ -61,28 +71,35 @@ export function TopListCard({
   className?: string
 }) {
   return (
-    <Panel
-      title={title}
-      meta={<span title="Average Match · Ease · number of scored listings">Match · Ease · n</span>}
-      action={action}
-      className={className}
-    >
-      {items.length === 0 ? <EmptyHint /> : (
-        <ul className="divide-y divide-border-default">
-          {items.map(({ label, count, avgMatch, avgEase }) => (
-            <li key={label} className="h-9 flex items-center gap-2.5">
-              {icon?.(label)}
-              <span className="flex-1 min-w-0 text-body text-text-1 truncate" title={label}>{label}</span>
-              <MatchEase match={avgMatch} ease={avgEase} size="sm" bare className="shrink-0" />
-              <span className="w-6 shrink-0 text-right text-label tabular-nums text-text-4">{count}</span>
-            </li>
-          ))}
-        </ul>
+    <Panel title={title} action={action} className={className}>
+      {items.length === 0 ? (
+        <EmptyState compact title="Nothing to rank yet" hint="This list fills in as listings in the range get scored." />
+      ) : (
+        <>
+          <div className="h-5 flex items-center gap-2.5 text-micro text-text-4" aria-hidden>
+            <span className="flex-1" />
+            <span className={SCORE_COLS}>
+              <span>Match</span><span className="invisible">·</span><span>Ease</span>
+            </span>
+            <span className="w-6 text-right" title="Scored listings">n</span>
+          </div>
+          <ul className="divide-y divide-border-default/70">
+            {items.map(({ label, count, avgMatch, avgEase }) => (
+              <li key={label} className="h-9 flex items-center gap-2.5 min-w-0">
+                {icon?.(label)}
+                <span className="flex-1 min-w-0 text-body text-text-1 truncate" title={label}>{label}</span>
+                <MatchEase match={avgMatch} ease={avgEase} size="sm" bare className={cn(SCORE_COLS, 'shrink-0')} />
+                <span
+                  className="w-6 shrink-0 text-right text-label tabular-nums text-text-4"
+                  title={`${count} scored listing${count === 1 ? '' : 's'}`}
+                >
+                  {count}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </Panel>
   )
-}
-
-function EmptyHint() {
-  return <p className="text-label text-text-4 py-4 text-center">No data</p>
 }
