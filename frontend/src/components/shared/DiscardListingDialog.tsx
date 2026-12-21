@@ -1,9 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useDataStore } from '@/store/data'
 import { livenessKey } from '@/lib/scanHistory'
-import { Button } from '@/components/ui'
+import { Button, useDialogFocus } from '@/components/ui'
 import { CompanyLogo } from './CompanyLogo'
 
 // Discard is for good, so it asks first (Hide is the reversible one and does
@@ -40,30 +40,11 @@ function DiscardListingDialog({ target, onConfirm, onCancel }: {
   const movesStatus = status != null && status !== 'Rejected' && status !== 'Discarded' && status !== 'SKIP'
 
   // A destructive confirmation focuses Cancel (DESIGN-meta § 7a), so Enter on
-  // its own never discards; focus goes back to what had it (the row) on close.
+  // its own never discards. The shared hook also traps Tab, lets Escape close
+  // this layer only and puts focus back on what opened the dialog.
   const panelRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => {
-    const prev = document.activeElement as HTMLElement | null
-    cancelRef.current?.focus({ preventScroll: true })
-    return () => { if (prev?.isConnected && prev !== document.body) prev.focus({ preventScroll: true }) }
-  }, [])
-
-  // Esc cancels (this layer only); Tab stays inside the dialog; click outside
-  // to dismiss.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); onCancel(); return }
-      if (e.key !== 'Tab') return
-      const els = [...(panelRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])]
-      if (els.length === 0) return
-      const i = els.indexOf(document.activeElement as HTMLElement)
-      e.preventDefault()
-      els[(i + (e.shiftKey ? -1 : 1) + els.length) % els.length]?.focus()
-    }
-    document.addEventListener('keydown', onKey, true)
-    return () => document.removeEventListener('keydown', onKey, true)
-  }, [onCancel])
+  useDialogFocus(panelRef, onCancel, cancelRef)
 
   return (
     <div

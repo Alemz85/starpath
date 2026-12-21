@@ -613,3 +613,5 @@ select:not([multiple]) {
   cursor: grab;
 }
 .range-overlay:focus { outline: none; }
+.range-overlay:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgb(var(--c-accent) / 0.3); }
+.range-overlay:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px rgb(var(--c-accent) / 0.3); }
