@@ -8,7 +8,7 @@
 // useAddListingStore so the Scouting CTA + CmdK can both trigger it
 // without prop drilling.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { clsx } from 'clsx'
 import {
   X, Sparkles, Link2, Inbox, AlertTriangle, CheckCircle2, Clipboard,
@@ -24,6 +24,8 @@ import { ipc } from '@/lib/ipc'
 import { MatchEase } from '@/components/shared/MatchEase'
 import { blockedReason, isBlocked } from '@/lib/scoreBands'
 import { Button } from '@/components/ui'
+import { formatDay } from '@/lib/utils'
+import { useDialogFocus } from '@/components/ui/use-dialog-focus'
 import { guessCompanyFromUrl, isValidHttpUrl, normalizeUrl } from '@/lib/listingUrl'
 import type { ScoreEntry, PipelineUrl } from '@/types'
 
@@ -79,8 +81,9 @@ export function AddListingModal() {
   const { canWrite, readOnlyTitle } = useWriteGate()
 
   const [url, setUrl] = useState('')
-  const [entering, setEntering] = useState(false)
   const [modalState, setModalState] = useState<ModalState>('idle')
+  // Which button is working, so only that one shows the spinner.
+  const [submitKind, setSubmitKind] = useState<'evaluate' | 'inbox' | null>(null)
   const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null)
 
   // Focus-trap refs: we keep a list of all focusable elements inside the
@@ -99,22 +102,18 @@ export function AddListingModal() {
     if (evaluateSpawn?.status === 'done') void refresh()
   }, [evaluateSpawn?.status, refresh])
 
-  // Open lifecycle — animate in, focus the input, clear stale state.
+  // Open lifecycle — clear stale state and offer the clipboard. Focus (into
+  // the field, back to the opener on close) is DialogFocus's job below.
   useEffect(() => {
     if (!open) return
     const initialUrl = prefillUrl ?? ''
     setUrl(initialUrl)
     setModalState(initialUrl ? 'typing' : 'idle')
     setClipboardSuggestion(null)
-    const t = setTimeout(() => {
-      setEntering(true)
-      inputRef.current?.focus()
-      // Auto-paste detection — if the clipboard has a valid URL the user
-      // didn't already type one of, surface a one-click suggestion. We
-      // never auto-fill (would feel invasive); just offer.
-      void readClipboardSuggestion(initialUrl)
-    }, 20)
-    return () => clearTimeout(t)
+    // Auto-paste detection — if the clipboard has a valid URL the user
+    // didn't already type one of, surface a one-click suggestion. We
+    // never auto-fill (would feel invasive); just offer.
+    void readClipboardSuggestion(initialUrl)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
@@ -172,38 +171,10 @@ export function AddListingModal() {
 
   const isSubmitting = modalState === 'submitting'
 
-  // ─── Focus trap ──────────────────────────────────────────────────────────
-  // Tab/Shift-Tab cycles within the dialog; never reaches the page behind it.
-  const handleFocusTrap = useCallback((e: KeyboardEvent) => {
-    if (e.key !== 'Tab' || !dialogRef.current) return
-    const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-      'input, button, [href], [tabindex]:not([tabindex="-1"])',
-    )
-    const items = Array.from(focusable).filter(el => !el.hasAttribute('disabled'))
-    if (items.length === 0) return
-    const first = items[0]
-    const last = items[items.length - 1]
-    if (e.shiftKey) {
-      if (document.activeElement === first) {
-        e.preventDefault()
-        last.focus()
-      }
-    } else {
-      if (document.activeElement === last) {
-        e.preventDefault()
-        first.focus()
-      }
-    }
-  }, [])
-
   // ─── Keyboard shortcuts ───────────────────────────────────────────────────
   useEffect(() => {
     if (!open) return
     const h = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        handleClose()
-      }
       if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
         // Plain Enter on the input → primary action (evaluate)
         if (document.activeElement === inputRef.current && valid && !isSubmitting) {
@@ -216,26 +187,25 @@ export function AddListingModal() {
         e.preventDefault()
         if (valid && !isSubmitting) void handleEvaluate()
       }
-      handleFocusTrap(e)
     }
     document.addEventListener('keydown', h)
     return () => document.removeEventListener('keydown', h)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, url, isSubmitting, valid, handleFocusTrap])
+  }, [open, url, isSubmitting, valid])
 
+  // Leaving is instant (DESIGN-meta § 9): no exit animation to wait for.
   const handleClose = () => {
-    setEntering(false)
-    setTimeout(() => {
-      hide()
-      setUrl('')
-      setModalState('idle')
-      setClipboardSuggestion(null)
-    }, 240)
+    hide()
+    setUrl('')
+    setModalState('idle')
+    setSubmitKind(null)
+    setClipboardSuggestion(null)
   }
 
   // ─── Primary action: evaluate ─────────────────────────────────────────────
   const handleEvaluate = async () => {
     if (!valid || !repoPath || isSubmitting || !canWrite) return
+    setSubmitKind('evaluate')
     setModalState('submitting')
     try {
       await appendToPipeline(trimmedUrl)
@@ -261,6 +231,7 @@ export function AddListingModal() {
   // ─── Secondary action: add to inbox only ─────────────────────────────────
   const handleAddToInbox = async () => {
     if (!valid || !repoPath || isSubmitting || !!alreadyQueued || !canWrite) return
+    setSubmitKind('inbox')
     setModalState('submitting')
     try {
       await appendToPipeline(trimmedUrl)
@@ -318,23 +289,23 @@ export function AddListingModal() {
         )
       case 'submitting':
         return (
-          <span className="text-text-4 flex items-center gap-1">
+          <span className="text-text-3 flex items-center gap-1">
             <Loader2 size={12} className="animate-spin" aria-hidden />
-            Working…
+            Adding…
           </span>
         )
       case 'inbox-done':
         return (
           <span className="text-success flex items-center gap-1" role="status">
             <CheckCircle2 size={12} aria-hidden />
-            Queued in pipeline
+            Added to the inbox
           </span>
         )
       case 'inbox-error':
         return (
           <span className="text-danger flex items-center gap-1" role="alert" aria-atomic>
             <AlertTriangle size={12} aria-hidden />
-            Failed to write — check console
+            Couldn’t add it to the inbox
           </span>
         )
       default:
@@ -350,23 +321,15 @@ export function AddListingModal() {
     return ''
   })()
 
-  // "Evaluate" button label + icon
-  const evaluateBtnContent = (() => {
-    if (modalState === 'submitting') return <><Loader2 size={13} className="animate-spin" aria-hidden />Working…</>
-    if (modalState === 'valid-duplicate') return <><Sparkles size={13} aria-hidden />Re-evaluate</>
-    return <><Sparkles size={13} aria-hidden />Add &amp; evaluate</>
-  })()
-
-  const evaluateBtnEnabled = valid && !isSubmitting
+  // "Evaluate" keeps its label while it works; only the icon becomes the
+  // spinner (Button's `loading`), so the footer never changes width.
+  const evaluateLabel = duplicate ? 'Re-evaluate' : 'Add & evaluate'
 
   return (
     <>
       {/* Backdrop */}
       <div
-        className={clsx(
-          'fixed inset-0 z-50 bg-black/40 transition-opacity duration-200 ease-quart',
-          entering ? 'opacity-100' : 'opacity-0',
-        )}
+        className="fixed inset-0 z-50 bg-scrim/[0.32] animate-fade-in"
         onClick={handleClose}
         aria-hidden
       />
@@ -382,12 +345,10 @@ export function AddListingModal() {
           aria-modal="true"
           aria-labelledby={titleId}
           aria-describedby={descId}
-          className={clsx(
-            'pointer-events-auto w-full max-w-lg bg-bg-base border border-border-default rounded-xl shadow-lift overflow-hidden flex flex-col',
-            'transition-[transform,opacity] duration-200 ease-quart',
-            entering ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0',
-          )}
+          tabIndex={-1}
+          className="pointer-events-auto w-full max-w-lg bg-bg-base border border-border-default rounded-xl shadow-lift overflow-hidden flex flex-col outline-none animate-dialog-in"
         >
+          <DialogFocus dialogRef={dialogRef} inputRef={inputRef} onEscape={handleClose} />
           {/* Header */}
           <div className="flex items-start gap-3 px-5 pt-5">
             <div className="flex-1 min-w-0">
@@ -403,7 +364,7 @@ export function AddListingModal() {
               size="sm"
               iconOnly
               onClick={handleClose}
-              aria-label="Close (Esc)"
+              aria-label="Close"
               className="-mr-1.5 -mt-1"
               icon={<X size={14} aria-hidden />}
             />
@@ -495,7 +456,7 @@ export function AddListingModal() {
                   )}
                   <br />
                   <span className="text-text-3">
-                    Evaluated {duplicate.date}. <span className="font-medium text-text-2">Re-evaluate</span> replaces the score.
+                    Evaluated {formatDay(duplicate.date)}. <span className="font-medium text-text-2">Re-evaluate</span> replaces the score.
                   </span>
                 </div>
               </div>
@@ -511,7 +472,7 @@ export function AddListingModal() {
                 <div className="space-y-0.5">
                   <span className="text-text-1 font-medium">Already in your inbox</span>
                   {alreadyQueued.addedDate && (
-                    <span className="text-text-3"> · queued {alreadyQueued.addedDate}</span>
+                    <span className="text-text-3"> · queued {formatDay(alreadyQueued.addedDate)}</span>
                   )}
                   <br />
                   <span className="text-text-3">
@@ -530,7 +491,7 @@ export function AddListingModal() {
               >
                 <CheckCircle2 size={13} className="text-success shrink-0" aria-hidden />
                 <div>
-                  <span className="text-text-1 font-medium">Added to pipeline inbox.</span>{' '}
+                  <span className="text-text-1 font-medium">Added to the inbox.</span>{' '}
                   <span className="text-text-3">
                     The next <span className="font-medium text-text-2">Filter to Database</span> run will pick it up.
                   </span>
@@ -546,15 +507,15 @@ export function AddListingModal() {
               >
                 <AlertTriangle size={13} className="text-danger shrink-0" aria-hidden />
                 <span>
-                  <span className="text-text-1 font-medium">Write failed.</span>{' '}
-                  <span className="text-text-3">Check the Activity panel for details.</span>
+                  <span className="text-text-1 font-medium">Couldn’t write to data/pipeline.md.</span>{' '}
+                  <span className="text-text-3">Check that the file isn’t open elsewhere or read-only, then try again.</span>
                 </span>
               </div>
             )}
           </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-border-default bg-bg-elevated">
+          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-border-default">
             <Button tone="ghost" onClick={handleClose}>
               Cancel
             </Button>
@@ -568,11 +529,7 @@ export function AddListingModal() {
                   ? 'This URL is already in your pipeline inbox'
                   : 'Append the URL to data/pipeline.md for the next filter pass (no tokens spent now)'
               )}
-              aria-label={
-                alreadyQueued
-                  ? 'Already in inbox'
-                  : 'Add to inbox — queue for next filter pass, no tokens'
-              }
+              loading={isSubmitting && submitKind === 'inbox'}
               icon={alreadyQueued
                 ? <CheckCircle2 size={13} className="text-success" aria-hidden />
                 : <Inbox size={13} aria-hidden />}
@@ -583,25 +540,33 @@ export function AddListingModal() {
             <Button
               tone="primary"
               onClick={handleEvaluate}
-              disabled={!evaluateBtnEnabled || !canWrite}
+              disabled={!valid || !canWrite}
               title={readOnlyTitle ?? (
                 !valid
                   ? 'Paste a valid URL first'
                   : 'Score this URL into the Database now (Claude tokens). No prose report — trigger one later from the Database.'
               )}
-              aria-label={
-                modalState === 'valid-duplicate'
-                  ? 'Re-evaluate with Claude (replaces previous score)'
-                  : 'Add and evaluate with Claude'
-              }
+              loading={isSubmitting && submitKind === 'evaluate'}
+              icon={<Sparkles size={13} aria-hidden />}
             >
-              {evaluateBtnContent}
+              {evaluateLabel}
             </Button>
           </div>
         </div>
       </div>
     </>
   )
+}
+
+// Mounted only while the dialog is open, so focus moves in when it opens and
+// back to the opener when it closes.
+function DialogFocus({ dialogRef, inputRef, onEscape }: {
+  dialogRef: RefObject<HTMLDivElement | null>
+  inputRef: RefObject<HTMLInputElement | null>
+  onEscape: () => void
+}) {
+  useDialogFocus(dialogRef, onEscape, inputRef)
+  return null
 }
 
 // ─── Pipeline append helper ─────────────────────────────────────────────

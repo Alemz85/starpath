@@ -21,7 +21,8 @@ import { MatchEase } from '@/components/shared/MatchEase'
 import { reportSummary } from '@/components/reports/reportFacts'
 import { Button, Chip, Panel, ScoreNumber, StatusChip, TierChip } from '@/components/ui'
 import { KIND_TONE } from '@/components/messages/MessageCard'
-import { KIND_LABEL, SOURCE_LABEL, relativeTime, type MessageStatus } from '@/lib/messages'
+import { KIND_LABEL, SOURCE_LABEL, type MessageStatus } from '@/lib/messages'
+import { formatLocalDay } from '@/lib/utils'
 import { useChatCardActions } from './context'
 import {
   companyOverview, deadlinesWithin, findApplication, findReport, findScouting, latestEvaluation,
@@ -315,7 +316,7 @@ export function CompanyBlockCard({ company, label }: { company: string; label?: 
               <button
                 type="button"
                 onClick={() => openReport(overview.name, row.role)}
-                className="w-full h-9 flex items-center gap-2.5 text-left rounded transition-colors duration-150 hover:bg-bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                className="w-[calc(100%+12px)] -mx-1.5 px-1.5 h-9 flex items-center gap-2.5 text-left rounded transition-colors duration-150 ease-quart hover:bg-bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                 title={`Open the report for ${row.role}`}
               >
                 <span className="flex-1 min-w-0 text-body text-text-1 truncate">{row.role}</span>
@@ -436,7 +437,7 @@ export function MessageBlockCard({ id, label }: { id: string; label?: string }) 
         <div className="flex items-center gap-2 mb-1">
           <Chip tone={KIND_TONE[message.kind]} pill>{KIND_LABEL[message.kind]}</Chip>
           <span className="text-label text-text-3 truncate">
-            {SOURCE_LABEL[message.source]} · {relativeTime(message.created_at)}
+            {SOURCE_LABEL[message.source]} · {formatLocalDay(message.created_at)}
           </span>
           {!open && (
             <Chip tone={message.status === 'resolved' ? 'success' : 'muted'} pill className="ml-auto shrink-0">

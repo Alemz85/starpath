@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  Users, Plus, ArrowRight, CheckCircle2, Clock, Snowflake, Reply,
+  Plus, ArrowRight, CheckCircle2, Clock, Snowflake, Reply,
   X, Send, MessageSquarePlus,
 } from 'lucide-react'
 import { ipc } from '@/lib/ipc'
@@ -11,6 +11,8 @@ import { useWriteGate } from '@/store/dataRoot'
 import { useNavStore } from '@/store/nav'
 import { CompanyLogo } from '@/components/shared/CompanyLogo'
 import { ViewTabs, viewPanelId, viewTabId, type ViewTab } from '@/components/shared/ViewTabs'
+import { EmptyState } from '@/components/shared/EmptyState'
+import { formatAge, formatDay } from '@/lib/utils'
 import { Button, Chip, PageHeader, Stat, StatStrip, type ChipTone } from '@/components/ui'
 import { NetworkPanel, useNetworkOverview } from '@/components/network/NetworkView'
 import {
@@ -53,10 +55,15 @@ function metaFor(action: string) {
   return ACTION_META[action] ?? ACTION_META.waiting
 }
 
-function daysLabel(n: number | null | undefined): string {
-  if (n == null) return '—'
-  if (n === 0) return 'today'
-  return `${n}d ago`
+// The age of the last touch in the shared compact form ("today", "3d", "2mo");
+// the calendar day goes in the tooltip. Falls back to the cadence's day count
+// when a row has no parseable date.
+function touchAge(c: OutreachContact): { age: string; title: string } {
+  if (c.lastTouch && /^\d{4}-\d{2}-\d{2}/.test(c.lastTouch)) {
+    return { age: formatAge(c.lastTouch), title: `Last touch ${formatDay(c.lastTouch)}` }
+  }
+  if (c.daysSince == null) return { age: '—', title: 'No touch date logged' }
+  return { age: c.daysSince === 0 ? 'today' : `${c.daysSince}d`, title: 'Days since the last touch' }
 }
 
 export function OutreachView() {
@@ -150,6 +157,17 @@ export function OutreachView() {
     })
   }, [logTouch])
 
+  // The dialog hands focus back to whichever button opened it.
+  const composeTrigger = useRef<HTMLElement | null>(null)
+  const openCompose = useCallback(() => {
+    composeTrigger.current = document.activeElement as HTMLElement | null
+    setComposing(true)
+  }, [])
+  const closeCompose = useCallback(() => {
+    setComposing(false)
+    requestAnimationFrame(() => composeTrigger.current?.focus())
+  }, [])
+
   const showSkeleton = !loaded || !ready
   const netSkeleton = !loaded || !net.ready
 
@@ -179,12 +197,11 @@ export function OutreachView() {
             tone="primary"
             size="sm"
             icon={<Plus size={13} aria-hidden />}
-            onClick={() => setComposing(true)}
+            onClick={openCompose}
             disabled={showSkeleton || busy || !canWrite}
             title={readOnlyTitle}
-            aria-label="Log a new outreach touch"
           >
-            Log a touch
+            Log a touch…
           </Button>
         )}
       />
@@ -202,43 +219,61 @@ export function OutreachView() {
           role="tabpanel"
           id={viewPanelId('outreach', 'board')}
           aria-labelledby={viewTabId('outreach', 'board')}
-          className="flex-1 flex flex-col p-5 gap-4 overflow-hidden min-h-0"
+          className="flex-1 min-h-0 overflow-y-auto p-5 [scrollbar-gutter:stable]"
         >
-          {/* Cadence figures — inline, no card. Nudges due is the one
-              "act now" figure on the page. */}
-          {showSkeleton ? (
-            <div className="shrink-0 h-14 shimmer rounded-lg" aria-hidden />
-          ) : (
-            <StatStrip className="shrink-0">
-              <Stat value={counts.nudge}   label="Nudges due" hint="Reach out now" tone={counts.nudge > 0 ? 'accent' : 'default'} dot={counts.nudge > 0} />
-              <Stat value={counts.waiting} label="Waiting"    hint="On the clock" />
-              <Stat value={counts.done}    label="Replied"    hint="They answered" tone={counts.done > 0 ? 'success' : 'default'} />
-              <Stat value={counts.cold}    label="Cold"       hint="No path left" />
-            </StatStrip>
-          )}
-
-          {/* The contact list — nudges first. */}
-          <div className="flex-1 min-h-0 overflow-y-auto -mx-1 px-1" role="region" aria-label="Outreach contacts">
+          {/* A column page (DESIGN-meta § 5): the strip and the list share
+              one centred measure. */}
+          <div className="mx-auto w-full max-w-column flex flex-col gap-5">
+            {/* Cadence figures. Nudges due is the one "act now" figure. */}
             {showSkeleton ? (
-              <div className="space-y-2" aria-hidden>
-                {[0, 1, 2].map(i => <div key={i} className="h-16 shimmer rounded-lg" />)}
-              </div>
-            ) : sorted.length === 0 ? (
-              <EmptyState onLog={() => setComposing(true)} readOnlyTitle={readOnlyTitle} />
+              <div className="h-[102px] shimmer rounded-lg" aria-hidden />
             ) : (
-              <div className="space-y-2 max-w-3xl" role="list">
-                {sorted.map(c => (
-                  <ContactRow
-                    key={`${c.company}|${c.contact}`.toLowerCase()}
-                    contact={c}
-                    busy={busy || !canWrite}
-                    readOnlyTitle={readOnlyTitle}
-                    onNudge={() => nudgeAgain(c)}
-                    onOutcome={(o) => setOutcome(c, o)}
-                  />
-                ))}
-              </div>
+              <StatStrip>
+                <Stat value={counts.nudge}   label="Nudges due" hint="Reach out now" tone={counts.nudge > 0 ? 'accent' : 'default'} dot={counts.nudge > 0} />
+                <Stat value={counts.waiting} label="Waiting"    hint="On the clock" />
+                <Stat value={counts.done}    label="Replied"    hint="They answered" tone={counts.done > 0 ? 'success' : 'default'} />
+                <Stat value={counts.cold}    label="Cold"       hint="No path left" />
+              </StatStrip>
             )}
+
+            {/* The contact list, nudges first. */}
+            <div role="region" aria-label="Outreach contacts">
+              {showSkeleton ? (
+                <div className="flex flex-col gap-3" aria-hidden>
+                  {[0, 1, 2].map(i => <div key={i} className="h-[82px] shimmer rounded-lg" />)}
+                </div>
+              ) : sorted.length === 0 ? (
+                <EmptyState
+                  title="No outreach logged yet"
+                  hint="Log each message you send to a recruiter, hiring manager or peer, and the board tells you when a nudge is due."
+                  action={
+                    <Button
+                      tone="secondary"
+                      size="sm"
+                      icon={<Plus size={13} aria-hidden />}
+                      onClick={openCompose}
+                      disabled={!canWrite}
+                      title={readOnlyTitle}
+                    >
+                      Log a touch…
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="flex flex-col gap-3" role="list">
+                  {sorted.map(c => (
+                    <ContactRow
+                      key={`${c.company}|${c.contact}`.toLowerCase()}
+                      contact={c}
+                      busy={busy || !canWrite}
+                      readOnlyTitle={readOnlyTitle}
+                      onNudge={() => nudgeAgain(c)}
+                      onOutcome={(o) => setOutcome(c, o)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : (
@@ -246,9 +281,11 @@ export function OutreachView() {
           role="tabpanel"
           id={viewPanelId('outreach', 'network')}
           aria-labelledby={viewTabId('outreach', 'network')}
-          className="flex-1 min-h-0 overflow-y-auto p-5"
+          className="flex-1 min-h-0 overflow-y-auto p-5 [scrollbar-gutter:stable]"
         >
-          <NetworkPanel overview={net.overview} ready={net.ready} />
+          <div className="mx-auto w-full max-w-column">
+            <NetworkPanel overview={net.overview} ready={net.ready} />
+          </div>
         </div>
       )}
 
@@ -256,8 +293,8 @@ export function OutreachView() {
         <LogTouchModal
           busy={busy}
           existing={board}
-          onClose={() => setComposing(false)}
-          onSubmit={async (args) => { await logTouch(args); setComposing(false) }}
+          onClose={closeCompose}
+          onSubmit={async (args) => { await logTouch(args); closeCompose() }}
         />
       )}
     </div>
@@ -279,81 +316,76 @@ function ContactRow({
   const Icon = meta.icon
   const terminal = contact.action === 'done' || contact.action === 'cold'
   // A cold contact has no active path forward (they went silent past the touch
-  // ceiling). Showing "Mark replied" alongside "Reopen" is contradictory — hide
-  // the reply shortcut for cold contacts. For a "done" (already replied) contact,
-  // the reply button is already hidden by the action !== 'done' guard below.
-  const showReply = contact.action !== 'done' && contact.action !== 'cold'
+  // ceiling): "Reopen" is its explicit action, so no reply shortcut. A done
+  // contact already replied.
+  const showReply = !terminal
   const nudgeLabel = contact.action === 'nudge' ? 'Nudge' : 'Log touch'
+  const { age, title: ageTitle } = touchAge(contact)
 
-  // Channel lives in the tooltip so the visible line keeps two separators.
+  // Channel lives in the tooltip so the visible line keeps its separators.
   const detailTitle = [
     contact.company,
     contact.title,
     contact.channel && `via ${contact.channel}`,
-    daysLabel(contact.daysSince),
   ].filter(Boolean).join(' · ')
 
   return (
-    <div
-      role="listitem"
-      className="group card flex items-center gap-3 px-4 py-3 transition-colors duration-150 ease-quart hover:border-border-strong"
-    >
-      <CompanyLogo company={contact.company} size={32} className="shrink-0" aria-hidden />
+    <div role="listitem" className="card flex items-center gap-3 px-4 py-3">
+      <CompanyLogo company={contact.company} size={32} className="shrink-0" />
 
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-[13px] font-medium text-text-1 leading-tight">{contact.contact}</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-body font-medium text-text-1 truncate min-w-0" title={contact.contact}>{contact.contact}</span>
           <Chip
             tone={meta.tone}
             size="sm"
             icon={<Icon size={12} aria-hidden />}
             aria-label={`Status: ${meta.label}`}
+            className="shrink-0"
           >
             {meta.label}
           </Chip>
-          {contact.touches > 1 && (
-            <span className="text-label text-text-4" aria-label={`${contact.touches} touches sent`}>{contact.touches} touches</span>
-          )}
         </div>
-        <div className="text-label text-text-3 truncate mt-0.5" title={detailTitle}>
-          <span className="text-text-2 font-medium">{contact.company}</span>
-          {contact.title && <><span className="text-text-4" aria-hidden> · </span>{contact.title}</>}
-          <span className="text-text-4" aria-hidden> · </span>
-          <span className="text-text-4">{daysLabel(contact.daysSince)}</span>
+        <div className="flex items-baseline min-w-0 text-label text-text-3 mt-0.5">
+          <span className="truncate min-w-0" title={detailTitle}>
+            <span className="text-text-2 font-medium">{contact.company}</span>
+            {contact.title && <><span className="text-text-4" aria-hidden> · </span>{contact.title}</>}
+          </span>
+          <span className="shrink-0 whitespace-pre text-text-4">
+            <span aria-hidden> · </span>
+            <span title={ageTitle}>{age}</span>
+            {contact.touches > 1 && <><span aria-hidden> · </span>{contact.touches} touches</>}
+          </span>
         </div>
         {contact.reason && (
-          <p className="text-label text-text-4 mt-0.5 line-clamp-1">{contact.reason}</p>
+          <p className="text-label text-text-4 mt-0.5 truncate" title={contact.reason}>{contact.reason}</p>
         )}
       </div>
 
       <div className="shrink-0 flex items-center gap-1.5">
-        {/* "They replied" shortcut — hide for done (already replied) and cold
-            (the thread is dead; "Reopen" is the explicit action if the user
-            wants to restart). */}
         {showReply && (
           <Button
             tone="ghost"
             size="sm"
-            iconOnly
-            icon={<Reply size={14} aria-hidden />}
+            icon={<Reply size={13} aria-hidden />}
             onClick={() => onOutcome('Replied')}
             disabled={busy}
-            title={readOnlyTitle}
-            aria-label={`Mark ${contact.contact} as replied`}
-            className="hover:text-success"
-          />
+            title={readOnlyTitle ?? `Mark ${contact.contact} as replied`}
+          >
+            Replied
+          </Button>
         )}
-        {/* Primary action depends on cadence: nudge-due → log a nudge; a
-            terminal contact → no primary (the reply/outcome controls remain). */}
+        {/* The row's own action follows the cadence: a nudge or a fresh touch
+            while the thread is open, Reopen once it went cold, nothing after a
+            reply. Secondary: the page's one primary is "Log a touch…". */}
         {!terminal ? (
           <Button
-            tone="primary"
+            tone="secondary"
             size="sm"
             icon={<MessageSquarePlus size={13} aria-hidden />}
             onClick={onNudge}
             disabled={busy}
-            title={readOnlyTitle}
-            aria-label={`${nudgeLabel} ${contact.contact} at ${contact.company}`}
+            title={readOnlyTitle ?? `Log a ${contact.action === 'nudge' ? 'nudge' : 'touch'} to ${contact.contact} on ${contact.channel || 'the same channel'}`}
           >
             {nudgeLabel}
           </Button>
@@ -364,8 +396,7 @@ function ContactRow({
             trailing={<ArrowRight size={12} aria-hidden />}
             onClick={() => onOutcome('Pending')}
             disabled={busy}
-            title={readOnlyTitle}
-            aria-label={`Reopen outreach thread with ${contact.contact} at ${contact.company}`}
+            title={readOnlyTitle ?? `Reopen the thread with ${contact.contact}`}
           >
             Reopen
           </Button>
@@ -375,7 +406,7 @@ function ContactRow({
   )
 }
 
-// ─── Log-a-touch modal ────────────────────────────────────────────────────────
+// ─── Log-a-touch dialog ───────────────────────────────────────────────────────
 
 function LogTouchModal({
   busy, existing, onClose, onSubmit,
@@ -408,7 +439,8 @@ function LogTouchModal({
     }
   }, [company, contact, existing])
 
-  // Focus trap: keep keyboard focus inside the modal while it's open.
+  // Focus: the first field takes it (autoFocus); Tab stays inside; Escape
+  // closes this layer only. The view puts focus back on the trigger.
   const panelRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const panel = panelRef.current
@@ -422,7 +454,7 @@ function LogTouchModal({
       ).filter(el => !el.hasAttribute('disabled'))
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { onClose(); return }
+      if (e.key === 'Escape') { e.stopPropagation(); onClose(); return }
       if (e.key !== 'Tab') return
       const els = focusable()
       if (els.length === 0) return
@@ -435,16 +467,15 @@ function LogTouchModal({
       }
     }
 
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [onClose])
 
-  // Move focus into the modal when it opens (auto-focus the first input).
-  // The `autoFocus` attribute handles the initial focus; we just need to
-  // ensure focus doesn't escape on mount.
-  const canSubmit = company.trim() && contact.trim() && !busy
+  const missing = [!company.trim() && 'company', !contact.trim() && 'contact'].filter(Boolean) as string[]
+  const canSubmit = missing.length === 0 && !busy
 
-  const submit = () => {
+  const submit = (e?: React.FormEvent) => {
+    e?.preventDefault()
     if (!canSubmit) return
     void onSubmit({
       company: company.trim(),
@@ -459,99 +490,99 @@ function LogTouchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] bg-black/30"
-      onClick={onClose}
-      aria-hidden="true"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] bg-scrim/[0.32] animate-fade-in"
+      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
     >
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-[520px] bg-bg-base border border-border-default rounded-xl shadow-lift overflow-hidden"
-        onClick={e => e.stopPropagation()}
-        aria-hidden="false"
+        className="w-[520px] bg-bg-base border border-border-default rounded-xl shadow-lift overflow-hidden animate-dialog-in"
       >
-        <div className="flex items-center gap-2 pl-4 pr-3 py-3 border-b border-border-default">
-          <span id={titleId} className="text-title text-text-1 flex-1">Log a touch</span>
-          <Button
-            tone="ghost"
-            size="xs"
-            iconOnly
-            icon={<X size={14} aria-hidden />}
-            onClick={onClose}
-            aria-label="Close dialog"
-          />
-        </div>
+        <form onSubmit={submit} noValidate>
+          <div className="flex items-center gap-2 pl-5 pr-3 pt-4 pb-1">
+            <h2 id={titleId} className="text-title text-text-1 flex-1">Log a touch</h2>
+            <Button
+              tone="ghost"
+              size="sm"
+              iconOnly
+              icon={<X size={14} aria-hidden />}
+              onClick={onClose}
+              aria-label="Close"
+            />
+          </div>
 
-        <div className="p-4 space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Company" required htmlFor="ltf-company">
-              <input
-                id="ltf-company"
-                autoFocus
-                value={company}
-                onChange={e => setCompany(e.target.value)}
-                placeholder="Acme"
-                className={inputCls}
-                aria-required="true"
-              />
-            </Field>
-            <Field label="Role" htmlFor="ltf-role">
-              <input id="ltf-role" value={role} onChange={e => setRole(e.target.value)} placeholder="ML Engineer" className={inputCls} />
-            </Field>
-            <Field label="Contact" required htmlFor="ltf-contact">
-              <input
-                id="ltf-contact"
-                value={contact}
-                onChange={e => setContact(e.target.value)}
-                placeholder="Jane Doe"
-                className={inputCls}
-                aria-required="true"
-              />
-            </Field>
-            <Field label="Their title" htmlFor="ltf-title">
-              <input id="ltf-title" value={title} onChange={e => setTitle(e.target.value)} placeholder="Recruiter" className={inputCls} />
-            </Field>
-            <Field label="Channel" htmlFor="ltf-channel">
-              <select id="ltf-channel" value={channel} onChange={e => setChannel(e.target.value)} className={inputCls}>
-                {OUTREACH_CHANNELS.map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </Field>
-            <Field label="Outcome" htmlFor="ltf-outcome">
-              <select id="ltf-outcome" value={outcome} onChange={e => setOutcome(e.target.value)} className={inputCls}>
-                {OUTREACH_OUTCOMES.map(o => <option key={o} value={o}>{o}</option>)}
-              </select>
+          <div className="px-5 pt-3 pb-5 space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Company" required htmlFor="ltf-company">
+                <input
+                  id="ltf-company"
+                  autoFocus
+                  value={company}
+                  onChange={e => setCompany(e.target.value)}
+                  placeholder="Acme"
+                  className={inputCls}
+                  aria-required="true"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="Role" htmlFor="ltf-role">
+                <input id="ltf-role" value={role} onChange={e => setRole(e.target.value)} placeholder="ML Engineer" className={inputCls} autoComplete="off" />
+              </Field>
+              <Field label="Contact" required htmlFor="ltf-contact">
+                <input
+                  id="ltf-contact"
+                  value={contact}
+                  onChange={e => setContact(e.target.value)}
+                  placeholder="Jane Doe"
+                  className={inputCls}
+                  aria-required="true"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="Their title" htmlFor="ltf-title">
+                <input id="ltf-title" value={title} onChange={e => setTitle(e.target.value)} placeholder="Recruiter" className={inputCls} autoComplete="off" />
+              </Field>
+              <Field label="Channel" htmlFor="ltf-channel">
+                <select id="ltf-channel" value={channel} onChange={e => setChannel(e.target.value)} className={inputCls}>
+                  {OUTREACH_CHANNELS.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </Field>
+              <Field label="Outcome" htmlFor="ltf-outcome">
+                <select id="ltf-outcome" value={outcome} onChange={e => setOutcome(e.target.value)} className={inputCls}>
+                  {OUTREACH_OUTCOMES.map(o => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </Field>
+            </div>
+            <Field label="Notes" htmlFor="ltf-notes">
+              <input id="ltf-notes" value={notes} onChange={e => setNotes(e.target.value)} placeholder="Angle used, what to say next…" className={inputCls} autoComplete="off" />
             </Field>
           </div>
-          <Field label="Notes" htmlFor="ltf-notes">
-            <input id="ltf-notes" value={notes} onChange={e => setNotes(e.target.value)} placeholder="Angle used / what to say next…" className={inputCls} />
-          </Field>
-        </div>
 
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-border-default">
-          <Button tone="ghost" size="sm" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            tone="primary"
-            size="sm"
-            icon={<Send size={13} aria-hidden />}
-            onClick={submit}
-            disabled={!canSubmit}
-            loading={busy}
-            aria-label="Save outreach touch"
-            aria-busy={busy}
-          >
-            {busy ? 'Saving…' : 'Log touch'}
-          </Button>
-        </div>
+          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-border-default">
+            <Button tone="secondary" size="sm" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              tone="primary"
+              size="sm"
+              icon={<Send size={13} aria-hidden />}
+              disabled={!canSubmit}
+              loading={busy}
+              title={missing.length > 0 ? `Add the ${missing.join(' and ')} first` : undefined}
+            >
+              Log touch
+            </Button>
+          </div>
+        </form>
       </div>
     </div>
   )
 }
 
-const inputCls = 'input'
+const inputCls = 'input w-full'
 
 function Field({
   label, required, htmlFor, children,
@@ -559,42 +590,12 @@ function Field({
   label: string; required?: boolean; htmlFor?: string; children: React.ReactNode
 }) {
   return (
-    <div>
+    <div className="min-w-0">
       <label htmlFor={htmlFor} className="label block mb-1">
-        {label}{required && <span className="text-accent-text" aria-hidden> *</span>}
-        {required && <span className="sr-only"> (required)</span>}
+        {label}
+        {required && <span className="text-text-4"> (required)</span>}
       </label>
       {children}
-    </div>
-  )
-}
-
-// ─── Empty state ──────────────────────────────────────────────────────────────
-
-function EmptyState({ onLog, readOnlyTitle }: { onLog: () => void; readOnlyTitle?: string }) {
-  return (
-    <div className="h-full flex items-center justify-center">
-      <div className="max-w-sm text-center px-6 py-8 flex flex-col items-center">
-        <Users size={24} className="text-text-4 mb-3" aria-hidden />
-        <h3 className="text-section text-text-1">No outreach logged yet</h3>
-        <p className="text-label text-text-3 mt-1">
-          When you reach out to a recruiter, hiring manager or peer at a target company,
-          log the touch here. The cadence engine tells you when each contact is due a nudge
-          and surfaces it on Today.
-        </p>
-        <Button
-          tone="primary"
-          size="sm"
-          icon={<Plus size={13} aria-hidden />}
-          onClick={onLog}
-          disabled={!!readOnlyTitle}
-          title={readOnlyTitle}
-          aria-label="Log your first outreach touch"
-          className="mt-4"
-        >
-          Log your first touch
-        </Button>
-      </div>
     </div>
   )
 }

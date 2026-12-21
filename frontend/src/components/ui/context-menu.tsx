@@ -161,8 +161,8 @@ export function ContextMenu({ items, anchor, onClose }: ContextMenuProps) {
       // on the menu from reopening it through the row that owns it.
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation() }}
       onClick={(e) => e.stopPropagation()}
-      className="titlebar-no-drag fixed z-50 p-1 rounded-xl border border-border-default bg-bg-base shadow-menu outline-none"
-      style={{ left: pos.left, top: pos.top, minWidth: MENU_WIDTH, maxWidth: 300, animation: 'chip-appear 160ms ease both' }}
+      className="titlebar-no-drag fixed z-50 p-1 rounded-xl border border-border-default bg-bg-base shadow-menu outline-none animate-pop-in origin-top-left"
+      style={{ left: pos.left, top: pos.top, minWidth: MENU_WIDTH, maxWidth: 300 }}
     >
       {list.map((item, i) => (
         item === 'separator'

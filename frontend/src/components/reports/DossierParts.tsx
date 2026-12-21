@@ -62,7 +62,7 @@ export function ScoreTile({ label, value }: { label: string; value: number | nul
       }}
       title={`${label} ${n != null ? n.toFixed(2) : '—'} / 10`}
     >
-      <div className="flex items-end justify-between gap-3">
+      <div className="flex items-baseline justify-between gap-3">
         <span className="min-w-0 text-body font-medium text-text-1">{label}</span>
         <div className="shrink-0 flex items-baseline gap-1">
           <ScoreNumber value={n} size="lg" decimals={2} />

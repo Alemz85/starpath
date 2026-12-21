@@ -2,16 +2,17 @@
 
 import { useEffect, useState, useMemo } from 'react'
 import {
-  MapPin, Briefcase, Flame, Award, Rocket, Compass, Layers, Search, Star, Gem,
+  MapPin, Wallet, Flame, Award, Rocket, Compass, Layers, Search, Star, Gem,
   Gamepad2, MessageSquare, Trophy, type LucideIcon,
 } from 'lucide-react'
 import { ipc } from '@/lib/ipc'
 import { useDataStore } from '@/store/data'
 import { useAppStore } from '@/store/app'
-import { cn } from '@/lib/utils'
+import { cn, formatDay } from '@/lib/utils'
 import { TIER_COLOR } from '@/lib/tier'
-import { buildHeatmap, computeStreak, badges, buildHighlights, tierHeatColor } from '@/lib/profileStats'
-import { PageHeader, Panel, StatStrip, Stat, Chip, TierChip } from '@/components/ui'
+import { buildHeatmap, computeStreak, badges, buildHighlights, tierHeatColor, type HeatCell } from '@/lib/profileStats'
+import { PageHeader, Panel, StatStrip, Stat, Chip, TierChip, Tip } from '@/components/ui'
+import { EmptyState } from '@/components/shared/EmptyState'
 import { CareerConstellation } from './CareerConstellation'
 import { themeColor } from '@/lib/themes'
 
@@ -58,54 +59,46 @@ function extractList(yaml: string, key: string): string[] {
     .map(m => m[1].trim()).filter(Boolean)
 }
 
-// ─── Skeleton shimmer block ───────────────────────────────────────────────────
-
-function Shimmer({ className }: { className?: string }) {
-  return (
-    <div
-      aria-hidden="true"
-      className={cn('rounded bg-bg-panel animate-pulse', className)}
-    />
-  )
-}
-
 // ─── Loading skeleton for the identity card ──────────────────────────────────
+//
+// The card's own shape (48px avatar, name, headline, facts line, sentence),
+// on the shared `.shimmer`, so nothing jumps when the profile arrives.
 
 function HeroSkeleton() {
   return (
     <div aria-busy="true" aria-label="Loading profile" className="card p-5">
       <div className="flex items-start gap-4">
-        <Shimmer className="w-12 h-12 rounded-full shrink-0" />
-        <div className="flex-1 min-w-0 pt-0.5 space-y-2">
-          <Shimmer className="h-4 w-36" />
-          <Shimmer className="h-3 w-52" />
-          <Shimmer className="h-3 w-28" />
+        <div className="w-12 h-12 rounded-full shrink-0 shimmer" aria-hidden />
+        <div className="flex-1 min-w-0 pt-1 space-y-2.5" aria-hidden>
+          <div className="h-4 w-40 rounded-sm shimmer" />
+          <div className="h-3 w-72 rounded-sm shimmer" />
+          <div className="h-3 w-48 rounded-sm shimmer" />
+          <div className="h-3 w-64 rounded-sm shimmer mt-4" />
         </div>
       </div>
     </div>
   )
 }
 
-// ─── Empty-state card (zero evaluations) ─────────────────────────────────────
-
-function EmptyState() {
-  return (
-    <div role="status" className="card border-dashed border-border-strong p-8 text-center">
-      <p className="text-body text-text-3">
-        No evaluations yet. Run a scan or paste a job listing to get started.
-      </p>
-    </div>
-  )
+// A salary range as the app writes ranges: en dash, no spaces ("€36K–46K"),
+// and the currency code only when the range carries no symbol of its own.
+function formatComp(range: string, currency: string): string {
+  const r = range.trim().replace(/\s*[-–—]\s*/g, '–')
+  return /[€$£¥₹]|\b[A-Z]{3}\b|kr/.test(r) ? r : `${r} ${currency}`
 }
 
 // ─── Sparkline ───────────────────────────────────────────────────────────────
+//
+// The line stretches to the card (preserveAspectRatio none, a stroke that
+// does not scale); the end dot and its value are HTML on top, so they stay
+// round and on the type scale at any width.
 
 function Sparkline({ values }: { values: number[] }) {
   if (values.length < 2) return (
-    <p className="text-label text-text-4">No score data yet</p>
+    <p className="text-label text-text-3">The line starts after two scored evaluations.</p>
   )
 
-  const W = 260; const H = 52
+  const W = 100; const H = 40
   const min = Math.min(...values); const max = Math.max(...values)
   const range = max - min || 1
 
@@ -117,31 +110,125 @@ function Sparkline({ values }: { values: number[] }) {
   const linePath = `M${pts.map(p => `${p.x},${p.y}`).join(' L')}`
   const areaPath = `${linePath} L${W},${H} L0,${H} Z`
   const last = pts[pts.length - 1]
+  const lastValue = values[values.length - 1]
 
   return (
-    <div className="w-full" aria-label={`Match trend over last ${values.length} evaluations`}>
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-12 overflow-visible"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <defs>
-          <linearGradient id="sg" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={themeColor('accent')} stopOpacity="0.18" />
-            <stop offset="100%" stopColor={themeColor('accent')} stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <path d={areaPath} fill="url(#sg)" />
-        <path d={linePath} fill="none" stroke={themeColor('accent')} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        <circle cx={last.x} cy={last.y} r="3" fill={themeColor('accent')} />
-        <text x={last.x + 6} y={last.y + 1} fontSize="9" fill={themeColor('text-3')} dominantBaseline="middle">
-          {values[values.length - 1].toFixed(1)}
-        </text>
-      </svg>
-      <div className="flex justify-between mt-1" aria-hidden="true">
+    <div
+      className="w-full"
+      role="img"
+      aria-label={`Match over the last ${values.length} evaluations, from ${values[0].toFixed(1)} to ${lastValue.toFixed(1)}; lowest ${min.toFixed(1)}, highest ${max.toFixed(1)}`}
+    >
+      <div className="flex items-stretch gap-3">
+        <div className="flex flex-col justify-between text-micro text-text-4 tabular-nums text-right w-6 shrink-0 py-0.5" aria-hidden>
+          <span>{max.toFixed(1)}</span>
+          <span>{min.toFixed(1)}</span>
+        </div>
+        <div className="relative flex-1 min-w-0 h-20">
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="none"
+            className="absolute inset-0 w-full h-full overflow-visible"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <defs>
+              <linearGradient id="profile-spark" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={themeColor('accent')} stopOpacity="0.16" />
+                <stop offset="100%" stopColor={themeColor('accent')} stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <path d={areaPath} fill="url(#profile-spark)" />
+            <path d={linePath} fill="none" stroke={themeColor('accent')} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+          </svg>
+          <span
+            className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-accent ring-2 ring-bg-base"
+            style={{ left: `${last.x}%`, top: `${(last.y / H) * 100}%` }}
+            aria-hidden
+          />
+        </div>
+        <div className="shrink-0 self-center text-right" aria-hidden>
+          <div className="text-section text-text-1 tabular-nums">{lastValue.toFixed(1)}</div>
+          <div className="text-micro text-text-4">Latest</div>
+        </div>
+      </div>
+      <div className="flex justify-between mt-1.5 pl-9 pr-14" aria-hidden="true">
         <span className="text-micro text-text-4">Earliest</span>
         <span className="text-micro text-text-4">Most recent</span>
+      </div>
+    </div>
+  )
+}
+
+// ─── Activity calendar ───────────────────────────────────────────────────────
+//
+// Thirteen weeks as columns, Sunday to Saturday as rows (buildHeatmap's
+// layout), with month and weekday labels, a cell per day coloured by the
+// best tier evaluated that day, and the shared tooltip on each cell. The
+// figure as a whole has one spoken summary; cells are not tab stops.
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const WEEKDAY_LABEL: Record<number, string> = { 1: 'Mon', 3: 'Wed', 5: 'Fri' }
+
+function ActivityCalendar({ weeks, total }: { weeks: HeatCell[][]; total: number }) {
+  const today = new Date().toISOString().slice(0, 10)
+  const activeDays = weeks.flat().filter(c => c.count > 0).length
+  // A month label over the first column whose week starts in that month; the
+  // first column is labelled only when the next label is two columns away.
+  const monthOf = (w: HeatCell[]) => Number(w[0]?.date.slice(5, 7)) - 1
+  const months = weeks.map((w, i) => {
+    if (i === 0) return monthOf(weeks[1] ?? w) !== monthOf(w) || monthOf(weeks[2] ?? w) !== monthOf(w) ? '' : MONTH_SHORT[monthOf(w)] ?? ''
+    return monthOf(w) !== monthOf(weeks[i - 1]) ? MONTH_SHORT[monthOf(w)] ?? '' : ''
+  })
+  const grid = { gridTemplateColumns: `24px repeat(${weeks.length}, minmax(0, 1fr))` }
+
+  return (
+    <div
+      role="img"
+      aria-label={`Activity over the last ${weeks.length} weeks: ${total} evaluations on ${activeDays} day${activeDays === 1 ? '' : 's'}`}
+    >
+      <div className="grid gap-[3px] mb-1" style={grid} aria-hidden>
+        <span />
+        {months.map((m, i) => (
+          <span key={i} className="text-micro text-text-4 whitespace-nowrap overflow-visible h-4">{m}</span>
+        ))}
+      </div>
+      <div className="grid gap-[3px]" style={grid}>
+        {Array.from({ length: 7 }, (_, day) => (
+          <div key={day} className="contents">
+            <span className="text-micro text-text-4 leading-none self-center" aria-hidden>{WEEKDAY_LABEL[day] ?? ''}</span>
+            {weeks.map((week, wi) => {
+              const cell = week[day]
+              if (!cell) return <span key={wi} />
+              if (cell.date > today) return <span key={wi} className="aspect-square" aria-hidden />
+              const label = cell.count > 0
+                ? `${formatDay(cell.date)} · ${cell.count} evaluation${cell.count === 1 ? '' : 's'}, best ${cell.bestTier || 'T4'}`
+                : `${formatDay(cell.date)} · nothing evaluated`
+              return (
+                <Tip key={wi} label={label}>
+                  <span
+                    className="aspect-square rounded-[3px]"
+                    style={{ backgroundColor: tierHeatColor(cell.bestTier, cell.count) }}
+                  />
+                </Tip>
+              )
+            })}
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center gap-3 mt-3 pl-[27px] flex-wrap text-micro text-text-4" aria-hidden>
+        <span>Best tier that day</span>
+        {[
+          { color: themeColor('bg-panel'), label: 'None' },
+          { color: TIER_COLOR.T4, label: 'T4' },
+          { color: TIER_COLOR.T3, label: 'T3' },
+          { color: TIER_COLOR.T2, label: 'T2' },
+          { color: TIER_COLOR.T1, label: 'T1' },
+        ].map(({ color, label }) => (
+          <span key={label} className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-[3px] shrink-0" style={{ backgroundColor: color }} />
+            {label}
+          </span>
+        ))}
       </div>
     </div>
   )
@@ -221,7 +308,8 @@ export function ProfileView() {
     ? profile.name.split(' ').slice(0, 2).map((n: string) => n[0]).join('').toUpperCase()
     : '?'
 
-  const tierPct = (n: number) => stats.total > 0 ? Math.max(2, (n / stats.total) * 100) : 0
+  // Share of all evaluations; a non-zero tier keeps a sliver of bar, a zero one none.
+  const tierPct = (n: number) => stats.total > 0 && n > 0 ? Math.max(2, (n / stats.total) * 100) : 0
 
   const unlockedCount = badgeList.filter(b => b.unlocked).length
 
@@ -230,7 +318,7 @@ export function ProfileView() {
       <PageHeader title="Profile" />
 
       <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="max-w-[760px] mx-auto px-5 py-5 flex flex-col gap-4">
+        <div className="max-w-column mx-auto w-full p-5 flex flex-col gap-4">
 
           {/* ── Identity ── */}
           {profileLoading ? (
@@ -248,23 +336,23 @@ export function ProfileView() {
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <h2 className="text-title text-text-1 truncate">
+                  <h2 className="text-title text-text-1 truncate" title={profile?.name || undefined}>
                     {profile?.name || 'Your name'}
                   </h2>
                   {profile?.headline && (
-                    <p className="text-body text-text-3 mt-0.5">{profile.headline}</p>
+                    <p className="text-body text-text-3 mt-0.5 line-clamp-2 text-pretty">{profile.headline}</p>
                   )}
-                  <div className="flex items-center gap-x-3 gap-y-1 mt-2 flex-wrap text-label text-text-3" aria-label="Profile details">
+                  <div className="flex items-center gap-x-3 gap-y-1 mt-2 flex-wrap text-label text-text-3">
                     {profile?.location && (
-                      <span className="flex items-center gap-1">
+                      <span className="flex items-center gap-1 min-w-0 max-w-full">
                         <MapPin size={12} className="text-text-4 shrink-0" aria-hidden="true" />
-                        {profile.location}
+                        <span className="truncate" title={profile.location}>{profile.location}</span>
                       </span>
                     )}
                     {profile?.comp && (
-                      <span className="flex items-center gap-1">
-                        <Briefcase size={12} className="text-text-4 shrink-0" aria-hidden="true" />
-                        {profile.comp} {profile.currency}
+                      <span className="flex items-center gap-1 tabular-nums" title="Target salary range">
+                        <Wallet size={12} className="text-text-4 shrink-0" aria-hidden="true" />
+                        {formatComp(profile.comp, profile.currency)}
                       </span>
                     )}
                     {stats.streak > 0 && (
@@ -280,7 +368,7 @@ export function ProfileView() {
 
                   {/* Activity summary sentence */}
                   {stats.total > 0 ? (
-                    <p className="text-label text-text-3 mt-3 max-w-[58ch]">
+                    <p className="text-label text-text-3 mt-3 max-w-[58ch] text-pretty">
                       <span className="text-text-1 font-medium">{stats.total}</span>{' '}
                       {stats.total === 1 ? 'evaluation' : 'evaluations'}.{' '}
                       {stats.applied > 0 && (
@@ -301,11 +389,12 @@ export function ProfileView() {
 
                 {/* T1 figure, only when meaningful */}
                 {stats.t1 > 0 && (
-                  <div
-                    className="shrink-0 self-center pl-5 border-l border-border-default"
-                    aria-label={`${stats.t1} Tier 1 matches`}
-                  >
-                    <Stat value={<span className="text-tier-1">{stats.t1}</span>} label="T1 matches" />
+                  <div className="shrink-0 self-stretch flex items-center pl-5 border-l border-border-default">
+                    <Stat
+                      value={<span className="text-tier-1">{stats.t1}</span>}
+                      label="T1 matches"
+                      title="Evaluations in tier 1: the strongest fits"
+                    />
                   </div>
                 )}
               </div>
@@ -316,104 +405,69 @@ export function ProfileView() {
           <CareerConstellation initials={initials} />
 
           {/* ── Zero-data state, once we know the profile loaded ── */}
-          {!profileLoading && stats.total === 0 && <EmptyState />}
+          {!profileLoading && stats.total === 0 && (
+            <div role="status" className="card galaxy-bg">
+              <EmptyState
+                title="No evaluations yet"
+                hint="Run a scan or paste a job listing; your activity, tiers and highlights fill in here."
+              />
+            </div>
+          )}
 
           {/* ── The rest only renders when there's data to display ── */}
           {stats.total > 0 && (
             <>
-              {/* ── Activity heatmap ── */}
-              <Panel
-                title="Activity"
-                meta={`Last 13 weeks · ${stats.total} evaluation${stats.total === 1 ? '' : 's'}`}
-              >
-                <div
-                  role="img"
-                  aria-label={`Activity heatmap: ${stats.total} evaluations across the last 13 weeks`}
-                  className="flex gap-[3px]"
-                >
-                  {heatWeeks.map((week, wi) => (
-                    <div key={wi} className="flex flex-col gap-[3px]">
-                      {week.map((cell, di) => (
-                        <div
-                          key={di}
-                          role="presentation"
-                          aria-label={
-                            cell.count > 0
-                              ? `${cell.date}: ${cell.count} eval${cell.count > 1 ? 's' : ''}, best tier ${cell.bestTier || 'T4'}`
-                              : `${cell.date}: no evaluations`
-                          }
-                          title={cell.count > 0 ? `${cell.date}: ${cell.count} eval${cell.count > 1 ? 's' : ''} (${cell.bestTier || 'T4'})` : cell.date}
-                          className="w-[11px] h-[11px] rounded-[2px] transition-opacity duration-150 hover:opacity-75 cursor-default"
-                          style={{ backgroundColor: tierHeatColor(cell.bestTier, cell.count) }}
-                        />
-                      ))}
-                    </div>
-                  ))}
-                </div>
-                {/* Legend */}
-                <div className="flex items-center gap-3 mt-3 flex-wrap" aria-label="Heatmap legend: tier colors">
-                  <span className="text-micro text-text-4">Less</span>
-                  {[
-                    { color: themeColor('bg-panel'),  label: 'None' },
-                    { color: TIER_COLOR.T4, label: 'T4'   },
-                    { color: TIER_COLOR.T3, label: 'T3'   },
-                    { color: TIER_COLOR.T2, label: 'T2'   },
-                    { color: TIER_COLOR.T1, label: 'T1'   },
-                  ].map(({ color, label }) => (
-                    <span key={label} className="flex items-center gap-1">
-                      <span
-                        className="w-[11px] h-[11px] rounded-[2px] inline-block shrink-0"
-                        style={{ backgroundColor: color }}
-                        aria-hidden="true"
-                      />
-                      <span className="text-micro text-text-4">{label}</span>
-                    </span>
-                  ))}
-                  <span className="text-micro text-text-4">More</span>
-                </div>
-              </Panel>
-
-              {/* ── Match trend + Tier breakdown ── */}
+              {/* ── Activity calendar + Tier breakdown: the heatmap is coloured
+                  by tier, so the two read together ── */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Panel title="Match trend" meta={sparkValues.length > 1 ? `Last ${sparkValues.length} evaluations` : undefined}>
-                  <Sparkline values={sparkValues} />
+                <Panel
+                  title="Activity"
+                  meta={`Last ${heatWeeks.length} weeks`}
+                >
+                  <ActivityCalendar weeks={heatWeeks} total={stats.total} />
                 </Panel>
 
-                <Panel title="Tier breakdown">
-                  <div className="space-y-2.5" role="list" aria-label="Evaluations by tier">
+                <Panel title="Tier breakdown" meta={`${stats.total} evaluation${stats.total === 1 ? '' : 's'}`} className="flex flex-col">
+                  <ul className="flex-1 flex flex-col justify-around gap-2.5" aria-label="Evaluations by tier">
                     {[
                       { tier: 'T1', n: stats.t1, bar: 'bg-tier-1' },
                       { tier: 'T2', n: stats.t2, bar: 'bg-tier-2' },
                       { tier: 'T3', n: stats.t3, bar: 'bg-tier-3' },
                       { tier: 'T4', n: stats.t4, bar: 'bg-tier-4' },
-                    ].map(({ tier, n, bar }) => (
-                      <div
-                        key={tier}
-                        role="listitem"
-                        aria-label={`${tier}: ${n} evaluation${n === 1 ? '' : 's'} (${tierPct(n).toFixed(0)}%)`}
-                        className="flex items-center gap-2.5"
-                      >
-                        <TierChip tier={tier} size="sm" className="w-7 justify-center shrink-0" />
-                        <div className="flex-1 h-[5px] bg-bg-elevated rounded-full overflow-hidden" aria-hidden="true">
-                          <div
-                            className={cn('h-full rounded-full transition-all duration-500 ease-quart', bar)}
-                            style={{ width: `${tierPct(n)}%` }}
-                          />
-                        </div>
-                        <span className="text-label text-text-3 w-6 text-right" aria-hidden="true">
-                          {n}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                    ].map(({ tier, n, bar }) => {
+                      const share = stats.total > 0 ? Math.round((n / stats.total) * 100) : 0
+                      return (
+                        <li
+                          key={tier}
+                          aria-label={`${tier}: ${n} evaluation${n === 1 ? '' : 's'}, ${share} percent`}
+                          className="flex items-center gap-2.5"
+                        >
+                          <TierChip tier={tier} size="sm" className="w-7 justify-center shrink-0" />
+                          <div className="flex-1 h-[5px] bg-bg-elevated rounded-full overflow-hidden" aria-hidden="true">
+                            <div
+                              className={cn('h-full rounded-full transition-[width] duration-200 ease-quart', bar)}
+                              style={{ width: `${tierPct(n)}%` }}
+                            />
+                          </div>
+                          <span className="w-6 text-right text-label text-text-2 tabular-nums" aria-hidden="true">{n}</span>
+                          <span className="w-9 text-right text-label text-text-4 tabular-nums" aria-hidden="true">{share}%</span>
+                        </li>
+                      )
+                    })}
+                  </ul>
                 </Panel>
               </div>
+
+              {/* ── Match trend ── */}
+              <Panel title="Match trend" meta={sparkValues.length > 1 ? `Last ${sparkValues.length} scored evaluations` : undefined}>
+                <Sparkline values={sparkValues} />
+              </Panel>
 
               {/* ── Highlights: personal records ── */}
               {highlights && (
                 <Panel title="Highlights">
                   <div role="list" aria-label="Personal records">
-                    <StatStrip>
+                    <StatStrip flat>
                       {highlights.map(h => (
                         <div key={h.label} role="listitem" className="flex-1 min-w-0 px-5 first:pl-0 last:pr-0">
                           <Stat
@@ -436,8 +490,8 @@ export function ProfileView() {
                     <Panel title="Target roles">
                       <div className="flex flex-wrap gap-1.5" role="list" aria-label="Target roles">
                         {profile!.roles.map(role => (
-                          <Chip key={role} role="listitem" tone="accent" size="md">
-                            {role}
+                          <Chip key={role} role="listitem" tone="accent" size="md" className="max-w-full min-w-0" title={role}>
+                            <span className="truncate">{role}</span>
                           </Chip>
                         ))}
                       </div>
@@ -447,7 +501,7 @@ export function ProfileView() {
                     <Panel title="Superpowers">
                       <ul className="space-y-1.5" aria-label="Key superpowers">
                         {profile!.powers.slice(0, 5).map((p, i) => (
-                          <li key={i} className="flex items-start gap-2 text-label text-text-2">
+                          <li key={i} className="flex items-start gap-2 text-label text-text-2 text-pretty">
                             <span className="w-1 h-1 rounded-full bg-text-4 mt-[7px] shrink-0" aria-hidden="true" />
                             {p}
                           </li>
@@ -477,20 +531,21 @@ export function ProfileView() {
                     aria-label={`${badge.label}${badge.unlocked ? ' — unlocked' : ' — locked'}: ${badge.desc}`}
                     title={badge.desc}
                     className={cn(
-                      'card p-2.5 flex flex-col items-center gap-1.5 text-center',
-                      !badge.unlocked && 'opacity-40',
+                      'rounded border p-2.5 flex flex-col items-center gap-1.5 text-center',
+                      badge.unlocked ? 'bg-bg-base border-border-default' : 'border-dashed border-border-default',
                     )}
                   >
                     <span
                       className={cn(
-                        'w-7 h-7 rounded flex items-center justify-center shrink-0',
-                        highlight ? 'bg-accent-soft text-accent-text' : 'bg-bg-elevated text-text-2',
+                        'w-7 h-7 rounded-sm flex items-center justify-center shrink-0',
+                        !badge.unlocked ? 'bg-bg-elevated text-text-4'
+                          : highlight ? 'bg-accent-soft text-accent-text' : 'bg-bg-elevated text-text-2',
                       )}
                       aria-hidden="true"
                     >
                       <Icon size={14} />
                     </span>
-                    <span className="text-micro text-text-2 leading-tight">
+                    <span className={cn('text-micro leading-tight text-balance', badge.unlocked ? 'text-text-2' : 'text-text-4')}>
                       {badge.label}
                     </span>
                   </div>

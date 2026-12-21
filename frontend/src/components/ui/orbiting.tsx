@@ -68,9 +68,20 @@ export function OrbitingSystem({
   const [innerPaused, setInnerPaused] = useState(false)
   const [outerPaused, setOuterPaused] = useState(false)
 
+  // Follows the system setting while the view is open, not only at mount.
+  const [reduced, setReduced] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    if (!mq) return
+    const sync = () => setReduced(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+
   useEffect(() => {
     if (typeof window === 'undefined') return
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    if (reduced) return
     let raf = 0
     let last = performance.now()
     const tick = (now: number) => {
@@ -82,7 +93,7 @@ export function OrbitingSystem({
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [innerPaused, outerPaused, innerSpeed, outerSpeed])
+  }, [reduced, innerPaused, outerPaused, innerSpeed, outerSpeed])
 
   return (
     <div
@@ -162,9 +173,13 @@ const Orbiter = memo(({
       aria-label={config.label}
       onMouseEnter={() => { setHover(true);  onHoverChange?.(true) }}
       onMouseLeave={() => { setHover(false); onHoverChange?.(false) }}
+      // Keyboard focus gets what hover gets: the ring pauses and the label shows.
+      onFocus={e => { if (e.currentTarget.matches(':focus-visible')) { setHover(true); onHoverChange?.(true) } }}
+      onBlur={() => { setHover(false); onHoverChange?.(false) }}
       className={cn(
         'absolute top-1/2 left-1/2 rounded-full bg-bg-base border flex items-center justify-center',
         'transition-[transform,box-shadow,border-color] duration-200 ease-quart',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
         hover ? 'border-accent/40 z-30' : 'border-border-default',
       )}
       style={{

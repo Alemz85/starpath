@@ -1,8 +1,9 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useId } from 'react'
 import { X, CheckCircle2, Loader2, Sparkles } from 'lucide-react'
 import { ipc } from '@/lib/ipc'
+import { StableLabel } from '../StableLabel'
 
 const POSITIVE_SUGGESTIONS = [
   'analyst', 'data', 'strategy', 'product', 'operations', 'consultant',
@@ -20,6 +21,7 @@ export function StepPortals({ onComplete }: { onComplete: () => void }) {
   const [addNeg, setAddNeg] = useState('')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   useEffect(() => {
     const load = async () => {
@@ -33,7 +35,7 @@ export function StepPortals({ onComplete }: { onComplete: () => void }) {
       setPositive(extractList(posBlock).slice(0, 20))
       setNegative(extractList(negBlock).slice(0, 10))
     }
-    load()
+    load().catch(() => { /* no portals.yml yet: start empty */ })
   }, [])
 
   const addTag = (list: string[], setList: React.Dispatch<React.SetStateAction<string[]>>, val: string) => {
@@ -47,8 +49,10 @@ export function StepPortals({ onComplete }: { onComplete: () => void }) {
   const canSave = positive.length > 0
 
   const handleSave = async () => {
-    if (!canSave) return
+    if (!canSave || saving || saved) return
     setSaving(true)
+    setSaveError(null)
+    try {
     let raw = await ipc.readFile('user/portals.yml')
     if (!raw || raw.trim().length < 20) {
       raw = `search_templates:\n  roles_default: '"Analyst" OR "Operations" OR "Strategy" OR "Graduate" OR "Intern"'\n\ntitle_filter:\n  positive:\n  negative:\n  seniority_boost:\n    - "Junior"\n    - "Associate"\n    - "Entry Level"\n    - "Analyst"\n    - "Intern"\n\nlang_blocklist: []\n\ntracked_companies: []\nsearch_queries: []\n`
@@ -68,6 +72,11 @@ export function StepPortals({ onComplete }: { onComplete: () => void }) {
     setSaving(false)
     setSaved(true)
     setTimeout(onComplete, 600)
+    } catch (err) {
+      setSaving(false)
+      const detail = err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : ''
+      setSaveError(`The filters could not be saved${detail ? ` (${detail})` : ''}. Check the folder is writable, then try again.`)
+    }
   }
 
   return (
@@ -76,7 +85,7 @@ export function StepPortals({ onComplete }: { onComplete: () => void }) {
         <h2 className="text-[26px] font-semibold text-text-1 leading-tight mb-3">
           Tune your scan filters
         </h2>
-        <p className="text-[14px] text-text-3 leading-relaxed">
+        <p className="text-[14px] text-text-3 leading-relaxed text-pretty">
           When starpath scans portals, it checks each job title against these
           keywords. Anything matching a positive keyword passes; anything
           matching a negative keyword is dropped. Hit Enter or comma to add
@@ -90,6 +99,7 @@ export function StepPortals({ onComplete }: { onComplete: () => void }) {
         chipColor="text-success bg-success/10 border-success/30"
         tags={positive}
         onRemove={t => removeTag(positive, setPositive, t)}
+        onRemoveLast={() => setPositive(l => l.slice(0, -1))}
         input={addPos}
         setInput={setAddPos}
         onAdd={() => { addTag(positive, setPositive, addPos); setAddPos('') }}
@@ -103,6 +113,7 @@ export function StepPortals({ onComplete }: { onComplete: () => void }) {
         chipColor="text-danger bg-danger/10 border-danger/30"
         tags={negative}
         onRemove={t => removeTag(negative, setNegative, t)}
+        onRemoveLast={() => setNegative(l => l.slice(0, -1))}
         input={addNeg}
         setInput={setAddNeg}
         onAdd={() => { addTag(negative, setNegative, addNeg); setAddNeg('') }}
@@ -116,17 +127,21 @@ export function StepPortals({ onComplete }: { onComplete: () => void }) {
       </p>
 
       <div className="flex items-center justify-end gap-3 pt-1">
-        {!canSave && (
+        {saveError ? (
+          <p className="text-[12px] text-danger text-pretty min-w-0" role="alert">{saveError}</p>
+        ) : !canSave && (
           <p className="text-[12px] text-text-4">Add at least one positive keyword</p>
         )}
         <button
           onClick={handleSave}
+          type="button"
           disabled={!canSave || saving || saved}
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-accent hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] text-white rounded-pill transition-all font-medium text-[14px] shadow-pill hover:shadow-pill-hover"
+          aria-busy={saving || undefined}
+          className="shrink-0 inline-flex items-center gap-2 px-5 py-2.5 bg-accent enabled:hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed enabled:active:scale-[0.97] text-white rounded-pill transition-[background-color,box-shadow,transform,opacity] font-medium text-[14px] shadow-pill enabled:hover:shadow-pill-hover"
         >
-          {saving && <Loader2 size={14} className="animate-spin" />}
-          {saved && <CheckCircle2 size={15} />}
-          {saved ? 'Saved' : saving ? 'Saving…' : 'Save & finish'}
+          {saving && <Loader2 size={14} className="animate-spin" aria-hidden />}
+          {saved && <CheckCircle2 size={15} aria-hidden />}
+          <StableLabel label={saved ? 'Saved' : saving ? 'Saving…' : 'Save & finish'} reserve="Save & finish" />
         </button>
       </div>
     </div>
@@ -134,7 +149,7 @@ export function StepPortals({ onComplete }: { onComplete: () => void }) {
 }
 
 function TagSection({
-  label, accent, chipColor, tags, onRemove, input, setInput, onAdd,
+  label, accent, chipColor, tags, onRemove, onRemoveLast, input, setInput, onAdd,
   suggestions, onSuggest,
 }: {
   label: string
@@ -142,15 +157,17 @@ function TagSection({
   chipColor: string
   tags: string[]
   onRemove: (t: string) => void
+  onRemoveLast: () => void
   input: string
   setInput: (v: string) => void
   onAdd: () => void
   suggestions: string[]
   onSuggest: (s: string) => void
 }) {
+  const inputId = useId()
   return (
     <div>
-      <label className="block text-[12.5px] text-text-2 font-medium mb-2">
+      <label htmlFor={inputId} className="block text-[12.5px] text-text-2 font-medium mb-2">
         {label}{' '}
         <span className="text-text-4 font-normal">— {tags.length} keyword{tags.length === 1 ? '' : 's'}</span>
       </label>
@@ -160,19 +177,25 @@ function TagSection({
         {tags.map(t => (
           <span
             key={t}
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[11.5px] border ${chipColor}`}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[11.5px] border max-w-full break-all ${chipColor}`}
           >
             {t}
-            <button onClick={() => onRemove(t)} className="hover:opacity-70 transition-opacity" aria-label={`Remove ${t}`}>
-              <X size={10} />
+            {/* The ::after widens the 10px glyph to a 24px hit area. */}
+            <button type="button" onClick={() => onRemove(t)} className="relative hover:opacity-70 transition-opacity after:absolute after:-inset-[7px]" aria-label={`Remove ${t}`}>
+              <X size={10} aria-hidden />
             </button>
           </span>
         ))}
         <input
+          id={inputId}
           value={input}
+          autoComplete="off"
+          spellCheck={false}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => {
             if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); onAdd() }
+            // Backspace in the empty box takes back the last keyword.
+            else if (e.key === 'Backspace' && !input && tags.length > 0) onRemoveLast()
           }}
           placeholder={tags.length === 0 ? 'Type a keyword and press Enter…' : 'add another…'}
           className="flex-1 min-w-[140px] bg-transparent outline-none text-[12.5px] text-text-2 placeholder:text-text-4"
@@ -183,14 +206,15 @@ function TagSection({
       {suggestions.length > 0 && (
         <div className="mt-2 flex items-center gap-1.5 flex-wrap">
           <span className={`text-[10.5px] font-medium inline-flex items-center gap-1 ${accent}`}>
-            <Sparkles size={10} />
+            <Sparkles size={10} aria-hidden />
             Suggestions
           </span>
           {suggestions.slice(0, 8).map(s => (
             <button
               key={s}
+              type="button"
               onClick={() => onSuggest(s)}
-              className="inline-flex items-center px-2 py-0.5 rounded-pill text-[10.5px] border border-dashed border-border-strong text-text-3 hover:text-accent hover:border-accent/50 hover:bg-accent/5 transition-all"
+              className="inline-flex items-center px-2 py-0.5 rounded-pill text-[10.5px] border border-dashed border-border-strong text-text-3 hover:text-accent hover:border-accent/50 hover:bg-accent/5 transition-colors"
             >
               + {s}
             </button>

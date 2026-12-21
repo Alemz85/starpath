@@ -13,11 +13,14 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ReportFile, ScoreEntry } from '@/types'
+import { ELIGIBILITY_LABELS } from '@/types'
 import { CompanyLogo } from '@/components/shared/CompanyLogo'
-import { Button, Chip, Panel, PageHeader, SectionHeading, isSecondaryClick, useContextMenu, type ContextMenuItemInput } from '@/components/ui'
+import { Button, Chip, Panel, PageHeader, SectionHeading, Segmented, Tip, isSecondaryClick, useContextMenu, type ContextMenuItemInput } from '@/components/ui'
+import { EmptyState } from '@/components/shared/EmptyState'
 import { useDiscardListing } from '@/components/shared/DiscardListingDialog'
 import { livenessKey } from '@/lib/scanHistory'
 import { ReportSlideOver } from './ReportSlideOver'
+import { useSheetFocus } from './useSheetFocus'
 import {
   getScoreBand, BAND_DETAILS, type ScoreBand,
   filterReportRows, sortReportRows, groupReportRows, type ReportGroupBy,
@@ -69,6 +72,14 @@ const SORT_OPTIONS = [
   { field: 'date' as const,    label: 'Date' },
   { field: 'tier' as const,    label: 'Tier' },
 ]
+
+// How each key reads in either direction (`desc` is the natural one:
+// highest score, newest, best tier first), for the direction button's label.
+const SORT_DIRECTION: Record<'score' | 'date' | 'tier', [string, string]> = {
+  score: ['Highest', 'Lowest'],
+  date:  ['Newest', 'Oldest'],
+  tier:  ['Best tier', 'Lowest tier'],
+}
 
 // Grouping for the list (the toolbar's right side).
 const GROUP_OPTIONS: ReadonlyArray<{ by: ReportGroupBy; label: string }> = [
@@ -412,7 +423,7 @@ export function ReportsView() {
           meta="Cross-cutting audit of your landscape and goals"
           action={
             <span className="flex items-center gap-1.5">
-              {positioningReports.length > 3 && (
+              {positioningReports.length > 6 && (
                 <Button tone="ghost" size="xs" onClick={() => setShowAllHistory(!showAllHistory)}>
                   {showAllHistory ? 'Show recent' : `All (${positioningReports.length})`}
                 </Button>
@@ -438,11 +449,12 @@ export function ReportsView() {
                 <div key={i} className="shrink-0 w-[200px] h-14 shimmer rounded-lg" />
               ))
             ) : positioningReports.length === 0 ? (
-              <div className="flex-1 h-14 rounded-lg border border-dashed border-border-default flex items-center justify-center text-center px-4">
-                <span className="text-label text-text-3">
-                  No positioning reports yet. Run <span className="font-medium text-text-2">Analyze trajectory</span> to generate the baseline.
-                </span>
-              </div>
+              <EmptyState
+                compact
+                title="No positioning reports yet"
+                hint="Analyze trajectory reads every evaluation so far and writes the first one; later runs show how your search moves."
+                className="flex-1 py-4"
+              />
             ) : (
               shownReports.map((rep) => (
                 // Tile carries the date + analyzed count; the focus path is
@@ -483,55 +495,62 @@ export function ReportsView() {
               className="input input-sm pl-7 pr-8"
             />
             {query ? (
-              <button
-                onClick={() => setQuery('')}
-                title="Clear search"
-                aria-label="Clear search"
-                className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-5 h-5 rounded text-text-4 hover:text-text-1 hover:bg-bg-elevated transition-colors"
-              >
-                <X size={12} />
-              </button>
+              <Tip label="Clear search">
+                <button
+                  type="button"
+                  onClick={() => { setQuery(''); searchRef.current?.focus() }}
+                  aria-label="Clear search"
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-6 h-6 rounded-sm text-text-4 hover:text-text-1 hover:bg-bg-elevated transition-colors duration-150 ease-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                >
+                  <X size={12} aria-hidden />
+                </button>
+              </Tip>
             ) : (
               <kbd className="kbd absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none">/</kbd>
             )}
           </div>
 
+          {/* Sort: the key, then its direction (the chosen key again also
+              flips it). */}
           <div className="flex items-center gap-2">
-            <span className="label">Sort</span>
-            <div className="flex items-center gap-0.5">
-              {SORT_OPTIONS.map(({ field, label }) => {
-                const on = sortBy === field
-                return (
-                  <Button
-                    key={field}
-                    tone={on ? 'tinted' : 'ghost'}
-                    size="xs"
-                    onClick={() => {
-                      if (sortBy === field) {
-                        setSortOrder(prev => prev === 'asc' ? 'desc' : 'asc')
-                      } else {
-                        setSortBy(field)
-                        setSortOrder('desc')
-                      }
-                    }}
-                    title={field === 'score'
-                      ? 'Rank by the average of Match and Ease; blocked and unscored reports last'
-                      : undefined}
-                    trailing={on
-                      ? (sortOrder === 'asc' ? <ArrowUp size={12} aria-hidden /> : <ArrowDown size={12} aria-hidden />)
-                      : undefined}
-                  >
-                    {label}
-                  </Button>
-                )
-              })}
-            </div>
+            <span id="reports-sort-label" className="label">Sort</span>
+            <Segmented
+              ariaLabelledBy="reports-sort-label"
+              value={sortBy}
+              onChange={(field) => {
+                if (field === sortBy) {
+                  setSortOrder(prev => prev === 'asc' ? 'desc' : 'asc')
+                } else {
+                  setSortBy(field)
+                  setSortOrder('desc')
+                }
+              }}
+              options={SORT_OPTIONS.map(({ field, label }) => ({
+                value: field,
+                label,
+                title: sortBy === field
+                  ? 'Click again to reverse the order'
+                  : field === 'score'
+                    ? 'Rank by the average of Match and Ease; blocked and unscored reports last'
+                    : `Sort by ${label.toLowerCase()}`,
+              }))}
+            />
+            {/* The direction has its own control, so the segments keep one
+                width whichever is chosen. */}
+            <Button
+              tone="ghost"
+              size="xs"
+              iconOnly
+              icon={sortOrder === 'asc' ? <ArrowUp size={13} /> : <ArrowDown size={13} />}
+              onClick={() => setSortOrder(prev => prev === 'asc' ? 'desc' : 'asc')}
+              aria-label={`${SORT_DIRECTION[sortBy][sortOrder === 'desc' ? 0 : 1]} first · click to reverse`}
+            />
           </div>
 
           <div className="flex-1" />
 
           {hiddenCount > 0 && (
-            <label className="flex items-center gap-1.5 shrink-0 text-label text-text-3 hover:text-text-2 select-none transition-colors duration-150" title="Reports you hid stay on disk; show them here (dimmed) to unhide one">
+            <label className="flex items-center gap-1.5 shrink-0 text-label text-text-3 hover:text-text-2 select-none transition-colors duration-150 ease-quart" title="Reports you hid stay on disk; show them here (dimmed) to unhide one">
               <input
                 type="checkbox"
                 checked={showHidden}
@@ -542,27 +561,20 @@ export function ReportsView() {
             </label>
           )}
 
-          {/* Group the list by city or by company; the active one again
-              returns to the flat list. */}
+          {/* Group the list by city or by company; the chosen one again
+              returns to the flat list (the group can be empty). */}
           <div className="flex items-center gap-2">
-            <span className="label">Group</span>
-            <div className="flex items-center gap-0.5" role="group" aria-label="Group reports">
-              {GROUP_OPTIONS.map(({ by, label }) => {
-                const on = groupBy === by
-                return (
-                  <Button
-                    key={by}
-                    tone={on ? 'tinted' : 'ghost'}
-                    size="xs"
-                    aria-pressed={on}
-                    onClick={() => setGroupBy(on ? null : by)}
-                    title={on ? 'Show one list' : `Group reports by ${label.toLowerCase()}`}
-                  >
-                    {label}
-                  </Button>
-                )
-              })}
-            </div>
+            <span id="reports-group-label" className="label">Group</span>
+            <Segmented
+              ariaLabelledBy="reports-group-label"
+              value={groupBy}
+              onChange={(by) => setGroupBy(by === groupBy ? null : by)}
+              options={GROUP_OPTIONS.map(({ by, label }) => ({
+                value: by,
+                label,
+                title: groupBy === by ? 'Click again to show one list' : `Group reports by ${label.toLowerCase()}`,
+              }))}
+            />
           </div>
         </div>
 
@@ -580,29 +592,23 @@ export function ReportsView() {
             ))}
           </div>
         ) : reportRows.length === 0 ? (
-          <div className="flex flex-col items-center justify-center text-center gap-2 py-16">
-            <FileText size={24} className="text-text-4" aria-hidden />
-            <p className="text-section text-text-1">No reports yet</p>
-            <p className="text-label text-text-3 max-w-sm">
-              Reports get written when you run <span className="font-medium text-text-2">Generate top 5 reports</span> or
-              promote a listing from the Database. They&apos;ll show up here as a scannable list.
-            </p>
-          </div>
+          <EmptyState
+            title="No reports yet"
+            hint="Reports are written when you run Generate top 5 reports or generate one from a Database row."
+            className="py-16"
+          />
         ) : filteredFiles.length === 0 ? (
-          <div className="flex flex-col items-center justify-center text-center gap-2 py-16">
-            <FileText size={24} className="text-text-4" aria-hidden />
-            <p className="text-section text-text-1">No matching reports</p>
-            <p className="text-label text-text-3 max-w-sm">
-              No reports match {query.trim()
-                ? <>“<span className="text-text-2">{query.trim()}</span>”</>
-                : 'your filters'}.
-            </p>
+          // A search miss is a plain line, not an event (§ 7 EmptyState).
+          <p className="py-6 text-center text-label text-text-3">
+            {query.trim()
+              ? <>No reports match “<span className="text-text-2">{query.trim()}</span>”.</>
+              : 'No reports match.'}
             {hasActiveFilters && (
-              <Button tone="ghost" size="sm" icon={<X size={13} />} onClick={clearFilters} className="mt-1">
-                Clear filters
+              <Button tone="ghost" size="xs" onClick={clearFilters} className="ml-1.5 align-middle">
+                Clear search
               </Button>
             )}
-          </div>
+          </p>
         ) : (
           groups ? (
             <div className="flex flex-col gap-5 shrink-0">
@@ -729,14 +735,20 @@ function ReportRow({
     <div
       onContextMenu={onContextMenu}
       className={cn(
-        'flex items-center pr-3 transition-colors duration-150 ease-quart',
+        'relative flex items-center pr-3 transition-colors duration-150 ease-quart',
         isSelected ? 'bg-accent-soft' : 'hover:bg-bg-elevated',
       )}
     >
       <button
+        type="button"
         // A Control-click is a secondary click too (macOS): it opens the menu.
         onClick={(e) => { if (isSecondaryClick(e)) onContextMenu(e); else onClick() }}
-        className="flex-1 min-w-0 h-14 pl-4 pr-3 flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
+        // The focus ring is drawn by a pseudo-element over the whole row (the
+        // posting link included), so the row reads as one focused thing.
+        className={cn(
+          'flex-1 min-w-0 h-14 pl-4 pr-3 flex items-center gap-3 text-left focus-visible:outline-none',
+          'after:absolute after:inset-0 after:pointer-events-none after:ring-inset after:ring-accent/40 focus-visible:after:ring-2',
+        )}
       >
         <CompanyLogo company={report.company} size={28} className={cn('shrink-0', isHidden && 'opacity-60')} />
         <span className={cn('flex-1 min-w-0 flex flex-col', isHidden && 'opacity-60')}>
@@ -746,6 +758,8 @@ function ReportRow({
         {isHidden && <Chip tone="muted" pill className="shrink-0">Hidden</Chip>}
         <span className={cn('w-[150px] shrink-0 flex items-center justify-end gap-1.5 min-w-0', isHidden && 'opacity-60')}>
           <EligibilityChip status={eligibility} reason={red?.reason ?? (amberReasons || null)} compact className="shrink-0" />
+          {/* The dot carries no text; the row's accessible name gets it here. */}
+          {eligibility && <span className="sr-only">{ELIGIBILITY_LABELS[eligibility]},</span>}
           <MatchEase
             match={match}
             ease={ease}
@@ -762,8 +776,9 @@ function ReportRow({
           iconOnly
           icon={<ExternalLink size={12} />}
           onClick={(e) => { e.stopPropagation(); ipc.openExternal(url) }}
+          aria-label={`Open the ${report.company} posting`}
           title="Open job posting"
-          aria-label="Open job posting"
+          className="shrink-0"
         />
       ) : (
         <span className="w-6 shrink-0" aria-hidden />
@@ -855,7 +870,6 @@ function PositioningModal({
   report: PositioningReportInfo
   onClose: () => void
 }) {
-  const [active, setActive] = useState(false)
   const [copied, setCopied] = useState(false)
   const [activeSection, setActiveSection] = useState<string>('tldr')
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
@@ -864,22 +878,11 @@ function PositioningModal({
   // modal re-renders frequently during the open/close animation.
   const parsed = useMemo(() => parsePositioningReport(report.content), [report.content])
 
-  useEffect(() => {
-    const t = setTimeout(() => setActive(true), 20)
-    return () => clearTimeout(t)
-  }, [])
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') handleClose() }
-    document.addEventListener('keydown', handler)
-    return () => document.removeEventListener('keydown', handler)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  const handleClose = () => {
-    setActive(false)
-    setTimeout(onClose, 260)
-  }
+  // Same shell as the report dossier: enters with the sheet keyframe, leaves
+  // at once, keeps focus inside while open and hands it back on close.
+  const handleClose = onClose
+  const sheetRef = useRef<HTMLDivElement>(null)
+  useSheetFocus(sheetRef, handleClose)
 
   const handleCopyTldr = async () => {
     if (!parsed.tldr) return
@@ -947,21 +950,18 @@ function PositioningModal({
   return (
     <>
       {/* Backdrop */}
-      <div
-        className={cn(
-          'fixed inset-0 z-30 bg-black/50 transition-opacity duration-200 ease-quart',
-          active ? 'opacity-100' : 'opacity-0',
-        )}
-        onClick={handleClose}
-      />
+      <div className="fixed inset-0 z-30 bg-scrim/[0.32] animate-fade-in" onClick={handleClose} aria-hidden />
 
-      {/* Panel: the same dossier shell as the per-listing report slide-over,
-          a touch wider because positioning content carries denser tables. */}
-      <div className={cn(
-        'fixed right-0 top-0 bottom-0 z-40 w-[840px] max-w-full bg-bg-base border-l border-border-default shadow-lift flex flex-col',
-        'transition-[transform,opacity] duration-200 ease-quart',
-        active ? 'translate-x-0 opacity-100' : 'translate-x-6 opacity-0',
-      )}>
+      {/* Panel: the dossier's edge-sheet shell (.sheet), narrower because a
+          positioning report is one column of prose. */}
+      <div
+        ref={sheetRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Career positioning report"
+        tabIndex={-1}
+        className="fixed right-0 top-0 bottom-0 z-40 w-[840px] max-w-[calc(100vw-200px)] bg-bg-base flex flex-col sheet animate-sheet-in focus:outline-none"
+      >
         {/* Drag region for the macOS window. */}
         <div className="titlebar-drag h-11 shrink-0" />
 
@@ -985,7 +985,12 @@ function PositioningModal({
               disabled={!parsed.tldr}
               title={parsed.tldr ? 'Copy the TL;DR block to clipboard' : 'No TL;DR section detected in this report'}
             >
-              {copied ? 'Copied' : 'Copy TL;DR'}
+              {/* The longer label reserves the width, so "Copied" never
+                  shrinks the button under the pointer. */}
+              <span className="inline-grid">
+                <span className="col-start-1 row-start-1">{copied ? 'Copied' : 'Copy TL;DR'}</span>
+                <span className="col-start-1 row-start-1 invisible" aria-hidden>Copy TL;DR</span>
+              </span>
             </Button>
             <Button tone="ghost" size="sm" onClick={handleRevealFile} title="Reveal the markdown file in Finder">
               Reveal file
@@ -1005,20 +1010,21 @@ function PositioningModal({
         {/* Section nav: plain text links, the active one underlined. Stays in
             view while the body scrolls. */}
         {parsed.toc.length > 1 && (
-          <nav className="h-9 shrink-0 flex items-stretch gap-4 px-6 border-b border-border-default overflow-x-auto">
+          <nav aria-label="Report outline" className="h-9 shrink-0 flex items-stretch gap-4 px-6 border-b border-border-default overflow-x-auto no-scrollbar">
             {parsed.toc.map((item) => {
               const on = activeSection === item.slug
               return (
                 <button
                   key={item.slug}
                   onClick={() => scrollToSlug(item.slug)}
+                  aria-current={on ? 'location' : undefined}
                   className={cn(
-                    'relative shrink-0 inline-flex items-center text-label transition-colors duration-150',
-                    on ? 'text-text-1 font-medium' : 'text-text-3 hover:text-text-1',
+                    'relative shrink-0 inline-flex items-center text-label transition-colors duration-150 ease-quart',
+                    on ? 'text-text-1' : 'text-text-3 hover:text-text-1',
                   )}
                   title={item.label}
                 >
-                  {item.label.length > 28 ? item.label.slice(0, 26) + '…' : item.label}
+                  <span className="max-w-[24ch] truncate">{item.label}</span>
                   {on && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-accent" aria-hidden />}
                 </button>
               )

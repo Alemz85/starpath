@@ -4,7 +4,8 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer,
 } from 'recharts'
-import { Button, Panel } from '@/components/ui'
+import { Panel, Segmented } from '@/components/ui'
+import { formatDay } from '@/lib/utils'
 import { themeColor } from '@/lib/themes'
 import { tierColor } from '@/lib/tier'
 import { MATCH_HIGH } from '@/lib/scoreBands'
@@ -22,7 +23,21 @@ const STRONG_MATCH_COLOR = tierColor('T1')
 const BAR_COLOR = themeColor('chart-7')
 const BLOCKED_COLOR = themeColor('danger', 0.4)
 
-const GRANULARITY_LABEL: Record<PeriodGranularity, string> = { week: 'Week', month: 'Month' }
+const GRANULARITY_OPTIONS = [
+  { value: 'week', label: 'Week' },
+  { value: 'month', label: 'Month' },
+] as const
+
+// The stacked segments, foot to top. Only the topmost segment with a count
+// gets the rounded cap, so every bar ends soft whatever its mix.
+const STACK = ['strongMatch', 'rest', 'blocked'] as const
+type StackKey = typeof STACK[number]
+const BAR_RADIUS = 3
+
+// Axis and tooltip dates in the app's day form ("7 Sep"); months keep the
+// lib's "Sep 2026" / "September 2026".
+const axisLabel = (b: PeriodBucket, g: PeriodGranularity) => (g === 'week' ? formatDay(b.start) : b.label)
+const tooltipTitle = (b: PeriodBucket, g: PeriodGranularity) => (g === 'week' ? `Week of ${formatDay(b.start)}` : b.title)
 
 const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
@@ -59,7 +74,12 @@ export function ListingsChart({
   const listings = buckets.reduce((n, b) => n + b.listings, 0)
   const postedCount = buckets.reduce((n, b) => n + b.posted, 0)
   // Bars need their segments as separate keys.
-  const data = buckets.map(b => ({ ...b, rest: b.listings - b.blocked - b.strongMatch }))
+  const data = buckets.map(b => ({
+    ...b,
+    rest: b.listings - b.blocked - b.strongMatch,
+    axis: axisLabel(b, granularity),
+    heading: tooltipTitle(b, granularity),
+  }))
   const description = describeChart(buckets, granularity)
 
   return (
@@ -67,21 +87,16 @@ export function ListingsChart({
       title={`Listings posted per ${granularity}`}
       meta={`${listings} listing${listings === 1 ? '' : 's'} over ${buckets.length} ${granularity}${buckets.length === 1 ? '' : 's'}`}
       action={
-        <div className="flex items-center gap-0.5 rounded border border-border-default p-0.5">
-          {(['week', 'month'] as const).map(g => (
-            <Button
-              key={g}
-              tone={granularity === g ? 'tinted' : 'ghost'}
-              size="xs"
-              onClick={() => onGranularity(g)}
-            >
-              {GRANULARITY_LABEL[g]}
-            </Button>
-          ))}
-        </div>
+        <Segmented
+          size="sm"
+          ariaLabel="Bar period"
+          value={granularity}
+          onChange={onGranularity}
+          options={GRANULARITY_OPTIONS}
+        />
       }
     >
-      <div className="flex flex-wrap items-center gap-4 mb-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3" aria-hidden>
         <LegendSwatch color={STRONG_MATCH_COLOR} label={`Strong match (Match ${MATCH_HIGH.toFixed(1)}+)`} />
         <LegendSwatch color={BAR_COLOR} label="Other" />
         <LegendSwatch color={BLOCKED_COLOR} label="Blocked" />
@@ -101,12 +116,15 @@ export function ListingsChart({
             aria-label={description}
             className="rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           >
-            <CartesianGrid stroke={themeColor('divider')} strokeDasharray="3 3" vertical={false} />
+            <CartesianGrid stroke={themeColor('divider-soft')} vertical={false} />
             <XAxis
-              dataKey="label"
+              dataKey="axis"
               tick={{ fill: themeColor('text-3'), fontSize: 11 }}
               tickLine={false}
+              tickMargin={6}
               axisLine={{ stroke: themeColor('divider') }}
+              interval="preserveStartEnd"
+              minTickGap={12}
             />
             <YAxis
               allowDecimals={false}
@@ -115,15 +133,27 @@ export function ListingsChart({
               axisLine={false}
               width={28}
             />
-            <Tooltip content={<PeriodTooltip />} cursor={{ fill: themeColor('bg-elevated') }} />
-            <Bar dataKey="strongMatch" stackId="n" fill={STRONG_MATCH_COLOR} maxBarSize={36} isAnimationActive={false} />
-            <Bar dataKey="rest" stackId="n" fill={BAR_COLOR} maxBarSize={36} isAnimationActive={false} />
-            <Bar dataKey="blocked" stackId="n" fill={BLOCKED_COLOR} maxBarSize={36} radius={[2, 2, 0, 0]} isAnimationActive={false} />
+            <Tooltip
+              content={<PeriodTooltip />}
+              cursor={{ fill: themeColor('bg-elevated'), radius: 4 }}
+              isAnimationActive={false}
+            />
+            {STACK.map(key => (
+              <Bar
+                key={key}
+                dataKey={key}
+                stackId="n"
+                fill={key === 'strongMatch' ? STRONG_MATCH_COLOR : key === 'rest' ? BAR_COLOR : BLOCKED_COLOR}
+                maxBarSize={36}
+                isAnimationActive={false}
+                shape={(props: unknown) => <StackSegment {...(props as SegmentProps)} segment={key} />}
+              />
+            ))}
           </BarChart>
         </ResponsiveContainer>
       </div>
 
-      <p className="mt-2 text-micro text-text-4">
+      <p className="mt-2 text-micro text-text-4 max-w-[110ch] text-pretty">
         Each listing counts once, in the {granularity} it was posted
         {postedCount === listings
           ? '. '
@@ -139,19 +169,37 @@ export function ListingsChart({
 function LegendSwatch({ color, label }: { color: string; label: string }) {
   return (
     <span className="flex items-center gap-1.5 text-label text-text-3">
-      <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: color }} aria-hidden />
+      <span className="w-2.5 h-2.5 rounded-[3px] shrink-0" style={{ background: color }} />
       {label}
     </span>
   )
 }
 
+interface SegmentProps {
+  x?: number; y?: number; width?: number; height?: number; fill?: string
+  payload?: Record<StackKey, number>
+}
+
+// One stacked segment. A plain rect, except the topmost non-empty segment of
+// its bar, which gets a small rounded cap (the data's height is unchanged:
+// the corners are cut inside the segment's own box).
+function StackSegment({ x = 0, y = 0, width = 0, height = 0, fill, payload, segment }: SegmentProps & { segment: StackKey }) {
+  if (height <= 0 || width <= 0) return null
+  const top = [...STACK].reverse().find(k => (payload?.[k] ?? 0) > 0)
+  if (top !== segment) return <rect x={x} y={y} width={width} height={height} fill={fill} />
+  const r = Math.min(BAR_RADIUS, width / 2, height)
+  const d = `M${x},${y + height} V${y + r} A${r},${r} 0 0 1 ${x + r},${y} H${x + width - r} A${r},${r} 0 0 1 ${x + width},${y + r} V${y + height} Z`
+  return <path d={d} fill={fill} />
+}
+
 interface PeriodTooltipProps {
   active?: boolean
-  payload?: Array<{ payload?: PeriodBucket }>
+  payload?: Array<{ payload?: PeriodBucket & { heading?: string; rest?: number } }>
 }
 
 // The counts behind a bar, and which date placed its listings, so a bar made
-// of evaluation-date fallbacks isn't read as a hiring cycle.
+// of evaluation-date fallbacks isn't read as a hiring cycle. The night bubble
+// of the shared `.tip`, a little roomier for its rows.
 function PeriodTooltip({ active, payload }: PeriodTooltipProps) {
   const b = payload?.[0]?.payload
   if (!active || !b) return null
@@ -162,29 +210,29 @@ function PeriodTooltip({ active, payload }: PeriodTooltipProps) {
       : b.posted === 0
         ? 'By first evaluation (no posting dates)'
         : `${b.posted} by posting date · ${b.evaluated} by first evaluation`
+  const rows: Array<{ label: string; n: number; color?: string }> = [
+    { label: 'Strong match', n: b.strongMatch, color: STRONG_MATCH_COLOR },
+    { label: 'Other', n: b.rest ?? b.listings - b.blocked - b.strongMatch, color: BAR_COLOR },
+    ...(b.blocked > 0 ? [{ label: 'Blocked', n: b.blocked, color: BLOCKED_COLOR }] : []),
+  ]
   return (
-    <div className="card shadow-menu rounded-lg px-3 py-2 min-w-[180px] text-label">
-      <div className="font-medium text-text-1 mb-1.5">{b.title}</div>
-      <ul className="flex flex-col gap-1 tabular-nums">
-        <li className="flex justify-between gap-4">
-          <span className="text-text-3">Listings</span>
-          <span className="text-text-1 font-medium">{b.listings}</span>
-        </li>
-        <li className="flex justify-between gap-4">
-          <span className="flex items-center gap-1.5 text-text-3">
-            <span className="w-2 h-2 rounded-sm shrink-0" style={{ background: STRONG_MATCH_COLOR }} aria-hidden />
-            Strong match
-          </span>
-          <span className="text-text-2">{b.strongMatch}</span>
-        </li>
-        {b.blocked > 0 && (
-          <li className="flex justify-between gap-4">
-            <span className="text-text-3">Blocked</span>
-            <span className="text-text-2">{b.blocked}</span>
+    <div className="tip px-2.5 py-2 min-w-[176px]">
+      <div className="flex justify-between gap-4 mb-1.5">
+        <span>{b.heading ?? b.title}</span>
+        <span className="tabular-nums">{b.listings}</span>
+      </div>
+      <ul className="flex flex-col gap-1 tabular-nums font-normal">
+        {rows.map(r => (
+          <li key={r.label} className="flex justify-between gap-4">
+            <span className="flex items-center gap-1.5 text-white/70">
+              <span className="w-2 h-2 rounded-[2px] shrink-0 ring-1 ring-white/30" style={{ background: r.color }} aria-hidden />
+              {r.label}
+            </span>
+            <span>{r.n}</span>
           </li>
-        )}
+        ))}
       </ul>
-      <div className="mt-1.5 text-micro text-text-4">{placedBy}</div>
+      <div className="mt-1.5 pt-1.5 border-t border-white/15 font-normal text-white/60">{placedBy}</div>
     </div>
   )
 }

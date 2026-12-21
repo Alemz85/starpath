@@ -39,6 +39,8 @@ export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch
         onClick={() => onChange(!checked)}
         className={cn(
           'titlebar-no-drag relative inline-flex h-4 w-7 shrink-0 items-center rounded-pill',
+          // The track is 16px tall; the hit area is 24.
+          "after:absolute after:-inset-y-1 after:-inset-x-0.5 after:content-['']",
           'transition-colors duration-150 ease-quart',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-1 focus-visible:ring-offset-bg-base',
           'disabled:cursor-not-allowed disabled:opacity-50',

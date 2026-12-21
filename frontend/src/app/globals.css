@@ -126,7 +126,10 @@ select:not([multiple]) {
    panes' horizontal dividers line up. */
 .title-bar {
   -webkit-app-region: drag;
-  @apply flex items-center pt-10 pb-2 shrink-0;
+  /* Fixed height (40 clearance + a 28px row + 8 + the hairline): the title
+     sits on the same line in every view, with or without header actions.
+     Header controls are 28px (`sm`) at most. */
+  @apply flex items-center pt-10 pb-2 shrink-0 min-h-[77px];
 }
 
 .font-mono {
@@ -141,22 +144,28 @@ select:not([multiple]) {
      beside a cerulean accent); Galaxy maps both to the same violet. */
   .btn {
     @apply inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded text-[13px] font-medium whitespace-nowrap select-none
-           transition-colors duration-150 ease-quart
-           disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none
+           transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-quart
+           disabled:opacity-50 disabled:cursor-not-allowed
            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40;
   }
+  /* Press: the control gives a little, then springs back. Disabled buttons
+     keep pointer events so their tooltip can say why, but never react. */
+  .btn:not(:disabled):active { transform: scale(0.97); transition-duration: 80ms; }
   .btn-sm { @apply h-7 px-2.5 text-[12px] gap-1; }
   .btn-xs { @apply h-6 px-2 text-[12px] gap-1; }
   .btn-lg { @apply h-9 px-3.5 text-[13px]; }
   .btn-icon { @apply w-8 px-0; }
   .btn-sm.btn-icon { @apply w-7; }
   .btn-xs.btn-icon { @apply w-6; }
-  .btn-primary   { @apply bg-action text-action-text hover:bg-action-hover active:bg-action-press shadow-pill hover:shadow-pill-hover; }
-  .btn-secondary { @apply bg-bg-base text-text-1 border border-border-default hover:bg-bg-elevated active:bg-bg-panel; }
-  .btn-ghost     { @apply text-text-3 hover:text-text-1 hover:bg-bg-elevated; }
-  .btn-tinted    { @apply bg-accent-soft text-accent-text hover:bg-accent/20; }
-  .btn-danger    { @apply bg-danger/10 text-danger hover:bg-danger/15; }
-  .btn-stop      { @apply bg-danger/10 text-danger border border-danger/30 hover:bg-danger/15; }
+  .btn-primary   { @apply bg-action text-action-text shadow-pill [&:not(:disabled)]:hover:bg-action-hover [&:not(:disabled)]:active:bg-action-press [&:not(:disabled)]:hover:shadow-pill-hover; }
+  /* Off, the one filled button steps back to a quiet panel fill, so a disabled
+     primary is never the heaviest grey thing in its row. */
+  .btn-primary:disabled { @apply bg-bg-panel text-text-4 shadow-none opacity-100; }
+  .btn-secondary { @apply bg-bg-base text-text-1 border border-border-default [&:not(:disabled)]:hover:bg-bg-elevated [&:not(:disabled)]:active:bg-bg-panel; }
+  .btn-ghost     { @apply text-text-3 [&:not(:disabled)]:hover:text-text-1 [&:not(:disabled)]:hover:bg-bg-elevated [&:not(:disabled)]:active:bg-bg-panel; }
+  .btn-tinted    { @apply bg-accent-soft text-accent-text [&:not(:disabled)]:hover:bg-accent/20 [&:not(:disabled)]:active:bg-accent/25; }
+  .btn-danger    { @apply bg-danger/10 text-danger [&:not(:disabled)]:hover:bg-danger/15 [&:not(:disabled)]:active:bg-danger/20; }
+  .btn-stop      { @apply bg-danger/10 text-danger border border-danger/30 [&:not(:disabled)]:hover:bg-danger/15 [&:not(:disabled)]:active:bg-danger/20; }
 
   /* Legacy aliases kept so unmigrated call sites render as the new primary /
      secondary buttons instead of the old pills. */
@@ -198,7 +207,42 @@ select:not([multiple]) {
 
   /* Table header cell */
   .th { @apply text-[12px] font-medium text-text-3 whitespace-nowrap select-none; }
+
+  /* Segmented control: a choice between a few named options (a range, a
+     grouping, a model). One hairline track, the chosen segment on the accent
+     wash. `<Segmented>` in components/ui renders these. */
+  .seg { @apply inline-flex items-center gap-0.5 p-0.5 rounded border border-border-default bg-bg-base; }
+  /* 28px overall, the height of a `sm` button; `seg-sm` is 24px, an `xs`. */
+  .seg-item {
+    @apply inline-flex items-center justify-center gap-1 h-[22px] px-2 rounded-sm text-[12px] text-text-3 whitespace-nowrap select-none
+           transition-[color,background-color] duration-150 ease-quart
+           disabled:opacity-50 disabled:cursor-not-allowed
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40;
+  }
+  .seg-item:not(:disabled):not([aria-checked="true"]):hover { @apply text-text-1 bg-bg-elevated; }
+  .seg-item[aria-checked="true"] { @apply bg-accent-soft text-accent-text font-medium; }
+  .seg-sm { @apply p-px; }
+  .seg-sm .seg-item { @apply h-5 px-1.5; }
+
+  /* Tooltip: the one hover label. Night surface, micro type, no arrow. */
+  .tip {
+    @apply z-[100] max-w-[280px] px-2 py-1 rounded-sm bg-night text-white text-[11px] font-medium leading-snug
+           shadow-menu pointer-events-none select-none;
+    transform-origin: var(--radix-tooltip-content-transform-origin);
+  }
+  .tip[data-state="delayed-open"] { animation: pop-in 120ms cubic-bezier(0.25, 1, 0.5, 1) both; }
 }
+
+/* A control that appears on hover (a row's delete, a card's close). It holds
+   its slot at rest and shows when its `.group` is hovered or has focus
+   inside, so Tab reaches it. Doubled class on purpose: it must beat
+   `.btn:disabled`, or a disabled one would sit at half strength at rest. */
+.reveal.reveal { opacity: 0; transition: opacity 150ms cubic-bezier(0.25, 1, 0.5, 1); }
+.group:hover .reveal.reveal,
+.group:focus-within .reveal.reveal,
+.reveal.reveal:focus-visible { opacity: 1; }
+.group:hover .reveal.reveal:disabled,
+.group:focus-within .reveal.reveal:disabled { opacity: 0.5; }
 
 /* ─── Atmosphere ─────────────────────────────────────────────────────────── */
 
@@ -338,6 +382,10 @@ select:not([multiple]) {
   .galaxy-stars::after { animation: none; opacity: 0.65; }
   .orbital-spin       { animation: none; }
   .shimmer            { animation: none; }
+  /* Movement goes, the fade stays: entrances keep their opacity cue. */
+  .animate-pop-in, .animate-dialog-in, .animate-sheet-in,
+  .tip[data-state="delayed-open"] { animation: fade-in 120ms linear both; }
+  .btn:not(:disabled):active { transform: none; }
 }
 
 /* macOS › Accessibility › Display › Increase contrast: hairlines step up to the
@@ -374,9 +422,6 @@ select:not([multiple]) {
 @keyframes chip-appear {
   from { opacity: 0; transform: translateY(4px) scale(0.97); }
   to   { opacity: 1; transform: translateY(0)   scale(1); }
-}
-.suggestion-chip {
-  animation: chip-appear 200ms cubic-bezier(0.25, 1, 0.5, 1) both;
 }
 
 
@@ -432,6 +477,20 @@ select:not([multiple]) {
   border-radius: 4px;
   color: rgb(var(--c-text-2));
 }
+/* Fenced code: its own box that scrolls sideways, so a long line never
+   widens the column it sits in. */
+.prose-report pre {
+  margin: 0.75rem 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: rgb(var(--c-bg-panel));
+  overflow-x: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.prose-report pre > code { background: transparent; padding: 0; border-radius: 0; }
 .prose-report blockquote {
   padding: 0.6rem 0.9rem;
   color: rgb(var(--c-text-3));
@@ -453,7 +512,7 @@ select:not([multiple]) {
   overflow-wrap: anywhere;
 }
 .prose-report table code { white-space: normal; }
-.prose-report thead { background: rgb(var(--c-bg-elevated)); }
+/* No fill on the header row: it sits on the table's own surface with a hairline. */
 .prose-report th {
   text-align: left;
   font-size: 12px;
@@ -551,3 +610,5 @@ select:not([multiple]) {
   cursor: grab;
 }
 .range-overlay:focus { outline: none; }
+.range-overlay:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgb(var(--c-accent) / 0.3); }
+.range-overlay:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px rgb(var(--c-accent) / 0.3); }

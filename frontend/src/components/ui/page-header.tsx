@@ -19,7 +19,8 @@ export interface PageHeaderProps extends Omit<HTMLAttributes<HTMLElement>, 'titl
 export function PageHeader({ title, meta, actions, live, className, ...rest }: PageHeaderProps) {
   return (
     <header className={cn('title-bar gap-3 px-4 border-b border-border-default/70', className)} {...rest}>
-      <h1 className="text-title text-text-1 shrink-0">{title}</h1>
+      {/* A long title (a company's name on its dossier) gives way before the actions do. */}
+      <h1 className="text-title text-text-1 min-w-0 max-w-[60%] shrink-0 truncate" title={title}>{title}</h1>
       {meta != null && meta !== '' && (
         <span
           className="text-label text-text-3 tabular-nums truncate min-w-0"

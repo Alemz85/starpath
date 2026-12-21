@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 export interface ViewTab<K extends string> {
   key: K
   label: string
-  /** Optional count rendered after the label in the muted mono style. */
+  /** Optional count rendered after the label, muted and tabular. */
   count?: number
   /** Shows the accent unsaved-changes dot (Settings' dirty sections). */
   dirty?: boolean
@@ -74,31 +74,38 @@ export function ViewTabs<K extends string>({ tabs, active, onSelect, ariaLabel, 
             tabIndex={isActive ? 0 : -1}
             onClick={() => onSelect(key)}
             onKeyDown={e => handleKeyDown(e, key)}
+            // The text starts on the title's edge (px-4, no inner padding).
+            // Active and inactive share one weight and one 2px border, so
+            // switching tabs moves nothing; only colours change.
             className={cn(
-              'flex items-center gap-1.5 px-0.5 pt-2 pb-2.5 text-[13px] border-b-2 -mb-px transition-colors',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset',
+              'flex items-center gap-1.5 h-10 pt-0.5 text-body whitespace-nowrap border-b-2 -mb-px select-none',
+              'transition-[color,border-color] duration-150 ease-quart',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset focus-visible:rounded-sm',
               isActive
                 ? 'border-accent text-text-1'
-                : 'border-transparent text-text-4 hover:text-text-2',
+                : 'border-transparent text-text-3 hover:text-text-1 hover:border-border-strong',
             )}
           >
             {label}
             {typeof count === 'number' && count > 0 && (
-              <span className={cn('text-[12px] tabular-nums', isActive ? 'text-text-3' : 'text-text-4')}>
+              <span className={cn('text-label tabular-nums', isActive ? 'text-text-3' : 'text-text-4')}>
                 {count}
               </span>
             )}
             {dirty && (
-              <span
-                aria-label="Unsaved changes"
-                title="Unsaved changes"
-                className={cn(
-                  'w-1.5 h-1.5 rounded-full bg-accent shrink-0',
-                  // Dim slightly on inactive tabs so it reads as a passive
-                  // indicator rather than a loud warning.
-                  !isActive && 'opacity-60',
-                )}
-              />
+              <>
+                <span
+                  aria-hidden
+                  title="Unsaved changes"
+                  className={cn(
+                    'w-1.5 h-1.5 rounded-full bg-accent shrink-0',
+                    // Dim slightly on inactive tabs so it reads as a passive
+                    // indicator rather than a loud warning.
+                    !isActive && 'opacity-60',
+                  )}
+                />
+                <span className="sr-only">(unsaved changes)</span>
+              </>
             )}
           </button>
         )

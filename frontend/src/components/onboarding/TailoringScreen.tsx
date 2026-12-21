@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { motion } from 'framer-motion'
+import { MotionConfig, motion } from 'framer-motion'
 import { CheckCircle2, AlertCircle } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { ipc } from '@/lib/ipc'
@@ -36,13 +36,24 @@ export function TailoringScreen() {
     return () => clearInterval(t)
   }, [state])
 
+  // Keep the log pinned to its newest line. Scrolling inside the output
+  // handler ran before React had drawn the chunk, so it lagged one behind.
+  useEffect(() => {
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
+  }, [output])
+
+  // The error state's one way on gets focus, so Enter continues.
+  const continueRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (state === 'error') continueRef.current?.focus()
+  }, [state])
+
   useEffect(() => {
     ipc.spawn(SPAWN_ID, 'claude', [WORKER_FLAG, 'setup', '-p', '@.claude/skills/career-ops-setup/SKILL.md'])
 
     const unsubOut = ipc.onSpawnOutput((id, chunk) => {
       if (id !== SPAWN_ID) return
       setOutput(prev => [...prev, chunk])
-      if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
     })
 
     const unsubDone = ipc.onSpawnDone((id, code) => {
@@ -59,6 +70,9 @@ export function TailoringScreen() {
 
   return (
     // Pinned to the original Galaxy palette, like the onboarding screens.
+    // reducedMotion="user": under Reduce motion the aura, the sway and the
+    // bobbing Claude mark stop moving; fades stay (DESIGN-meta § 9).
+    <MotionConfig reducedMotion="user">
     <div data-palette="galaxy" className="flex h-screen w-screen overflow-hidden galaxy-immersive items-center justify-center">
       <div className="titlebar-drag absolute top-0 inset-x-0 h-11" />
 
@@ -66,7 +80,7 @@ export function TailoringScreen() {
         {/* Animated brand mark — starpath logo with a pulsing aura while
             running, swap for status icons on done/error. The Claude mark
             sits next to it during work to signal "Claude is at the wheel". */}
-        <div className="relative flex items-center justify-center">
+        <div className="relative flex items-center justify-center" aria-hidden>
           {state === 'running' && (
             <>
               <motion.div
@@ -114,21 +128,21 @@ export function TailoringScreen() {
 
         {/* Status text */}
         <div className="text-center space-y-2">
-          <h2 className="text-[22px] font-semibold text-white tracking-tight">
+          <h2 className="text-[22px] font-semibold text-white tracking-tight text-balance" role="status">
             {state === 'running' && 'Tailoring your workspace'}
             {state === 'done'    && 'Workspace ready'}
-            {state === 'error'   && 'Setup complete'}
+            {state === 'error'   && 'Tailoring didn’t finish'}
           </h2>
           <motion.p
             key={state === 'running' ? msgIndex : state}
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3 }}
-            className="text-label text-white/70"
+            className="text-label text-white/70 text-pretty"
           >
             {state === 'running' && MESSAGES[msgIndex]}
             {state === 'done'    && 'Your workspace has been personalized for your target roles.'}
-            {state === 'error'   && 'Tailoring could not complete — you can re-tune from Settings anytime.'}
+            {state === 'error'   && 'Your setup is saved. The log below says where it stopped; you can re-tune from Settings any time.'}
           </motion.p>
         </div>
 
@@ -147,13 +161,19 @@ export function TailoringScreen() {
 
         {state === 'error' && (
           <button
+            ref={continueRef}
+            type="button"
             onClick={() => setTailoringComplete()}
-            className="btn-pill-outline !text-white !border-white/25"
+            // .btn-pill-outline became a white secondary pill in v2, so its
+            // white label vanished; on the night sky it is a clear outline
+            // again. The global ring is tuned for light surfaces: white here.
+            className="btn-pill-outline !bg-transparent hover:!bg-white/10 active:!bg-white/15 !text-white !border-white/25 focus-visible:!ring-white/60"
           >
             Continue to app
           </button>
         )}
       </div>
     </div>
+    </MotionConfig>
   )
 }

@@ -29,9 +29,10 @@ export function ClosedApplicationsPanel({
       <button
         onClick={() => setExpanded(e => !e)}
         aria-expanded={expanded}
-        className="w-full flex items-center gap-2 px-3 h-9 hover:bg-bg-elevated transition-colors duration-150 focus-visible:outline-none focus-visible:bg-bg-elevated"
+        type="button"
+        className="w-full flex items-center gap-2 px-3 h-9 hover:bg-bg-elevated transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
       >
-        <ChevronRight size={14} className={cn('text-text-4 transition-transform duration-150', expanded && 'rotate-90')} />
+        <ChevronRight size={14} className={cn('text-text-4 shrink-0 transition-transform duration-200 ease-quart', expanded && 'rotate-90')} aria-hidden />
         <span className="label">Closed · {apps.length}</span>
         <span className="flex-1" />
         <span className="text-label text-text-4">
@@ -58,8 +59,8 @@ function ClosedRow({ app, onRestore }: { app: ApplicationEntry; onRestore: () =>
     <div className="group flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-bg-elevated transition-colors duration-150">
       <CompanyLogo company={app.company} size={20} className="shrink-0" />
       <div className="min-w-0 flex-1">
-        <span className="block text-label font-medium text-text-2 truncate">{app.company}</span>
-        <span className="block text-label text-text-4 truncate">{app.role}</span>
+        <span className="block text-label font-medium text-text-2 truncate" title={app.company}>{app.company}</span>
+        <span className="block text-label text-text-4 truncate" title={app.role}>{app.role}</span>
       </div>
       <StatusChip status={app.status} className="shrink-0" />
       <Button
@@ -67,9 +68,15 @@ function ClosedRow({ app, onRestore }: { app: ApplicationEntry; onRestore: () =>
         size="xs"
         onClick={onRestore}
         disabled={!canWrite}
-        title={readOnlyTitle ?? 'Restore to the board — sets the status back to Evaluated'}
-        icon={<RotateCcw size={12} />}
-        className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        title={readOnlyTitle ?? 'Back to the board, in To apply'}
+        aria-label={`Restore ${app.company} to the board`}
+        icon={<RotateCcw size={12} aria-hidden />}
+        // Shown on row hover or focus, holding its slot; `.btn:disabled` sets
+        // its own opacity, so the demo's disabled state is revealed the same way.
+        className={cn(
+          'shrink-0 opacity-0 disabled:opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100',
+          'group-hover:disabled:opacity-50 transition-opacity duration-150',
+        )}
       >
         Restore
       </Button>

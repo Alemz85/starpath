@@ -9,6 +9,7 @@
 // flags these as the functions to swap for a `db:profile-stats` query if
 // score_history ever outgrows in-memory aggregation.
 
+import { formatDay } from './utils'
 import { TIER_COLOR } from './tier'
 import type { ScoreEntry, ApplicationEntry } from '@/types'
 import { formatMatchEase, isScored, priorityOf } from './scoreBands'
@@ -136,15 +137,15 @@ export function badges(history: ScoreEntry[], apps: ApplicationEntry[]): Badge[]
 
   return [
     { id: 'first',     icon: '🚀', label: 'Launched',       desc: 'First evaluation done',         unlocked: history.length >= 1,   rarity: 'common' },
-    { id: 'ten',       icon: '🎯', label: 'Getting Started', desc: 'Evaluated 10+ opportunities',   unlocked: history.length >= 10,  rarity: 'common' },
-    { id: 'fifty',     icon: '⚡', label: 'Pipeline Builder', desc: '50+ evaluations',              unlocked: history.length >= 50,  rarity: 'rare'   },
-    { id: 'hundred',   icon: '💫', label: 'Power Searcher',  desc: '100+ evaluations',              unlocked: history.length >= 100, rarity: 'epic'   },
+    { id: 'ten',       icon: '🎯', label: 'Getting started', desc: 'Evaluated 10+ opportunities',   unlocked: history.length >= 10,  rarity: 'common' },
+    { id: 'fifty',     icon: '⚡', label: 'Pipeline builder', desc: '50+ evaluations',              unlocked: history.length >= 50,  rarity: 'rare'   },
+    { id: 'hundred',   icon: '💫', label: 'Power searcher',  desc: '100+ evaluations',              unlocked: history.length >= 100, rarity: 'epic'   },
     { id: 't1first',   icon: '⭐', label: 'First T1',        desc: 'First Tier 1 opportunity',      unlocked: t1 >= 1,               rarity: 'rare'   },
-    { id: 't1five',    icon: '🌟', label: 'Elite Finder',    desc: '5+ T1 hits',                    unlocked: t1 >= 5,               rarity: 'epic'   },
-    { id: 'applied',   icon: '📨', label: 'In the Game',     desc: 'First application submitted',   unlocked: hasApplied,            rarity: 'common' },
-    { id: 'interview', icon: '🤝', label: 'Interview Ready', desc: 'Landed an interview',           unlocked: hasInterview,          rarity: 'rare'   },
-    { id: 'offer',     icon: '🎉', label: 'Offer Received',  desc: 'Got a job offer',               unlocked: hasOffer,              rarity: 'epic'   },
-    { id: 'streak',    icon: '🔥', label: '3-Day Streak',    desc: 'Evaluated 3 days in a row',     unlocked: streak >= 3,           rarity: 'rare'   },
+    { id: 't1five',    icon: '🌟', label: 'Elite finder',    desc: '5+ T1 hits',                    unlocked: t1 >= 5,               rarity: 'epic'   },
+    { id: 'applied',   icon: '📨', label: 'In the game',     desc: 'First application submitted',   unlocked: hasApplied,            rarity: 'common' },
+    { id: 'interview', icon: '🤝', label: 'Interview ready', desc: 'Landed an interview',           unlocked: hasInterview,          rarity: 'rare'   },
+    { id: 'offer',     icon: '🎉', label: 'Offer received',  desc: 'Got a job offer',               unlocked: hasOffer,              rarity: 'epic'   },
+    { id: 'streak',    icon: '🔥', label: '3-day streak',    desc: 'Evaluated 3 days in a row',     unlocked: streak >= 3,           rarity: 'rare'   },
   ]
 }
 
@@ -175,10 +176,7 @@ export function buildHighlights(history: ScoreEntry[]): Highlight[] | null {
   let peakDay = ''; let peakN = 0
   for (const [d, n] of byDay) if (n > peakN) { peakDay = d; peakN = n }
 
-  const shortDate = (iso: string) => {
-    const t = new Date(iso)
-    return Number.isNaN(t.getTime()) ? iso : t.toLocaleDateString([], { month: 'short', day: 'numeric' })
-  }
+  const shortDate = (iso: string) => formatDay(iso)
 
   return [
     { label: 'Top match',     value: formatMatchEase(top.match, top.ease), sub: top.company || 'a listing' },

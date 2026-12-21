@@ -39,6 +39,43 @@ export function formatRelative(iso: string, now: Date = new Date()): string {
   return RTF.format(-Math.round(days / 365), 'year')
 }
 
+// The compact age for dense cells and card corners: "today", "3d", "2w",
+// "3mo", "1y"; a future date reads "in 3d". No "ago": the column or the icon
+// beside it says what the age is of, and the full date goes in the tooltip.
+// Sentences use formatRelative ("3 months ago") instead.
+export function formatAge(iso: string, now: Date = new Date()): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return iso
+  const days = Math.floor((+now - +d) / 86_400_000)
+  const n = Math.abs(days)
+  const span = n === 0 ? 'today' : n < 7 ? `${n}d` : n < 30 ? `${Math.floor(n / 7)}w` : n < 365 ? `${Math.floor(n / 30)}mo` : `${Math.floor(n / 365)}y`
+  return days < 0 && n > 0 ? `in ${span}` : span
+}
+
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+// A calendar day as the app writes it everywhere: "14 Sep", with the year only
+// when it is not this year ("14 Sep 2025"). Reads the Y-M-D of an ISO string
+// directly, so a bare date never shifts a day across time zones.
+export function formatDay(iso: string, now: Date = new Date()): string {
+  if (!iso) return '—'
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!m) return iso
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  if (mo < 1 || mo > 12) return iso
+  return y === now.getFullYear() ? `${d} ${MONTHS_SHORT[mo - 1]}` : `${d} ${MONTHS_SHORT[mo - 1]} ${y}`
+}
+
+// The same day form for a timestamp: the calendar day it fell on here, not in UTC.
+export function formatLocalDay(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return ''
+  const t = new Date(iso)
+  if (isNaN(t.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return formatDay(`${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`, now)
+}
+
 // Parse a deadline string to a LOCAL-midnight Date, or null when it isn't a
 // real calendar date (empty, 'n/d', '—', 'rolling', or unparseable). A bare
 // ISO date ("2026-06-30") is built from its Y/M/D components in local time —
