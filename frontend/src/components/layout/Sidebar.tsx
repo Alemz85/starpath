@@ -6,7 +6,6 @@ import { ipc } from '@/lib/ipc'
 import { buildOutreachBoard } from '@/lib/outreachDoc'
 import { useNavStore, type ViewId } from '@/store/nav'
 import {
-  Sun,
   MessageSquare,
   Map,
   Briefcase,
@@ -18,7 +17,6 @@ import {
   Search,
   Settings,
   ChevronLeft,
-  ChevronRight,
   Activity,
   User,
   AlertTriangle,
@@ -35,6 +33,8 @@ import { StarpathLogo } from '@/components/shared/Logos'
 import { OrbitalLoader } from '@/components/ui/orbital-loader'
 import { ProfileSwitcher } from '@/components/layout/ProfileSwitcher'
 import { DemoBadge } from '@/components/layout/DemoBadge'
+import { Tip } from '@/components/ui/tooltip'
+import { sendAppCommand } from '@/lib/appCommands'
 
 interface NavItem {
   view: ViewId
@@ -156,6 +156,12 @@ export function Sidebar() {
     navigate(item.view)
   }
 
+  // The rail folds by animating the aside's width alone (DESIGN-meta § 9).
+  // Every row keeps one layout in both forms: the icon sits at the same x,
+  // the label stays in the DOM on one line and fades, and the row clips it.
+  // So nothing wraps or jumps mid-fold, and reversing mid-way just carries on.
+  const fade = cn('transition-opacity duration-150 ease-quart', expanded ? 'opacity-100' : 'opacity-0')
+
   const renderItem = (item: NavItem) => {
     const Icon = item.icon
     const showRunning = item.view === 'scan' && anyRunning
@@ -164,77 +170,81 @@ export function Sidebar() {
     const showFailed = item.view === 'scan' && failedCount > 0 && !showRunning
     const badge = loaded ? badges[item.view] : undefined
     const showBadge = !!badge && badge.count > 0 && !showRunning
+    const active = currentView === item.view
+    // The icon rail has no room for the count pill, so its tooltip carries
+    // the count or the run state instead.
+    const railTip = showRunning ? `${item.label} · running`
+      : showFailed ? `${item.label} · ${failedCount} failed`
+      : showBadge ? `${item.label} · ${badge!.count}`
+      : item.label
     return (
+      <Tip key={item.view} label={expanded ? null : railTip} side="right">
       <button
-        key={item.view}
         onClick={() => handleNav(item)}
         aria-label={showBadge ? `${item.label}, ${badge!.count}` : item.label}
-        aria-current={currentView === item.view ? 'page' : undefined}
+        aria-current={active ? 'page' : undefined}
         className={cn(
-          'w-full flex items-center gap-2.5 px-2 h-8 rounded text-body',
-          'transition-[background-color,color] duration-200 ease-quart',
-          currentView === item.view
+          'w-full flex items-center gap-2.5 px-3 h-8 rounded text-body overflow-hidden',
+          'transition-colors duration-150 ease-quart',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-nav-accent/70',
+          active
             ? 'bg-nav-active-bg text-nav-active-text font-medium'
             : 'text-nav-muted hover:text-nav-text hover:bg-nav-hover-bg',
-          !expanded && 'justify-center px-0',
         )}
-        title={!expanded ? item.label : undefined}
       >
         <span className="relative shrink-0 inline-flex">
-          <Icon size={15} className={cn('relative', showRunning && 'text-nav-accent', showFailed && 'text-danger')} />
+          <Icon size={15} aria-hidden className={cn('relative', showRunning && 'text-nav-accent', showFailed && 'text-danger')} />
           {/* Running indicator — small two-ring orbital loader at the
-              top-right corner of the icon. Replaces the prior box-shadow
-              halo + Loader2 spinner combo, which read as the generic
-              "AI app spinner" pattern. The rings tie back to the orbital
-              language used in the Activity panel, ProfileView career
-              constellation, and Onboarding finale. */}
+              top-right corner of the icon, in the orbital language of the
+              Activity panel and the Profile constellation. */}
           {showRunning && (
-            <span className="absolute -top-1 -right-1.5 z-10">
+            <span className="absolute -top-1 -right-1.5 z-10" aria-hidden>
               <OrbitalLoader size={14} rings={2} strokeClass="text-nav-accent" />
             </span>
           )}
           {/* Failure badge — danger dot at the icon corner, mirroring the
-              running indicator's placement. Shows the count when collapsed
-              so the signal survives a narrowed sidebar. */}
+              running indicator's placement, with the count so the signal
+              survives the icon rail. */}
           {showFailed && (
-            <span className="absolute -top-1.5 -right-1.5 z-10 min-w-[14px] h-[14px] px-1 rounded-full bg-danger text-white text-micro leading-none flex items-center justify-center tabular-nums">
+            <span className="absolute -top-1.5 -right-1.5 z-10 min-w-[14px] h-[14px] px-1 rounded-full bg-danger text-white text-micro leading-none flex items-center justify-center tabular-nums" aria-hidden>
               {failedCount}
             </span>
           )}
-          {/* Collapsed-state pending cue — when the rail is narrow there's
-              no room for the count pill, so the accent (act-now) badge
-              degrades to a small pulsing dot, matching the cockpit's
-              pending indicator. Muted badges get no collapsed cue. */}
-          {showBadge && badge!.accent && !expanded && (
+          {/* Icon-rail cue for an act-now count: a still dot where the pill
+              was. Only the act-now figure on a page pulses (§ 9), so the rail
+              does not. Muted counts live in the tooltip. */}
+          {showBadge && badge!.accent && (
             <span
-              className="absolute -top-1 -right-1.5 w-1.5 h-1.5 rounded-full bg-nav-accent animate-pulse z-10"
+              className={cn(
+                'absolute -top-1 -right-1.5 w-1.5 h-1.5 rounded-full bg-nav-accent z-10 transition-opacity duration-150 ease-quart',
+                expanded ? 'opacity-0' : 'opacity-100',
+              )}
               aria-hidden
             />
           )}
         </span>
-        {expanded && (
-          <span className="flex-1 flex items-center justify-between gap-2">
-            <span>{item.label}</span>
-            {showRunning ? (
-              <span className="text-[11px] text-nav-accent">running</span>
-            ) : showFailed ? (
-              <span className="inline-flex items-center gap-1 text-[11px] text-danger">
-                <AlertTriangle size={10} />
-                {failedCount} failed
-              </span>
-            ) : showBadge ? (
-              <span className={cn(
-                'shrink-0 min-w-[18px] text-center px-1.5 py-0.5 rounded-pill text-[11px] font-medium tabular-nums leading-none',
-                badge!.accent
-                  ? 'bg-nav-count-bg text-nav-count-text'
-                  : 'bg-nav-hover-bg text-nav-faint border border-nav-input-border',
-              )}>
-                {badge!.count}
-              </span>
-            ) : null}
-          </span>
-        )}
+        <span className={cn('flex-1 min-w-0 flex items-center justify-between gap-2 whitespace-nowrap', fade)} aria-hidden={!expanded || undefined}>
+          <span className="truncate">{item.label}</span>
+          {showRunning ? (
+            <span className="text-micro text-nav-accent">running</span>
+          ) : showFailed ? (
+            <span className="inline-flex items-center gap-1 text-micro text-danger">
+              <AlertTriangle size={10} aria-hidden />
+              {failedCount} failed
+            </span>
+          ) : showBadge ? (
+            <span className={cn(
+              'shrink-0 min-w-[18px] h-[18px] inline-flex items-center justify-center px-1.5 rounded-pill text-micro tabular-nums leading-none',
+              badge!.accent
+                ? 'bg-nav-count-bg text-nav-count-text'
+                : 'bg-nav-hover-bg text-nav-faint border border-nav-input-border',
+            )}>
+              {badge!.count}
+            </span>
+          ) : null}
+        </span>
       </button>
+      </Tip>
     )
   }
 
@@ -242,31 +252,37 @@ export function Sidebar() {
     <aside
       className={cn(
         // nav-sky: the per-theme starfield / glow / constellation (globals.css).
-        'nav-sky flex flex-col h-full bg-nav-bg border-r border-nav-line transition-all duration-200 shrink-0',
+        'nav-sky flex flex-col h-full bg-nav-bg border-r border-nav-line shrink-0 overflow-hidden',
+        'transition-[width] duration-200 ease-quart',
         expanded ? 'w-[220px]' : 'w-14',
       )}
     >
-      <div
-        className={cn(
-          'title-bar px-3',
-          expanded ? 'justify-between' : 'justify-center',
-        )}
-      >
-        {expanded && (
-          <div className="titlebar-no-drag select-none flex items-center gap-1.5">
-            <StarpathLogo size={18} />
-            <span className="text-[15px] font-semibold text-nav-strong tracking-[-0.01em] leading-none">
-              starpath
-            </span>
-          </div>
-        )}
-        <button
-          className="titlebar-no-drag p-1 rounded-md text-nav-muted hover:text-nav-strong hover:bg-nav-hover-bg transition-colors"
-          onClick={() => setExpanded(!expanded)}
-          aria-label={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
+      {/* Brand row. The toggle hangs from the right edge, so it rides the
+          fold and lands centred in the rail (px-4 + 24px = 56px). */}
+      <div className="title-bar px-4">
+        <div
+          className={cn('titlebar-no-drag select-none flex-1 min-w-0 flex items-center gap-1.5 overflow-hidden whitespace-nowrap', fade)}
+          aria-hidden={!expanded || undefined}
         >
-          {expanded ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
-        </button>
+          <StarpathLogo size={18} />
+          <span className="text-title text-nav-strong tracking-[-0.01em] leading-none">
+            starpath
+          </span>
+        </div>
+        <Tip label={expanded ? 'Collapse sidebar' : 'Expand sidebar'} side={expanded ? 'bottom' : 'right'}>
+          <button
+            className={cn(
+              'titlebar-no-drag shrink-0 w-6 h-6 inline-flex items-center justify-center rounded text-nav-muted',
+              'hover:text-nav-strong hover:bg-nav-hover-bg transition-colors duration-150 ease-quart',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nav-accent/70',
+            )}
+            onClick={() => setExpanded(!expanded)}
+            aria-label={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
+            aria-expanded={expanded}
+          >
+            <ChevronLeft size={14} aria-hidden className={cn('transition-transform duration-200 ease-quart', !expanded && 'rotate-180')} />
+          </button>
+        </Tip>
       </div>
 
       {/* Workspace switcher — the active search profile. Renders nothing on
@@ -275,33 +291,36 @@ export function Sidebar() {
       <ProfileSwitcher expanded={expanded} />
       <DemoBadge expanded={expanded} />
 
-      {/* Search hint — visible at both widths so keyboard-shy users can still
-          summon CmdK by clicking the icon when the sidebar is collapsed. */}
-      <div className={cn('py-2', expanded ? 'px-3' : 'px-2 flex justify-center')}>
-        <button
-          className={cn(
-            'flex items-center rounded bg-nav-input-bg border border-nav-input-border text-nav-muted hover:text-nav-text hover:border-nav-input-border-hover transition-colors text-label',
-            expanded ? 'w-full gap-2 px-2 h-8' : 'w-8 h-8 justify-center',
-          )}
-          onClick={() => {
-            const event = new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true })
-            document.dispatchEvent(event)
-          }}
-          title={!expanded ? 'Search (⌘K)' : undefined}
-          aria-label="Search"
-        >
-          <Search size={expanded ? 12 : 14} />
-          {expanded && <span className="flex-1 text-left">Search...</span>}
-          {expanded && <kbd className="kbd bg-nav-hover-bg border-nav-input-border text-nav-faint">⌘K</kbd>}
-        </button>
+      {/* Search — the same field in both forms; the rail clips it to its
+          icon. Opens the ⌘K palette through the app command bus. */}
+      <div className="px-2 py-2">
+        <Tip label={expanded ? null : 'Search (⌘K)'} side="right">
+          <button
+            className={cn(
+              'w-full h-8 flex items-center gap-2 px-3 rounded overflow-hidden whitespace-nowrap',
+              'bg-nav-input-bg border border-nav-input-border text-nav-muted text-label',
+              'hover:text-nav-text hover:border-nav-input-border-hover transition-colors duration-150 ease-quart',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nav-accent/70',
+            )}
+            onClick={() => sendAppCommand('palette')}
+            aria-label="Search"
+            aria-keyshortcuts="Meta+K"
+          >
+            <Search size={14} className="shrink-0 -ml-px" aria-hidden />
+            <span className={cn('flex-1 min-w-0 flex items-center gap-2', fade)} aria-hidden>
+              <span className="flex-1 text-left">Search…</span>
+              <kbd className="kbd bg-nav-hover-bg border-nav-input-border text-nav-faint">⌘K</kbd>
+            </span>
+          </button>
+        </Tip>
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 p-2 overflow-y-auto">
+      <nav className="flex-1 p-2 overflow-y-auto overflow-x-hidden" aria-label="Views">
         <div className="space-y-0.5">
           {primaryNav.map(renderItem)}
         </div>
-        <div className={cn('my-2 border-t border-nav-line/60', !expanded && 'mx-1')} aria-hidden />
+        <div className="my-2 mx-2 border-t border-nav-line/60" aria-hidden />
         <div className="space-y-0.5">
           {secondaryNav.map(renderItem)}
         </div>

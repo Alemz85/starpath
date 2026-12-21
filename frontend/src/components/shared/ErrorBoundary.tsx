@@ -1,7 +1,9 @@
 'use client'
 
 import { Component, type ReactNode } from 'react'
-import { AlertTriangle, RotateCw, RefreshCw } from 'lucide-react'
+import { RefreshCw, RotateCw } from 'lucide-react'
+import { Button, PageHeader } from '@/components/ui'
+import { EmptyState } from '@/components/shared/EmptyState'
 
 interface Props {
   children: ReactNode
@@ -12,6 +14,8 @@ interface Props {
 
 interface State {
   error: Error | null
+  /** Tries since the last healthy render; a second crash offers a reload. */
+  retries: number
 }
 
 // Renderer crash guard. A throw during render anywhere in a view's subtree
@@ -20,10 +24,14 @@ interface State {
 // OUTSIDE the boundary) alive so the user can always navigate away, and offers
 // in-place recovery. Mounted with key={view} in AppShell, so simply switching
 // tabs remounts a fresh boundary and clears the error.
+//
+// The fallback is drawn like any view: its title row (so the header line
+// still meets the sidebar's), then the shared empty-state shape with one way
+// forward — Try again first, Reload app once trying again has failed too.
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = { error: null }
+  state: State = { error: null, retries: 0 }
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: Error): Partial<State> {
     return { error }
   }
 
@@ -33,51 +41,37 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error('[ErrorBoundary] view crashed:', error, info.componentStack)
   }
 
-  reset = () => this.setState({ error: null })
+  reset = () => this.setState(s => ({ error: null, retries: s.retries + 1 }))
 
   render(): ReactNode {
-    const { error } = this.state
+    const { error, retries } = this.state
     if (!error) return this.props.children
 
-    const where = this.props.label ? `The ${this.props.label} view` : 'This view'
+    const { label } = this.props
+    const where = label ? `The ${label} view` : 'This view'
+    const action = retries === 0
+      ? <Button tone="secondary" icon={<RotateCw size={13} aria-hidden />} onClick={this.reset}>Try again</Button>
+      : <Button tone="secondary" icon={<RefreshCw size={13} aria-hidden />} onClick={() => window.location.reload()}>Reload app</Button>
+
     return (
-      <div className="flex-1 min-h-0 flex items-center justify-center p-8">
-        <div className="w-[440px] max-w-full rounded-xl border border-border-default bg-bg-base shadow-lift overflow-hidden">
-          <div className="px-6 pt-6 pb-4">
-            <div className="flex items-start gap-3">
-              <span className="shrink-0 mt-0.5 inline-flex items-center justify-center w-9 h-9 rounded-full bg-danger/10">
-                <AlertTriangle size={17} className="text-danger" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-title text-text-1 leading-tight">{where} ran into an error</h2>
-                <p className="text-label text-text-3 mt-1.5 leading-relaxed">
-                  The rest of starpath is fine and your data on disk is untouched. Try the view
-                  again, or reload the app if it keeps happening.
-                </p>
-              </div>
-            </div>
-            {error.message && (
-              <pre className="mt-4 max-h-32 overflow-auto rounded bg-bg-elevated border border-border-default px-3 py-2 text-micro font-normal font-mono text-text-2 whitespace-pre-wrap break-words">
-                {error.message}
-              </pre>
-            )}
-          </div>
-          <div className="px-6 py-3.5 flex items-center justify-end gap-2 bg-bg-elevated/60 border-t border-border-default">
-            <button
-              onClick={() => window.location.reload()}
-              className="btn btn-ghost btn-sm"
+      <div className="flex-1 min-h-0 flex flex-col">
+        <PageHeader title={label ?? 'Error'} />
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center p-5">
+          <EmptyState
+            title={`${where} ran into an error`}
+            hint={retries === 0
+              ? 'The rest of starpath works and your data on disk is untouched. Try the view again, or pick another one in the sidebar.'
+              : 'It failed again. Reloading the app usually clears it; your data on disk is untouched.'}
+            action={action}
+          />
+          {error.message && (
+            <p
+              className="-mt-6 max-w-[60ch] text-center text-label font-mono text-danger line-clamp-3 break-words select-text"
+              title={error.message}
             >
-              <RefreshCw size={12} />
-              Reload app
-            </button>
-            <button
-              onClick={this.reset}
-              className="btn btn-primary btn-sm"
-            >
-              <RotateCw size={12} />
-              Try again
-            </button>
-          </div>
+              {error.message}
+            </p>
+          )}
         </div>
       </div>
     )

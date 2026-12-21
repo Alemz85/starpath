@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { useNavStore } from '@/store/nav'
 import { onAppCommand } from '@/lib/appCommands'
 import {
@@ -31,6 +31,23 @@ export function ShortcutsOverlay() {
   const navigate = useNavStore(s => s.navigate)
   const [open, setOpen] = useState(false)
   const chord = useRef<ChordState>(IDLE_CHORD)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const titleId = useId()
+
+  // Focus moves onto the panel while it is open (it has no controls of its
+  // own) and back to where it was when it closes.
+  useEffect(() => {
+    if (open) {
+      const el = document.activeElement
+      returnFocus.current = el instanceof HTMLElement && el !== document.body ? el : null
+      panelRef.current?.focus({ preventScroll: true })
+      return
+    }
+    const el = returnFocus.current
+    returnFocus.current = null
+    if (el?.isConnected) el.focus({ preventScroll: true })
+  }, [open])
 
   // Help › Keyboard Shortcuts (⌘/) in the menu bar.
   useEffect(() => onAppCommand('shortcuts', () => setOpen(o => !o)), [])
@@ -50,9 +67,11 @@ export function ShortcutsOverlay() {
         return
       }
 
-      // While the panel is open it owns the keyboard: Esc closes, nothing else.
+      // While the panel is open it owns the keyboard: Esc closes, Tab stays
+      // put (nothing in it to tab to), nothing else.
       if (open) {
-        if (e.key === 'Escape') { e.preventDefault(); setOpen(false) }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); setOpen(false) }
+        if (e.key === 'Tab') e.preventDefault()
         return
       }
 
@@ -78,43 +97,42 @@ export function ShortcutsOverlay() {
 
   if (!open) return null
 
+  // Opened by a key, so it appears at once (DESIGN-meta § 9). The body
+  // scrolls when the window is shorter than the list.
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      onClick={() => setOpen(false)}
-      style={{ animation: 'chip-appear 160ms ease both' }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-scrim/[0.32]"
+      onMouseDown={e => { if (e.target === e.currentTarget) setOpen(false) }}
     >
       <div
-        onClick={e => e.stopPropagation()}
-        className="w-[460px] rounded-xl bg-bg-base border border-border-default shadow-lift overflow-hidden"
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="w-[460px] max-w-full max-h-full flex flex-col rounded-xl bg-bg-base border border-border-default shadow-lift overflow-hidden focus:outline-none focus-visible:outline-none"
       >
-        <div className="px-5 pt-4 pb-3 border-b border-border-default">
-          <h3 className="text-title text-text-1">Keyboard shortcuts</h3>
+        <div className="shrink-0 px-5 pt-4 pb-3 border-b border-border-default">
+          <h2 id={titleId} className="text-title text-text-1">Keyboard shortcuts</h2>
           <p className="text-label text-text-3 mt-1">
-            Jump anywhere without the mouse. Press <Kbd>?</Kbd> any time to reopen this.
+            Jump anywhere without the mouse. Press <Kbd>?</Kbd> any time to open this.
           </p>
         </div>
 
-        <div className="px-5 py-2">
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-2">
           {shortcutGroups().map(group => (
             <div key={group.heading} className="py-2">
               <div className="label mb-1">{group.heading}</div>
               <div className="flex flex-col">
                 {group.rows.map(row => (
                   <div key={row.label} className="flex items-center justify-between gap-4 h-8">
-                    <span className="text-body text-text-2 min-w-0 truncate">{row.label}</span>
+                    <span className="text-body text-text-2 min-w-0 truncate" title={row.label}>{row.label}</span>
                     <KeyHint row={row} />
                   </div>
                 ))}
               </div>
             </div>
           ))}
-        </div>
-
-        <div className="px-5 py-2.5 bg-bg-elevated/60 border-t border-border-default">
-          <p className="text-label text-text-4 flex items-center gap-1.5">
-            <Kbd>Esc</Kbd> to close
-          </p>
         </div>
       </div>
     </div>
