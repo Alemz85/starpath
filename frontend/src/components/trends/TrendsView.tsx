@@ -2,12 +2,12 @@
 
 import { useMemo, useState } from 'react'
 import { useDataStore } from '@/store/data'
-import { cn } from '@/lib/utils'
+import { cn, formatDay } from '@/lib/utils'
 import { canonicalizeArchetype } from '@/lib/archetype'
 import { TOP_LIST_DEFS, TopListCard, buildTopList } from '@/components/shared/TopListCard'
 import { EmptyState } from '@/components/shared/EmptyState'
 import {
-  Button, Chip, Panel, PageHeader, StatStrip, Stat, type ChipTone,
+  Chip, Panel, PageHeader, Segmented, StatStrip, Stat, type ChipTone,
 } from '@/components/ui'
 import { MatchEase } from '@/components/shared/MatchEase'
 import { ListingsChart } from '@/components/trends/ListingsChart'
@@ -29,6 +29,8 @@ const sentenceCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLow
 
 // How many rows each top list shows.
 const TOP_LIMIT = 6
+
+const RANGE_OPTIONS = (['all', '1y', '6m', '1m'] as const).map(r => ({ value: r, label: TIME_RANGE_LABEL[r] }))
 
 export function TrendsView() {
   const loaded = useDataStore(s => s.loaded)
@@ -76,8 +78,9 @@ export function TrendsView() {
     return {
       total:   filtered.length,
       blocked: filtered.length - scored.length,
-      avgMatch: scored.length ? avg(scored, 'match').toFixed(2) : '—',
-      avgEase: scored.length ? avg(scored, 'ease').toFixed(2) : '—',
+      // One decimal, like every score in the app (§ 7a Numbers).
+      avgMatch: scored.length ? avg(scored, 'match').toFixed(1) : '—',
+      avgEase: scored.length ? avg(scored, 'ease').toFixed(1) : '—',
     }
   }, [filtered])
 
@@ -107,18 +110,12 @@ export function TrendsView() {
         title="Trends"
         meta={stats ? `${stats.total} evaluations` : null}
         actions={
-          <div className="flex items-center gap-0.5 rounded border border-border-default p-0.5">
-            {(['all', '1y', '6m', '1m'] as const).map(r => (
-              <Button
-                key={r}
-                tone={timeRange === r ? 'tinted' : 'ghost'}
-                size="xs"
-                onClick={() => setTimeRange(r)}
-              >
-                {TIME_RANGE_LABEL[r]}
-              </Button>
-            ))}
-          </div>
+          <Segmented
+            ariaLabel="Time range"
+            value={timeRange}
+            onChange={setTimeRange}
+            options={RANGE_OPTIONS}
+          />
         }
       />
 
@@ -127,19 +124,26 @@ export function TrendsView() {
           {stats && (
             <StatStrip>
               <Stat value={stats.total} label="Total evaluated" />
-              <Stat value={stats.avgMatch} label="Avg Match" />
-              <Stat value={stats.avgEase} label="Avg Ease" />
-              <Stat value={stats.blocked} label="Blocked" title="Eligibility red: no Match or Ease, excluded from the averages" />
+              <Stat value={stats.avgMatch} label="Average Match" title="Mean Match of the scored evaluations in the range" />
+              <Stat value={stats.avgEase} label="Average Ease" title="Mean Ease of the scored evaluations in the range" />
+              <Stat value={stats.blocked} label="Blocked" title="Eligibility red: no Match or Ease, left out of the averages" />
             </StatStrip>
           )}
 
           {!loaded ? (
-            <div className="h-64 shimmer rounded-lg" />
+            <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading trends">
+              <div className="h-[86px] shimmer rounded-lg" />
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                {[0, 1, 2].map(i => <div key={i} className="h-[290px] shimmer rounded-lg" />)}
+              </div>
+            </div>
           ) : filtered.length === 0 ? (
-            <div className="card h-64 flex items-center justify-center">
+            <div className="card galaxy-bg flex items-center justify-center min-h-[320px]">
               <EmptyState
-                title="No evaluations yet"
-                hint="Run a Filter to Database scan to populate Trends."
+                title={timeRange === 'all' ? 'No evaluations yet' : 'Nothing evaluated in this range'}
+                hint={timeRange === 'all'
+                  ? 'Run a scan and filter it to the Database; Trends fills in as listings get scored.'
+                  : 'Pick a longer range to see earlier evaluations.'}
               />
             </div>
           ) : (
@@ -230,7 +234,7 @@ function TargetingMomentumCard({ momentum }: { momentum: TargetingMomentum }) {
       {lowSignal ? (
         <p className="text-label text-text-3">
           {sameDay
-            ? `All ${momentum.scoredCount} scored evaluations are from ${fmtDay(earlier.dateFrom)}, so there is no earlier and later half to compare yet. Evaluate on a few more days and this will show whether your later picks score higher than your earlier ones.`
+            ? `All ${momentum.scoredCount} scored evaluations are from ${formatDay(earlier.dateFrom)}, so there is no earlier and later half to compare yet. Evaluate on a few more days and this will show whether your later picks score higher than your earlier ones.`
             : 'Not enough scored evaluations on each side of the timeline to read a trend yet. Evaluate a few more and this will show whether your later picks are scoring higher than your earlier ones.'}
         </p>
       ) : (
@@ -305,23 +309,14 @@ function HalfBlock({
 }: {
   title: string; match: number; ease: number; from: string; to: string
 }) {
-  const span = from && to ? (from === to ? fmtDay(from) : `${fmtDay(from)} – ${fmtDay(to)}`) : '—'
+  const span = from && to ? (from === to ? formatDay(from) : `${formatDay(from)}–${formatDay(to)}`) : '—'
   return (
-    <div className="flex-1 min-w-0 rounded-lg bg-bg-elevated px-3 py-2.5">
+    <div className="flex-1 min-w-0 rounded bg-bg-elevated px-3 py-2.5">
       <div className="label mb-1.5">{title} · median</div>
       <MatchEase match={match} ease={ease} />
       <div className="text-label tabular-nums text-text-4 mt-1.5 truncate" title={span}>{span}</div>
     </div>
   )
-}
-
-// "2026-06-25" → "Jun 25". Score-history dates are always YYYY-MM-DD ISO, so a
-// UTC parse is exact and TZ-stable (no local-midnight drift).
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-function fmtDay(iso: string): string {
-  const [, m, d] = iso.split('-')
-  const mi = Number(m) - 1
-  return mi >= 0 && mi < 12 ? `${MONTHS[mi]} ${Number((d ?? '').slice(0, 2))}` : iso
 }
 
 // ─── Archetype focus card ────────────────────────────────────────────────────
@@ -373,23 +368,25 @@ function ArchetypeFocusCard({ mix }: { mix: ArchetypeMix }) {
     <Panel
       title="Archetype focus"
       meta={<>
-        <span className="text-accent-text font-medium">{focus}</span> · {distinct} archetypes · {scoredCount} scored
+        <span className="text-text-1 font-medium">{focus}</span> · {distinct} archetypes · {scoredCount} scored
       </>}
     >
       <div className="flex flex-col gap-2 mb-4">
         {rows.map(r => (
           <div key={r.label} className="flex items-center gap-3">
             <span className="w-14 shrink-0 text-label text-text-3">{r.label}</span>
+            {/* Segments grow by share (flex-grow, basis 0) so the 2px gaps
+                between them come out of the bar rather than overflowing it. */}
             <div
-              className="flex-1 flex h-4 rounded overflow-hidden bg-bg-elevated"
+              className="flex-1 min-w-0 flex gap-0.5 h-4 rounded-sm overflow-hidden"
               role="img"
               aria-label={`${r.label}: ${r.n} scored evaluation${r.n === 1 ? '' : 's'}; ${r.parts.map(p => `${p.key} ${Math.round(p.pct)} percent`).join(', ')}`}
             >
-              {r.parts.map(p => (
+              {r.parts.filter(p => p.pct > 0).map(p => (
                 <div
                   key={p.key}
-                  className="h-full transition-[width] duration-200 ease-quart"
-                  style={{ width: `${p.pct}%`, background: p.color }}
+                  className="h-full basis-0 min-w-[2px] transition-[flex-grow] duration-200 ease-quart"
+                  style={{ flexGrow: p.pct, background: p.color }}
                   title={`${p.key}: ${Math.round(p.pct)}%`}
                 />
               ))}
@@ -418,33 +415,35 @@ function ArchetypeFocusCard({ mix }: { mix: ArchetypeMix }) {
             <span className="flex-1 min-w-0 text-label text-text-3 truncate">
               {rest.length} more archetype{rest.length === 1 ? '' : 's'}
             </span>
-            <span className="w-9 text-right text-label tabular-nums text-text-4">{restCount}</span>
+            <span className="w-9 text-right text-label tabular-nums text-text-3" title={`${restCount} scored evaluation${restCount === 1 ? '' : 's'}`}>
+              {scoredCount ? Math.round((restCount / scoredCount) * 100) : 0}%
+            </span>
             {!lowSignal && <span className="w-8" />}
           </li>
         )}
       </ul>
 
       <p className="mt-3 pt-2 border-t border-border-default text-micro text-text-4">
-        {lowSignal
-          ? 'Earlier vs later split hidden: too few evaluations on each side of the timeline yet'
-          : 'Earlier and later are the two halves of the window by evaluation date; shift is the later minus earlier share, in points'}
+        <span className="block max-w-[96ch] text-pretty">
+          {lowSignal
+            ? 'Earlier vs later split hidden: too few evaluations on each side of the timeline yet.'
+            : 'Earlier and later are the two halves of the window by evaluation date; shift is the later minus earlier share, in points.'}
+        </span>
       </p>
     </Panel>
   )
 }
 
 // Signed share-of-attention shift for an archetype, in percentage points
-// (later half minus earlier half). Accent when an archetype is gaining focus,
-// slate when it's fading; sub-1pt reads as flat so a stable bucket doesn't
-// masquerade as a mover.
+// (later half minus earlier half). Neutral on purpose: more or less focus on
+// an archetype is neither good nor bad, so the sign carries it, not a colour.
+// Sub-1pt reads as flat so a stable bucket doesn't masquerade as a mover.
 function ShareShiftBadge({ shift }: { shift: number }) {
   const flat = Math.abs(shift) < 1            // sub-1pt is rounding noise, not a drift
   const sign = shift > 0 ? '+' : shift < 0 ? '−' : '±'
-  const color = flat ? themeColor('text-4') : shift > 0 ? themeColor('accent-text') : themeColor('text-3')
   return (
     <span
-      className="text-micro font-medium tabular-nums"
-      style={{ color }}
+      className={cn('text-label tabular-nums', flat ? 'text-text-4' : 'text-text-2')}
       title="Later-half minus earlier-half share of attention (percentage points)"
     >
       {flat ? '±0' : `${sign}${Math.abs(shift)}`}

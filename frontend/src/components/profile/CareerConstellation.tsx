@@ -100,7 +100,9 @@ export function CareerConstellation({ initials }: Props) {
     label: `${a.name} · ${a.count} ${a.count === 1 ? 'eval' : 'evals'}${a.avg > 0 ? ` · avg ${a.avg.toFixed(1)}` : ''}`,
     onClick: () => navigate('database', `archetype:${a.name}`),
     content: (
-      <span className="text-micro text-text-2 px-1.5 leading-tight text-center" title={a.name}>
+      // No `title` here: the orbiter's own hover label already names the
+      // archetype in full, and a native tooltip on top of it doubled it.
+      <span className="text-micro text-text-2 px-1.5 leading-tight text-center text-balance">
         {shortLabel(a.name)}
       </span>
     ),
@@ -111,10 +113,9 @@ export function CareerConstellation({ initials }: Props) {
       <SectionHeading
         title="Career constellation"
         meta={`${companies.length} ${companies.length === 1 ? 'company' : 'companies'} · ${archetypes.length} ${archetypes.length === 1 ? 'archetype' : 'archetypes'}`}
-        rule={false}
-        className="px-4 pt-3"
+        className="mx-4 mt-4"
       />
-      <div className="relative flex items-center justify-center pb-5">
+      <div className="relative flex items-center justify-center pb-4">
         {/* Soft galaxy wash behind the orbit — accent radial that fades
             so the rings sit on a tinted surface rather than flat panel */}
         <div

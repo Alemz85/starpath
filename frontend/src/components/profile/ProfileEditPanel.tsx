@@ -7,6 +7,7 @@ import { useDataStore } from '@/store/data'
 import { useSpawnsStore, claudeArgs } from '@/store/spawns'
 import { useAppStore } from '@/store/app'
 import { useConfigDirty } from '@/store/configDirty'
+import { useWriteGate } from '@/store/dataRoot'
 import { Button, Chip, SectionHeading } from '@/components/ui'
 
 // ─── Reference data ──────────────────────────────────────────────────────────
@@ -197,6 +198,8 @@ export function ProfileEditPanel() {
   const [baseline, setBaseline] = useState<Form>(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<number | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const { canWrite, readOnlyTitle } = useWriteGate()
 
   // ── Load on mount ──
   useEffect(() => {
@@ -245,8 +248,9 @@ export function ProfileEditPanel() {
   useEffect(() => () => setDirty('identity', 'identity-form', false), [setDirty])
 
   const handleSave = async () => {
-    if (!raw) return
+    if (!raw || !canWrite) return
     setSaving(true)
+    setSaveError(null)
     let u = raw
     u = patchScalar(u, 'full_name', form.full_name)
     u = patchScalar(u, 'email',     form.email)
@@ -274,7 +278,13 @@ export function ProfileEditPanel() {
     u = patchScalar(u, 'location_flexibility', form.comp_flexibility)
     u = patchLanguages(u, form.languages)
 
-    await ipc.writeFile('user/profile.yml', u)
+    try {
+      await ipc.writeFile('user/profile.yml', u)
+    } catch (e) {
+      setSaving(false)
+      setSaveError(`Couldn't save user/profile.yml${e instanceof Error && e.message ? ` (${e.message})` : ''}. Check the file isn't open elsewhere, then save again.`)
+      return
+    }
     setRaw(u)
 
     // Diff baseline → form. Only changes get sent to Claude so the
@@ -311,13 +321,28 @@ export function ProfileEditPanel() {
   })
 
   const justSaved = savedAt != null
+  const dirty = diffForms(baseline, form).length > 0
+  const missing = !form.full_name.trim() || !form.email.trim()
+  const saveTitle = !canWrite ? readOnlyTitle
+    : missing ? 'Full name and email are required'
+    : !dirty && !justSaved ? 'Nothing has changed since the last save'
+    : 'Save changes. If anything changed, a Sonnet run updates _profile.md (and portals.yml when a language changed) in small edits; follow it in Activity.'
 
   if (raw === null) {
     return (
-      <div className="card p-5 space-y-3">
-        <div className="shimmer h-3 rounded w-1/3" />
-        <div className="shimmer h-3 rounded w-1/2" />
-        <div className="shimmer h-3 rounded w-2/5" />
+      <div className="card overflow-hidden" aria-busy="true" aria-label="Loading profile">
+        <div className="px-5 py-3.5 border-b border-border-default space-y-2" aria-hidden>
+          <div className="shimmer h-4 rounded-sm w-28" />
+          <div className="shimmer h-3 rounded-sm w-80" />
+        </div>
+        <div className="px-5 py-5 grid grid-cols-2 gap-x-4 gap-y-3" aria-hidden>
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="space-y-1.5">
+              <div className="shimmer h-3 rounded-sm w-20" />
+              <div className="shimmer h-8 rounded" />
+            </div>
+          ))}
+        </div>
       </div>
     )
   }
@@ -332,22 +357,32 @@ export function ProfileEditPanel() {
             Patches <code className="font-mono text-text-2">user/profile.yml</code>; comments and structure are preserved.
           </p>
         </div>
-        <Button
-          tone="primary"
-          size="sm"
-          onClick={handleSave}
-          disabled={saving || !form.full_name.trim() || !form.email.trim()}
-          title="Save changes. If anything changed, a Sonnet run will incrementally update _profile.md and (when relevant) portals.yml — visible in the Activity tab."
-          icon={justSaved ? <Check size={13} aria-hidden="true" /> : undefined}
-          className="shrink-0"
-        >
-          {saving ? 'Saving…' : justSaved ? 'Saved' : 'Save'}
-        </Button>
+        <div className="flex items-center gap-3 shrink-0">
+          {/* Reserved slot, so the button never moves when the hint comes and goes. */}
+          <span className="text-label text-text-3 min-w-[104px] text-right" aria-live="polite">
+            {dirty && !saving && canWrite ? 'Unsaved changes' : ''}
+          </span>
+          <Button
+            tone="primary"
+            size="sm"
+            onClick={handleSave}
+            disabled={!canWrite || missing || (!dirty && !justSaved)}
+            loading={saving}
+            title={saveTitle}
+            icon={justSaved ? <Check size={13} aria-hidden="true" /> : undefined}
+            className="min-w-[72px]"
+          >
+            {justSaved ? 'Saved' : 'Save'}
+          </Button>
+        </div>
       </div>
+      {saveError && (
+        <p role="alert" className="px-5 pt-3 text-label text-danger">{saveError}</p>
+      )}
 
       <div className="px-5 py-5 space-y-6">
         {/* Identity */}
-        <Section title="Identity" hint="Used in report headers, generated CVs, and outreach drafts.">
+        <Section title="Identity" hint="Used in report headers, generated CVs and outreach drafts.">
           <div className="grid grid-cols-2 gap-x-4 gap-y-3">
             <Field label="Full name *"   value={form.full_name} onChange={v => set('full_name', v)} placeholder="Jane Smith" />
             <Field label="Email *"       value={form.email}     onChange={v => set('email', v)}     placeholder="you@email.com" type="email" />
@@ -392,7 +427,7 @@ export function ProfileEditPanel() {
         </Section>
 
         {/* Languages */}
-        <Section title="Languages" hint="Each language with proficiency. Used by scouting/oferta to flag language-locked roles.">
+        <Section title="Languages" hint="Each language with its level. Evaluations use it to flag roles that ask for a language you don't have.">
           <LanguagesField
             languages={form.languages}
             onChange={langs => set('languages', langs)}
@@ -408,10 +443,8 @@ export function ProfileEditPanel() {
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
     <section>
-      <SectionHeading
-        title={title}
-        meta={hint ? <span className="block max-w-[420px] truncate" title={hint}>{hint}</span> : undefined}
-      />
+      <SectionHeading title={title} rule={false} className="mb-0.5" />
+      {hint && <p className="text-label text-text-3 mb-3 max-w-[72ch] text-pretty">{hint}</p>}
       {children}
     </section>
   )
@@ -540,7 +573,7 @@ function LanguagesField({ languages, onChange }: {
     <div>
       <div className="flex flex-wrap gap-1.5 mb-3">
         {languages.length === 0 && (
-          <span className="text-label text-text-4 py-0.5">No languages added yet.</span>
+          <span className="text-label text-text-3 py-0.5">No languages added yet</span>
         )}
         {languages.map(l => (
           <Chip key={l.name} size="md">
@@ -550,7 +583,7 @@ function LanguagesField({ languages, onChange }: {
               type="button"
               onClick={() => remove(l.name)}
               aria-label={`Remove ${l.name}`}
-              className="btn btn-ghost h-4 w-4 px-0 -mr-1 rounded-sm text-text-4 hover:bg-bg-panel"
+              className="relative h-4 w-4 -mr-1 rounded-full flex items-center justify-center text-text-4 transition-colors duration-150 ease-quart hover:bg-bg-panel hover:text-text-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 after:absolute after:-inset-1 after:content-['']"
             >
               <X size={11} aria-hidden="true" />
             </button>
