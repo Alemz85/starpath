@@ -17,6 +17,7 @@ import { OrbitalLoader } from '@/components/ui/orbital-loader'
 import { Button, Panel, Stat, StatStrip, type StatTone } from '@/components/ui'
 import { Play, Zap, Filter, Square, ArrowRight, ChevronDown, Check, Plus, Star, AlertTriangle, RotateCw, Loader2, ListFilter, X } from 'lucide-react'
 import { useAddListingStore } from '@/store/addListing'
+import { useDialogFocus } from '@/components/scouting/useDialogFocus'
 import { onAppCommand } from '@/lib/appCommands'
 
 // Class strings below are combined with `clsx`, not `cn`: tailwind-merge
@@ -118,8 +119,9 @@ export function ScoutingActionPanel({
   // Demo mode is read-only: every button in this row writes or spawns work.
   const { canWrite, readOnlyTitle } = useWriteGate()
   const blocked = !repoPath || !canWrite
-  // In the demo the shared hover line explains why the row is disabled.
-  const describe = (text: string) => readOnlyTitle ? `${readOnlyTitle}. ${text}` : text
+  // The hover line says what a button does; why it is disabled (the demo's
+  // read-only gate) is the button's own tooltip, so the two never repeat.
+  const jobspyNote = JOBSPY_ENABLED ? ' JobSpy (Indeed, Google) runs alongside at no token cost.' : ''
   const fullScan       = spawns[FULL_SCAN_ID]
   const apiScan        = spawns[API_SCAN_ID]
   const pipelineFilter = spawns[PIPELINE_FILTER_ID]
@@ -203,7 +205,7 @@ export function ScoutingActionPanel({
         items={[
           {
             key: 'full',
-            description: describe('Playwright + ATS APIs + WebSearch + JobSpy aggregators (Indeed/Google). Uses Claude (token cost); JobSpy runs in parallel at zero token cost.'),
+            description: `Career pages, ATS APIs and web search across every tracked company. Uses Claude, so it costs tokens.${jobspyNote}`,
             node: (
               <ActionButton
                 label="Full scan"
@@ -218,7 +220,7 @@ export function ScoutingActionPanel({
           },
           {
             key: 'api',
-            description: describe('Direct ATS API calls + JobSpy aggregators (Indeed/Google). Zero token cost; JobSpy runs in parallel.'),
+            description: `Calls the companies' ATS APIs directly. No tokens.${jobspyNote}`,
             node: (
               <ActionButton
                 label="API only"
@@ -233,16 +235,16 @@ export function ScoutingActionPanel({
           },
           {
             key: 'filtered',
-            description: describe('Scan only the companies you pick. Opens a picker preselected with your dream companies; costs Claude tokens.'),
+            description: 'Scan only the companies you pick, starting from your dream companies. Uses Claude, so it costs tokens.',
             node: <FilteredScanButton disabled={blocked} title={readOnlyTitle} />,
           },
           {
             key: 'sep',
-            node: <div className="w-px h-5 mx-1 bg-border-default" aria-hidden />,
+            node: <div className="w-px h-5 mx-1 bg-border-default" role="separator" aria-orientation="vertical" />,
           },
           {
             key: 'filter',
-            description: describe('Discard off-archetype, wrong-seniority and geo-locked listings, then score the survivors (~20–30%) into the Database. No prose reports.'),
+            description: 'Drop off-archetype, wrong-seniority and geo-locked listings, then score the rest (about 20–30%) into the Database. No prose reports.',
             node: (
               <ActionButton
                 label="Filter to Database"
@@ -257,16 +259,16 @@ export function ScoutingActionPanel({
           },
           {
             key: 'sep2',
-            node: <div className="w-px h-5 mx-1 bg-border-default" aria-hidden />,
+            node: <div className="w-px h-5 mx-1 bg-border-default" role="separator" aria-orientation="vertical" />,
           },
           {
             key: 'add-listing',
-            description: describe('Paste a job URL the scanner missed. Score it into the Database now (uses tokens, no prose report) or queue it for the next filter pass.'),
+            description: 'Paste a job URL the scanner missed, then score it into the Database now or queue it for the next filter pass.',
             node: <AddListingButton disabled={blocked} title={readOnlyTitle} />,
           },
           {
             key: 'model',
-            description: 'Model for the Filter to Database run. Scans always use Sonnet; report generation has its own model in Settings › Models.',
+            description: 'Model for Filter to Database. Scans always use Sonnet; reports have their own model in Settings › Models.',
             node: <ModelChip />,
           },
         ]}
@@ -410,14 +412,12 @@ function FilteredScanDialog({ companies, dreamCompanies, onRun, onClose }: {
   const applyDefaults = useScanFilter(s => s.applyDreamDefaults)
   const clearAll      = useScanFilter(s => s.clear)
   const titleId = useId()
+  const descId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
   const runRef = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('keydown', onKey)
-    runRef.current?.focus()
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  // Focus lands on Run (the dialog has no field; the chips are its choices),
+  // Tab stays inside, Escape closes, and focus returns to the pill.
+  useDialogFocus(dialogRef, onClose, runRef)
 
   // Dream companies first (alphabetical within group), then everyone else.
   const dreamSet = new Set(dreamCompanies)
@@ -438,27 +438,30 @@ function FilteredScanDialog({ companies, dreamCompanies, onRun, onClose }: {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] bg-black/30 px-6"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-6 bg-scrim/[0.32] animate-fade-in"
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={descId}
+        tabIndex={-1}
         onClick={e => e.stopPropagation()}
-        className="w-[720px] max-w-full max-h-[76vh] flex flex-col rounded-xl bg-bg-base border border-border-default shadow-lift overflow-hidden"
-        style={{ animation: 'chip-appear 160ms cubic-bezier(0.25, 1, 0.5, 1) both' }}
+        className="w-[720px] max-w-full max-h-[76vh] flex flex-col rounded-xl bg-bg-base border border-border-default shadow-lift overflow-hidden outline-none animate-dialog-in"
       >
-        <div className="flex items-start gap-3 px-5 pt-4 pb-3">
+        <div className="flex items-start gap-3 px-5 pt-5 pb-3">
           <div className="flex-1 min-w-0">
-            <h2 id={titleId} className="text-title text-text-1">Filtered scan</h2>
-            <p className="text-label text-text-3 mt-0.5">{meta}</p>
+            <h2 id={titleId} className="text-page text-text-1">Filtered scan</h2>
+            {/* Polite live line: the count changes with every chip toggled. */}
+            <p id={descId} className="text-label text-text-3 mt-1 tabular-nums" aria-live="polite">{meta}</p>
           </div>
-          <Button tone="ghost" size="sm" iconOnly aria-label="Close" onClick={onClose} icon={<X size={15} />} />
+          <Button tone="ghost" size="sm" iconOnly aria-label="Close" onClick={onClose} className="-mr-1.5 -mt-1" icon={<X size={14} aria-hidden />} />
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-4" style={{ scrollbarWidth: 'thin' }}>
-          <div className="flex flex-wrap gap-1.5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-1 pb-4" style={{ scrollbarWidth: 'thin' }}>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Companies to scan">
             {sorted.map(c => {
               const isSelected = selected.has(c.name)
               const isDream = dreamSet.has(c.name)
@@ -470,7 +473,7 @@ function FilteredScanDialog({ companies, dreamCompanies, onRun, onClose }: {
                   aria-pressed={isSelected}
                   title={`${c.name} · ${METHOD_LABEL[c.method]}${isDream ? ' · dream company' : ''}`}
                   className={clsx(
-                    'chip chip-md h-7 px-2.5 gap-1.5 transition-colors duration-150 ease-quart',
+                    'chip chip-md h-7 px-2.5 gap-1.5 max-w-full transition-colors duration-150 ease-quart',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
                     isSelected
                       ? 'chip-accent hover:bg-accent/20'
@@ -478,7 +481,7 @@ function FilteredScanDialog({ companies, dreamCompanies, onRun, onClose }: {
                   )}
                 >
                   <CompanyLogo company={c.name} size={14} className="shrink-0" />
-                  <span className="truncate max-w-[160px]">{c.name}</span>
+                  <span className="truncate min-w-0 max-w-[200px]">{c.name}</span>
                   {isDream && <Star size={12} className="shrink-0 text-accent-text" aria-hidden />}
                 </button>
               )
@@ -486,7 +489,7 @@ function FilteredScanDialog({ companies, dreamCompanies, onRun, onClose }: {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 px-5 py-3 border-t border-border-default bg-bg-elevated/60">
+        <div className="flex items-center gap-2 px-5 py-3 border-t border-border-default">
           <Button tone="ghost" size="sm" onClick={clearAll} disabled={selected.size === 0}>Clear</Button>
           {dreamCompanies.length > 0 && (
             <Button
@@ -507,7 +510,10 @@ function FilteredScanDialog({ companies, dreamCompanies, onRun, onClose }: {
             icon={<Play size={13} aria-hidden />}
             onClick={onRun}
             disabled={selected.size === 0}
-            title={selected.size === 0 ? 'Select at least one company first' : `Scan only the ${selected.size} selected ${selected.size === 1 ? 'company' : 'companies'}. Costs Claude tokens.`}
+            // Only the disabled state needs a tooltip: the line under the
+            // title already counts the selection, and the button takes focus
+            // when the dialog opens, so a tip here would pop up every time.
+            title={selected.size === 0 ? 'Select at least one company first' : undefined}
           >
             Run filtered scan
           </Button>
@@ -546,31 +552,18 @@ function parseDreamCompanyNames(yaml: string): string[] {
     .map(x => x[1].trim()).filter(Boolean)
 }
 
-// Inline model selector — affects ONLY the three pipeline buttons
-// (Filter to Database / Generate Top Reports / Generate All Reports).
-// Full Scan is locked to Sonnet (cheap tool-use). Per-listing actions
-// (Tailor CV / Draft / Prep / popover Generate Report) are locked to
-// Opus (precision work). The user changes the one variable that
-// matters: the bulk-pipeline model.
+// Inline model selector for the Filter to Database run (scans always use
+// Sonnet; report generation has its own model in Settings › Models).
+// A small menu of two radio items: it opens from the chip, focus lands on the
+// chosen model, arrows move, Enter picks, Escape closes and returns focus.
 function ModelChip() {
   const pipeline = useAppStore(s => s.models.pipeline)
   const setModel = useAppStore(s => s.setModel)
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', onDoc)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDoc)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const menuId = useId()
 
   const options: Array<{ id: 'sonnet' | 'opus'; label: string; tag: string }> = [
     { id: 'opus',   label: 'Opus',   tag: 'thorough' },
@@ -578,19 +571,60 @@ function ModelChip() {
   ]
   const current = options.find(o => o.id === pipeline) ?? options[0]
 
+  useEffect(() => {
+    if (!open) return
+    menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true })
+    // A press outside closes without pulling focus back from where it went.
+    const onDoc = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+      triggerRef.current?.focus({ preventScroll: true })
+    }
+    document.addEventListener('pointerdown', onDoc, true)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('pointerdown', onDoc, true)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
+  const onMenuKey = (e: React.KeyboardEvent) => {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])
+    const idx = items.findIndex(el => el === document.activeElement)
+    const go = (i: number) => { e.preventDefault(); items[(i + items.length) % items.length]?.focus() }
+    if (e.key === 'ArrowDown') go(idx + 1)
+    else if (e.key === 'ArrowUp') go(idx - 1)
+    else if (e.key === 'Home') go(0)
+    else if (e.key === 'End') go(items.length - 1)
+    else if (e.key === 'Tab') setOpen(false)
+  }
+
+  const pick = (id: 'sonnet' | 'opus') => {
+    setModel('pipeline', id)
+    setOpen(false)
+    triggerRef.current?.focus({ preventScroll: true })
+  }
+
   return (
     <div ref={ref} className="relative inline-flex">
       <Button
+        ref={triggerRef}
         tone="ghost"
         size="sm"
         onClick={() => setOpen(o => !o)}
-        title="Model for the three pipeline buttons (Filter / Top Reports / All Reports)"
+        onKeyDown={e => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); setOpen(true) } }}
+        aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         className={open ? 'bg-bg-elevated text-text-1' : undefined}
         trailing={
           <ChevronDown
             size={12}
-            className={clsx('transition-transform duration-150', open && 'rotate-180')}
+            className={clsx('transition-transform duration-150 ease-quart', open && 'rotate-180')}
             aria-hidden
           />
         }
@@ -600,20 +634,30 @@ function ModelChip() {
         <span className="text-text-1">{current.label}</span>
       </Button>
       {open && (
-        <div className="absolute left-0 top-[calc(100%+4px)] z-30 min-w-[200px] p-1 rounded-lg border border-border-default bg-bg-base shadow-menu">
+        <div
+          ref={menuRef}
+          id={menuId}
+          role="menu"
+          aria-label="Model for Filter to Database"
+          onKeyDown={onMenuKey}
+          className="absolute left-0 top-[calc(100%+4px)] z-30 min-w-[200px] p-1 rounded-xl border border-border-default bg-bg-base shadow-menu origin-top-left animate-pop-in"
+        >
           {options.map(o => {
             const isSelected = o.id === pipeline
             return (
               <button
                 key={o.id}
                 type="button"
-                onClick={() => { setModel('pipeline', o.id); setOpen(false) }}
+                role="menuitemradio"
+                aria-checked={isSelected}
+                tabIndex={-1}
+                onClick={() => pick(o.id)}
                 className={clsx(
-                  'w-full flex items-center gap-2 h-8 px-2.5 rounded text-body text-left transition-colors duration-150',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+                  'w-full flex items-center gap-2 h-8 px-2.5 rounded text-body text-left outline-none transition-colors duration-150 ease-quart',
+                  'focus-visible:ring-2 focus-visible:ring-accent/40',
                   isSelected
                     ? 'bg-accent-soft text-accent-text'
-                    : 'text-text-2 hover:bg-bg-elevated hover:text-text-1',
+                    : 'text-text-2 hover:bg-bg-elevated hover:text-text-1 focus-visible:bg-bg-elevated focus-visible:text-text-1',
                 )}
               >
                 <span className="font-medium">{o.label}</span>
@@ -772,12 +816,14 @@ function HoverDescriptionRow({ items, slotMaxWidth = 640, align = 'start' }: {
       <div
         className="flex items-center gap-2"
         onMouseLeave={() => setHoverIdx(null)}
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHoverIdx(null) }}
       >
         {items.map((item, i) => (
           <span
             key={item.key}
             className="inline-flex"
             onMouseEnter={item.description ? () => setHoverIdx(i) : undefined}
+            onFocus={item.description ? () => setHoverIdx(i) : undefined}
           >
             {item.node}
           </span>
@@ -785,8 +831,12 @@ function HoverDescriptionRow({ items, slotMaxWidth = 640, align = 'start' }: {
       </div>
       <div className="h-5 mt-1.5 w-full" style={{ maxWidth: slotMaxWidth }}>
         <p
-          className={clsx('text-label leading-5 text-text-3 truncate transition-opacity duration-150', align === 'center' && 'text-center')}
-          style={{ opacity: desc ? 1 : 0 }}
+          className={clsx(
+            'text-label leading-5 text-text-3 truncate transition-opacity duration-150 ease-quart',
+            align === 'center' && 'text-center',
+            desc ? 'opacity-100' : 'opacity-0',
+          )}
+          title={desc ?? undefined}
         >
           {desc ?? ' '}
         </p>
@@ -845,11 +895,11 @@ function ActivityPanel({ record }: { record: SpawnRecord | undefined }) {
       {/* Body — the log itself is the one mono surface. */}
       <div
         ref={logRef}
-        className="flex-1 min-h-0 overflow-y-auto px-4 py-3 font-mono text-[12px] leading-[1.6] relative text-term-text"
+        className="flex-1 min-h-0 overflow-y-auto px-4 py-3 font-mono text-label leading-[1.6] relative text-term-text"
         style={{ userSelect: 'text' }}
       >
         {!record && (
-          <p className="font-sans text-label text-white/40 italic">Pick a scan or generate reports above.</p>
+          <p className="font-sans text-label text-white/50">Nothing running. Start a scan from Scout and its log streams here.</p>
         )}
 
         {record && record.output.map((line, i) => (
@@ -913,7 +963,7 @@ function FailureCard({ record }: { record: SpawnRecord }) {
     <div className="mt-3 font-sans rounded-lg border border-term-err/25 bg-term-err/[0.07] px-3.5 py-3 flex items-start gap-3">
       <AlertTriangle size={14} className="text-term-err shrink-0 mt-0.5" aria-hidden />
       <div className="flex-1 min-w-0">
-        <div className="text-[13px] font-medium text-white/85">
+        <div className="text-body font-medium text-white/85">
           Run failed
           {record.exitCode != null && (
             <span className="text-white/40 font-normal"> · exit {record.exitCode}</span>
@@ -955,7 +1005,7 @@ function WarningsCard({ warnings }: { warnings: string[] }) {
     <div className="mt-3 font-sans rounded-lg border border-term-warn/25 bg-term-warn/5 px-3.5 py-3 flex items-start gap-3">
       <AlertTriangle size={14} className="text-term-warn shrink-0 mt-0.5" aria-hidden />
       <div className="flex-1 min-w-0">
-        <div className="text-[13px] font-medium text-white/85">
+        <div className="text-body font-medium text-white/85">
           Finished with warnings
           <span className="text-white/40 font-normal"> · {warnings.length} {warnings.length === 1 ? 'call' : 'calls'} refused</span>
         </div>
