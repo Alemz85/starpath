@@ -224,6 +224,8 @@ describe('source parsers', () => {
   it('isFamousBrand ignores legal and regional suffixes', () => {
     assert.ok(isFamousBrand('Google'));
     assert.ok(isFamousBrand('Google Ireland Ltd'));
+    assert.ok(isFamousBrand('Workday'));
+    assert.ok(isFamousBrand('Notion'));
     assert.ok(!isFamousBrand('Google DeepMind Fellowship'));
     assert.ok(!isFamousBrand('Quillfeather Dynamics'));
   });

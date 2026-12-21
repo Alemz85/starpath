@@ -221,6 +221,9 @@ const FAMOUS_BRANDS = [ // hygiene-guard:allow
   'BNP Paribas', 'UBS', 'Unilever', 'Nestlé', 'Procter & Gamble', "L'Oréal", 'LVMH', 'Coca-Cola', // hygiene-guard:allow
   'PepsiCo', 'Nike', 'Adidas', 'Siemens', 'Shell', 'Toyota', 'Volkswagen', 'BMW', 'Mercedes-Benz', // hygiene-guard:allow
   'IKEA', 'Inditex', 'Zara', 'Walmart', 'Disney', 'Revolut', 'Booking.com', 'Booking', // hygiene-guard:allow
+  // Software everyone names for what it is, not for who applied there: an ATS
+  // the scanner supports and a workspace tool in the example portal list.
+  'Workday', 'Notion', // hygiene-guard:allow
 ]; // hygiene-guard:allow
 const FAMOUS_KEYS = new Set(FAMOUS_BRANDS.map(termKey));
 // Legal / regional suffixes that don't change which brand it is ("Google Ireland Ltd").
