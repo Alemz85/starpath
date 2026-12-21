@@ -113,7 +113,8 @@ Rules:
 | Role | Radius | Shadow |
 |---|---|---|
 | Controls: buttons, inputs, menu items | `rounded` 8px | none at rest (a hairline, never a hairline and a shadow); primary `shadow-pill` |
-| Chips, badges, counts, logos ≤ 20px | `rounded-pill` / `rounded-full` | none |
+| Chips, badges, counts | `rounded-pill` / `rounded-full` | none |
+| Company logos (`CompanyLogo`) | a rounded square, corner about a fifth of its size (3px at least); one initial under 24px, two from 24px; an image logo keeps a faint inner outline | none |
 | Containers: cards, panels, table wrappers | `rounded-lg` 14px | none: the hairline separates |
 | Wells: kanban columns, inset lists | `rounded-lg` 14px, `bg-panel/50`, hairline `/60` | none |
 | Overlays: modal, popover, command palette | `rounded-xl` 18px | `shadow-lift` / `shadow-menu` |
@@ -166,7 +167,7 @@ Import from `@/components/ui`.
 - **Verdict** labels come from `tierVerdict()` only: Strong fit, Competitive, Too early, Good fit, Backup, Poor fit, Not eligible; `tierVerdict(v)` appends the action ("Strong fit — apply"; Not eligible has none), `{ short: true }` gives the label alone. A verdict has no colour of its own: `VerdictChip` is a `TierChip` coloured by the verdict's tier (`verdictTier()`: go T1; stretch, solid, thin T2; growth T3; skip, blocked T4).
 - **Switch** (`ui/switch.tsx`): the control for a setting that is on or off (`role="switch"`, 28 × 16 track on `border-strong`, `action` when on, 12px knob, the knob alone transitions). A choice between named options stays a segmented control; a form field stays a checkbox. Never an On | Off segmented pair.
 - **ContextMenu** (`ui/context-menu.tsx`): the secondary-click menu on Database rows, Applying cards and Reports rows, with the same actions the row popover or card shows (view report, open listing, the AI runs, then the destructive one last). Items that do not apply are left out, not dimmed; no shortcut hints inside it; Control-click opens it too. Every item also exists as a visible control, so the menu is a shortcut, never the only route.
-- **Dialog** (hand-built, one anatomy): a `bg-scrim/[0.32] animate-fade-in` scrim, a `rounded-xl shadow-lift animate-dialog-in` panel, the title at `text-page`, the footer on the panel's own surface above a hairline (never a grey band), Cancel before the committing button. `useDialogFocus(panelRef, onClose, initialRef?)` from `components/ui` gives every one the same keyboard: focus in, Tab trapped, Escape closes the top layer only, focus back to the opener. A destructive confirmation is `role="alertdialog"`, opens on Cancel, and Enter never confirms from a global handler.
+- **Dialog** (hand-built, one anatomy): a `bg-scrim/[0.32] animate-fade-in` scrim, a `rounded-xl shadow-lift animate-dialog-in` panel, the title at `text-page` for a picker or a form and `text-title` for a small confirmation, the footer on the panel's own surface above a hairline (never a grey band), Cancel before the committing button. `useDialogFocus(panelRef, onClose, initialRef?)` from `components/ui` gives every one the same keyboard: focus in, Tab trapped, Escape closes the top layer only, focus back to the opener. A destructive confirmation is `role="alertdialog"`, opens on Cancel, and Enter never confirms from a global handler.
 - **ViewTabs** (shared) for sub-surfaces.
 - **Segmented** (`ui/segmented.tsx`, classes `.seg` / `.seg-item`): a choice between a few named options that applies at once (a date range, Week | Month, Sort, Group, a model). One hairline track, the chosen segment on the accent wash; radio semantics, one tab stop, arrows move the choice; 28px (`md`, header and toolbars) or 24px (`sm`, inside cards). `value={null}` when the group may be empty. Never a row of loose ghost and tinted buttons, never a bordered pair of `.btn`s.
 - **Tip** (`ui/tooltip.tsx`): the one hover label, a small night bubble. `<Button>` shows its `title` through it, also while disabled, and an icon-only button with no `title` shows its `aria-label`. Wrap a raw icon-only control in `<Tip label="…">`. The first tip waits 450ms, a neighbour's then shows at once. Text that is only truncated keeps the native `title`.
@@ -214,7 +215,7 @@ starpath is a macOS app, so the window's conventions are Apple's, whatever the w
 
 ## 9. Motion
 
-Motion conveys state (open, select, hover, press, load, expand), never decoration. The running indicator (orbital loader), the one pulsing dot on an "act now" figure and the slow orbit of the Profile constellation (it pauses under the pointer or keyboard focus and stops under reduced motion) are the only animated elements at rest.
+Motion conveys state (open, select, hover, press, load, expand), never decoration. A running indicator (the orbital loader, the terminal's and the chat's streaming caret) and the slow orbit of the Profile constellation (it pauses under the pointer or keyboard focus and stops under reduced motion) are the only animated elements at rest. An act-now dot is still: its colour is the signal.
 
 | What | Timing | How |
 |---|---|---|

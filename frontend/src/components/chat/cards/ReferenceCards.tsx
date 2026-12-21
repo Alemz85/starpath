@@ -21,7 +21,8 @@ import { MatchEase } from '@/components/shared/MatchEase'
 import { reportSummary } from '@/components/reports/reportFacts'
 import { Button, Chip, Panel, ScoreNumber, StatusChip, TierChip } from '@/components/ui'
 import { KIND_TONE } from '@/components/messages/MessageCard'
-import { KIND_LABEL, SOURCE_LABEL, relativeTime, type MessageStatus } from '@/lib/messages'
+import { KIND_LABEL, SOURCE_LABEL, type MessageStatus } from '@/lib/messages'
+import { formatLocalDay } from '@/lib/utils'
 import { useChatCardActions } from './context'
 import {
   companyOverview, deadlinesWithin, findApplication, findReport, findScouting, latestEvaluation,
@@ -436,7 +437,7 @@ export function MessageBlockCard({ id, label }: { id: string; label?: string }) 
         <div className="flex items-center gap-2 mb-1">
           <Chip tone={KIND_TONE[message.kind]} pill>{KIND_LABEL[message.kind]}</Chip>
           <span className="text-label text-text-3 truncate">
-            {SOURCE_LABEL[message.source]} · {relativeTime(message.created_at)}
+            {SOURCE_LABEL[message.source]} · {formatLocalDay(message.created_at)}
           </span>
           {!open && (
             <Chip tone={message.status === 'resolved' ? 'success' : 'muted'} pill className="ml-auto shrink-0">

@@ -67,6 +67,15 @@ export function formatDay(iso: string, now: Date = new Date()): string {
   return y === now.getFullYear() ? `${d} ${MONTHS_SHORT[mo - 1]}` : `${d} ${MONTHS_SHORT[mo - 1]} ${y}`
 }
 
+// The same day form for a timestamp: the calendar day it fell on here, not in UTC.
+export function formatLocalDay(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return ''
+  const t = new Date(iso)
+  if (isNaN(t.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return formatDay(`${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`, now)
+}
+
 // Parse a deadline string to a LOCAL-midnight Date, or null when it isn't a
 // real calendar date (empty, 'n/d', '—', 'rolling', or unparseable). A bare
 // ISO date ("2026-06-30") is built from its Y/M/D components in local time —
