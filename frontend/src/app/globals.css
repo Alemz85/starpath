@@ -233,6 +233,17 @@ select:not([multiple]) {
   .tip[data-state="delayed-open"] { animation: pop-in 120ms cubic-bezier(0.25, 1, 0.5, 1) both; }
 }
 
+/* A control that appears on hover (a row's delete, a card's close). It holds
+   its slot at rest and shows when its `.group` is hovered or has focus
+   inside, so Tab reaches it. Doubled class on purpose: it must beat
+   `.btn:disabled`, or a disabled one would sit at half strength at rest. */
+.reveal.reveal { opacity: 0; transition: opacity 150ms cubic-bezier(0.25, 1, 0.5, 1); }
+.group:hover .reveal.reveal,
+.group:focus-within .reveal.reveal,
+.reveal.reveal:focus-visible { opacity: 1; }
+.group:hover .reveal.reveal:disabled,
+.group:focus-within .reveal.reveal:disabled { opacity: 0.5; }
+
 /* ─── Atmosphere ─────────────────────────────────────────────────────────── */
 
 @keyframes shimmer {

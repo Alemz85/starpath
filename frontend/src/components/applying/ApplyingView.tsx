@@ -13,6 +13,7 @@ import { EmptyState } from '@/components/shared/EmptyState'
 import { ReportSlideOver } from '@/components/reports/ReportSlideOver'
 import { orphanScoreEntry } from '@/components/reports/ReportsView'
 import { Button, PageHeader, Stat, StatStrip } from '@/components/ui'
+import { useDialogFocus } from '@/components/ui/use-dialog-focus'
 import { cn } from '@/lib/utils'
 import {
   STATUS_GROUPS, boardLabel, boardMoveTarget, groupByStatus, inferredRejectionLabel, rejectionInfo,
@@ -285,54 +286,6 @@ export function ApplyingView() {
   )
 }
 
-// ─── Dialog focus ───────────────────────────────────────────────────────────
-// The board's two dialogs follow § 7a Focus: focus moves in on open (to the
-// element given, else the first field), Tab stays inside, Escape closes, and
-// focus goes back to whatever opened the dialog when it closes.
-
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
-
-function useDialogFocus(
-  panel: RefObject<HTMLElement | null>,
-  onEscape: () => void,
-  initial?: RefObject<HTMLElement | null>,
-) {
-  const escape = useRef(onEscape)
-  escape.current = onEscape
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null
-    const first = initial?.current ?? panel.current?.querySelector<HTMLElement>(FOCUSABLE)
-    first?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopPropagation()
-        escape.current()
-        return
-      }
-      if (e.key !== 'Tab' || !panel.current) return
-      const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
-      if (items.length === 0) return
-      const head = items[0]
-      const tail = items[items.length - 1]
-      const active = document.activeElement
-      if (e.shiftKey && (active === head || !panel.current.contains(active))) {
-        e.preventDefault()
-        tail.focus()
-      } else if (!e.shiftKey && (active === tail || !panel.current.contains(active))) {
-        e.preventDefault()
-        head.focus()
-      }
-    }
-    document.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('keydown', onKey, true)
-      if (opener && opener.isConnected) opener.focus()
-    }
-    // Runs once per dialog: the refs are stable and onEscape is read live.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-}
 
 // ─── Rejection dialog ───────────────────────────────────────────────────────
 // Asks only for the date (today by default, past dates allowed). The stage is
