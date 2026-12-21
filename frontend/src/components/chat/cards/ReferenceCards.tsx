@@ -315,7 +315,7 @@ export function CompanyBlockCard({ company, label }: { company: string; label?: 
               <button
                 type="button"
                 onClick={() => openReport(overview.name, row.role)}
-                className="w-full h-9 flex items-center gap-2.5 text-left rounded transition-colors duration-150 hover:bg-bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                className="w-[calc(100%+12px)] -mx-1.5 px-1.5 h-9 flex items-center gap-2.5 text-left rounded transition-colors duration-150 ease-quart hover:bg-bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                 title={`Open the report for ${row.role}`}
               >
                 <span className="flex-1 min-w-0 text-body text-text-1 truncate">{row.role}</span>

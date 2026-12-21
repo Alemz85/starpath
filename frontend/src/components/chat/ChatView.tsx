@@ -1,9 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Square } from 'lucide-react'
 import { ipc } from '@/lib/ipc'
 import { Button, Chip, PageHeader } from '@/components/ui'
+import { OrbitalLoader } from '@/components/ui/orbital-loader'
 import { useDataStore } from '@/store/data'
 import { useWriteGate } from '@/store/dataRoot'
 import { updateApplicationFields, upsertApplicationRow } from '@/lib/applicationsDoc'
@@ -317,24 +317,16 @@ export function ChatView() {
     <div className="flex flex-col h-full overflow-hidden" role="region" aria-label="Chat">
       <PageHeader
         title="Chat"
+        live
         meta={
           <Chip
             size="sm"
             tone={live ? 'accent' : runtime?.phase === 'failed' && runtimeIsHere ? 'danger' : 'neutral'}
+            icon={live ? <OrbitalLoader size={10} rings={1} className="shrink-0" /> : undefined}
           >
             {statusLabel}
           </Chip>
         }
-        actions={live && (
-          <Button
-            tone="stop"
-            size="sm"
-            icon={<Square size={10} className="fill-current" aria-hidden />}
-            onClick={() => void stop()}
-          >
-            Stop
-          </Button>
-        )}
       />
 
       <div className="flex-1 flex min-h-0">
@@ -342,7 +334,9 @@ export function ChatView() {
           sessions={sessions}
           selectedId={selectedId}
           liveSessionId={live ? runtime?.sessionId ?? null : null}
-          canCreate={canCreate}
+          canCreate={canCreate && canWrite}
+          createTitle={!canWrite ? readOnlyTitle : live ? 'Available when the reply finishes' : 'This is already a new chat'}
+          readOnlyTitle={canWrite ? undefined : readOnlyTitle}
           onSelect={setSelectedId}
           onCreate={() => void newChat()}
           onDelete={(id) => void removeSession(id)}
@@ -355,7 +349,9 @@ export function ChatView() {
               runtime={runtimeIsHere ? runtime : null}
               generating={live}
               proposals={proposalHandlers}
+              suggestionsOff={!canWrite ? readOnlyTitle : live || sending ? 'Available when the reply finishes' : undefined}
               onSuggestion={(prompt) => void send(prompt)}
+              onRetry={canWrite && !live && !sending ? (prompt) => void send(prompt) : undefined}
             />
           </ChatCardContext.Provider>
 
@@ -373,10 +369,13 @@ export function ChatView() {
 
           <ChatComposer
             value={draft}
-            disabled={live || sending}
-            readOnlyTitle={readOnlyTitle}
+            live={live}
+            liveElsewhere={live && !runtimeIsHere}
+            sending={sending}
+            readOnlyTitle={canWrite ? undefined : readOnlyTitle}
             onChange={setDraft}
             onSend={() => void send()}
+            onStop={() => void stop()}
           />
         </div>
       </div>

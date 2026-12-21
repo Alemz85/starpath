@@ -1,8 +1,9 @@
 'use client'
 
 import { Check, ExternalLink, FilePlus2, RotateCcw, Tag } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn, formatDay } from '@/lib/utils'
 import { ipc } from '@/lib/ipc'
+import { useWriteGate } from '@/store/dataRoot'
 import { Button, Chip } from '@/components/ui'
 import { describeProposal } from '@/lib/chat/proposals'
 import type { ChatProposal } from '@/lib/chat/proposals'
@@ -49,12 +50,16 @@ export function ChatProposalCard({
   const summary = describeProposal(proposal)
   const Icon = proposal.kind === 'apply' ? FilePlus2 : Tag
   const resolved = decision !== null
-  const disabled = busy || lock !== null
+  // Demo data is read-only: Confirm writes the tracker and Dismiss the
+  // conversation, so both stay visible, off, with the reason on hover.
+  const { canWrite, readOnlyTitle } = useWriteGate()
+  const disabled = busy || lock !== null || !canWrite
+  const offTitle = canWrite ? undefined : readOnlyTitle
 
   return (
     <div
       className={cn(
-        'card p-3 transition-colors duration-150 ease-quart',
+        'card p-3 max-w-[460px] transition-colors duration-150 ease-quart',
         decision?.status === 'applied' && 'border-success/30',
       )}
     >
@@ -63,7 +68,7 @@ export function ChatProposalCard({
         {summary.kindLabel}
       </div>
 
-      <p className={cn('mt-1 text-[13px] font-medium', resolved ? 'text-text-3' : 'text-text-1')}>
+      <p className={cn('mt-1 text-body font-medium break-words', resolved ? 'text-text-3' : 'text-text-1')}>
         {summary.subject}
       </p>
 
@@ -80,7 +85,8 @@ export function ChatProposalCard({
         <button
           type="button"
           onClick={() => void ipc.openExternal(proposal.url!)}
-          className="mt-1.5 inline-flex items-center gap-1 max-w-full rounded text-label text-text-3 hover:text-accent-text transition-colors duration-150 ease-quart"
+          className="mt-1.5 inline-flex items-center gap-1 max-w-full h-6 cursor-pointer rounded text-label text-text-3 hover:text-accent-text transition-colors duration-150 ease-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          title={proposal.url}
         >
           <ExternalLink size={12} className="shrink-0" aria-hidden />
           <span className="truncate">{proposal.url}</span>
@@ -102,15 +108,16 @@ export function ChatProposalCard({
                 onClick={onConfirm}
                 disabled={disabled}
                 loading={applying}
+                title={offTitle}
                 icon={error ? <RotateCcw size={12} aria-hidden /> : <Check size={12} aria-hidden />}
               >
-                {applying ? 'Applying…' : error ? 'Retry' : 'Confirm'}
+                {error ? 'Retry' : 'Confirm'}
               </Button>
-              <Button tone="ghost" size="sm" onClick={onDismiss} disabled={disabled}>
+              <Button tone="ghost" size="sm" onClick={onDismiss} disabled={disabled} title={offTitle}>
                 Dismiss
               </Button>
               {lock && !busy && (
-                <span className="text-label text-text-4">{LOCK_HINT[lock]}</span>
+                <span className="min-w-0 text-label text-text-4 text-pretty">{LOCK_HINT[lock]}</span>
               )}
             </div>
           </>
@@ -120,11 +127,14 @@ export function ChatProposalCard({
   )
 }
 
-const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
+const EXACT = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-function formatDecidedAt(at: string): string | null {
+/** The day in the app's one form ("14 Sep"); the exact moment on hover. */
+function decidedAt(at: string): { day: string; exact: string } | null {
   const parsed = new Date(at)
-  return Number.isNaN(parsed.getTime()) ? null : TIME.format(parsed)
+  if (Number.isNaN(parsed.getTime())) return null
+  const local = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`
+  return { day: formatDay(local), exact: EXACT.format(parsed) }
 }
 
 export function ResolvedChip({ decision, appliedLabel }: {
@@ -132,15 +142,17 @@ export function ResolvedChip({ decision, appliedLabel }: {
   appliedLabel: string
 }) {
   const applied = decision.status === 'applied'
-  const at = formatDecidedAt(decision.at)
+  const at = decidedAt(decision.at)
   return (
     <Chip
       tone={applied ? 'success' : 'muted'}
       size="md"
       icon={applied ? <Check size={12} aria-hidden /> : undefined}
+      title={at ? `${applied ? 'Applied' : 'Dismissed'} ${at.exact}` : undefined}
+      role="status"
     >
       {applied ? appliedLabel : 'Dismissed'}
-      {at && <span className="text-text-4 font-normal tabular-nums">· {at}</span>}
+      {at && <span className="text-text-4 font-normal tabular-nums">· {at.day}</span>}
     </Chip>
   )
 }
