@@ -219,7 +219,7 @@ test('the gate table matches the values documented in the contract', () => {
 })
 
 test('the outcome gates and rules match docs § 3.7', () => {
-  assert.deepEqual({ ...OUTCOME_GATES }, { minResolved: 8, minTimedRejections: 8, minPerHalfBand: 4 })
+  assert.deepEqual({ ...OUTCOME_GATES }, { minResolved: 8, minTimedRejections: 8, minPerHalfBand: 4, minDatedCycle: 8 })
   assert.deepEqual({ ...OUTCOME_RULES }, { noResponseDays: 30, fastRejectionDays: 2, lateRejectionDays: 30 })
   assert.throws(() => { OUTCOME_GATES.minResolved = 1 }, TypeError)
   // The rate gate is the same zero-conversion bar as the calibration gate.

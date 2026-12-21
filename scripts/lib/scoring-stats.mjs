@@ -171,6 +171,12 @@ export const OUTCOME_GATES = Object.freeze({
   /** Ease-band gap persistence: each band compared carries at least this many
    *  resolved applications in EACH chronological half (half the rate gate). */
   minPerHalfBand: 4,
+
+  /** Hiring-cycle medians (days from applying to the posting's close, and
+   *  from the close to the outcome): applications with both dates of the
+   *  interval. At n = 8 the median is the mean of the 4th and 5th values, so
+   *  one unusual posting moves it only to a neighbouring observed value. */
+  minDatedCycle: 8,
 })
 
 /** Classification constants for outcomes (docs § 3.7). Not gates: they decide

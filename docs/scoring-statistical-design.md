@@ -379,8 +379,9 @@ no-response`; rates are over it. *No response* is derived, never a status: a
 rejection that arrives months later is logged as `Rejected` with its real date
 and the application moves from `no-response` to `rejected` by itself.
 
-**Dates and their quality.** The sent date is the materials index's `sent`
-date, else the logged move to `Applied`, else the tracker row's date. A date
+**Dates and their quality.** The sent date is the hand-entered `applied_at`
+(see *Referral and hiring-cycle context* below), else the materials index's
+`sent` date, else the logged move to `Applied`, else the tracker row's date. A date
 from a `source=backfill` ledger row (unless the user has since corrected it)
 or from the tracker row is **approximate**, and so is a materials date for an
 application that predates the status log (no history, or a backfilled origin
@@ -438,6 +439,46 @@ A confirmed gap becomes a **suggestion** with a stable id (so a later inbox or
 the user can track it): it names the bands, the counts, and the edit to
 consider (`scoring.ease_weights` in `user/profile.yml`, or the archetype's
 framing in `user/_profile.md`). It is never applied automatically.
+
+**Referral and hiring-cycle context.** `application-meta.yml` (beside the
+real `applications.md`, written by `scripts/app-meta.mjs` and the app) adds
+per-application context, matched by number with company and role as a guard
+(`entryMatches` in `scripts/lib/app-meta.mjs`):
+
+- **Sent date.** A hand-entered `applied_at` is the first sent-date source and
+  is exact (`sentSource: 'meta'`); the materials / ledger / tracker order above
+  applies only without it.
+- **Channel.** An application is `referred` when its entry has a `referral`,
+  else `cold`. *Cold means no referral recorded*: an unrecorded referral looks
+  cold, so the split is only as good as the user's records. `channel` is a
+  slice like the others (counts always, rates from `minResolved`).
+- **Referred vs cold.** The one comparison between the channels: share of
+  resolved applications that progressed. Both groups need ≥ `minResolved`
+  resolved applications (else `insufficient`, with the shortfall); equal shares
+  are `same`; a difference that moving one application in the adverse direction
+  in each group (one fewer progressed in the group ahead, one more in the other)
+  would erase is `within-resolution`; only past that is it `ahead`, naming the
+  group, with both groups' confidence tiers. It describes, never explains:
+  referred applications differ from cold ones in company, role and timing, so
+  `ahead` is not a causal claim and never becomes a suggestion.
+- **Hiring-cycle timing.** From the exact sent date (meta `applied_at`, or
+  another exact source) to `posting_closed_at` is the **lead** (positive:
+  applied that many days before the posting closed; negative: after). From
+  `posting_closed_at` to the outcome is **close-to-outcome** (negative: the
+  answer came before the close); the outcome date is `outcome_at`, else the
+  exactly logged rejection (for `rejected`) or first reply (for `progressed`).
+  Counts of dated applications are always shown; each **median** needs
+  `minDatedCycle` applications with both of its dates. **Earlier vs later
+  applicants**: resolved applications with a lead, sorted by lead (longest
+  first, ties by number), split at the median into an earlier and a later half;
+  the two halves are compared exactly like referred vs cold (`minResolved` per
+  half, the one-application resolution test, descriptive only). So the
+  comparison needs at least 16 resolved, dated applications.
+
+| Claim | Sample counted | Gate | Why |
+|---|---|---|---|
+| Referred vs cold; earlier vs later applicants | resolved applications in each group | **8 per group** (`minResolved`) | A between-group comparison is two rates; each must clear the rate gate on its own. |
+| Median lead or median close-to-outcome | applications with both dates of that interval | **8** (`minDatedCycle`) | At n = 8 the median is the mean of the 4th and 5th values, so one unusual posting can move it only to a neighbouring observed value (§ 3.5's median argument); fewer is one or two postings, an anecdote. Same n as the other outcome claims, so no timing figure appears before the rates it sits beside. |
 
 **Citing outcomes in a report.** An evaluation may cite an outcome stat for
 its archetype or Ease band only when that stat's `sufficient` is true, and

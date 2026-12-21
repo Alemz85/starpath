@@ -6,6 +6,7 @@ import {
   easeBand, daysBetween, ledgerDateExact, rejectionTiming, buildRecord, agreementOf,
   sliceStats, compareBands, highNeverProgresses, easeCheck, gapSuggestion,
   analyzeApplicationOutcomes, formatOutcomesBlock, formatWhyTable, formatRate, rejectionPatterns,
+  cycleOf, compareGroups, referralCheck, cycleView, formatContextLines,
 } from './outcome-stats.mjs'
 import { OUTCOME_GATES, OUTCOME_RULES } from './scoring-stats.mjs'
 
@@ -350,4 +351,153 @@ test('rejection patterns come from the log: stages, timing and slices, gated', (
   assert.equal(r.timing.sample.sufficient, false)
   assert.equal(r.timing.fastShare, null)
   assert.deepEqual(r.slices.archetype.map((s) => [s.value, s.rejected]), [['data', 1]])
+})
+
+/* ───── Referral and hiring cycle (application-meta.yml) ─────────── */
+
+const meta = (over = {}) => ({ num: 1, company: 'Nimbus Robotics', role: 'Data Analyst', referral: null, applied_at: null, posting_closed_at: null, outcome_at: null, notes: [], ...over })
+
+test('a hand-entered applied_at is the exact sent date, ahead of materials and backfill', () => {
+  const r = buildRecord(app({ status: 'Rejected' }), {
+    history: [move('Rejected', '', '2026-09-20', { source: 'backfill', note: 'seeded from applications.md' })],
+    material: { sent: '2026-09-02' },
+    meta: meta({ applied_at: '2026-09-04' }),
+    today: TODAY,
+  })
+  assert.deepEqual([r.sentDate, r.sentExact, r.sentSource], ['2026-09-04', true, 'meta'])
+  assert.equal(r.rejected.exact, false, 'the backfilled rejection date stays approximate')
+})
+
+test('channel: referred with a recorded referral, cold otherwise', () => {
+  const base = { history: [move('Applied', 'Evaluated', '2026-09-10')], today: TODAY }
+  const referred = buildRecord(app(), { ...base, meta: meta({ referral: { by: 'Jordan P.', contact: 3, date: '2026-09-09' } }) })
+  assert.equal(referred.channel, 'referred')
+  assert.deepEqual(referred.referral, { by: 'Jordan P.', contact: 3, date: '2026-09-09' })
+  const cold = buildRecord(app(), { ...base, meta: meta({ posting_closed_at: '2026-09-30' }) })
+  assert.equal(cold.channel, 'cold')
+  assert.equal(cold.referral, null)
+  assert.equal(buildRecord(app(), base).channel, 'cold', 'no entry at all = no referral recorded')
+})
+
+test('cycle: lead before the close and close to outcome, from meta dates or the exact log', () => {
+  const rejectedHist = [move('Applied', 'Evaluated', '2026-09-10'), move('Rejected', 'Applied', '2026-09-25')]
+  const fromLog = buildRecord(app({ status: 'Rejected' }), { history: rejectedHist, meta: meta({ posting_closed_at: '2026-09-20' }), today: TODAY })
+  assert.deepEqual(fromLog.cycle, { closedAt: '2026-09-20', outcomeAt: '2026-09-25', outcomeSource: 'ledger', leadDays: 10, closeToOutcomeDays: 5 })
+
+  const fromMeta = buildRecord(app({ status: 'Rejected' }), { history: rejectedHist, meta: meta({ posting_closed_at: '2026-09-20', outcome_at: '2026-09-18' }), today: TODAY })
+  assert.equal(fromMeta.cycle.outcomeSource, 'meta')
+  assert.equal(fromMeta.cycle.closeToOutcomeDays, -2, 'answered before the close')
+
+  const late = buildRecord(app(), { history: [move('Applied', 'Evaluated', '2026-09-22')], meta: meta({ posting_closed_at: '2026-09-20' }), today: TODAY })
+  assert.equal(late.cycle.leadDays, -2, 'applied after the close')
+  assert.equal(late.cycle.outcomeAt, null, 'no answer yet, no outcome date')
+})
+
+test('cycle: an approximate sent date gives no lead; no close date gives nothing', () => {
+  const approx = buildRecord(app(), {
+    history: [move('Applied', '', '2026-09-01', { source: 'backfill', note: 'seeded from applications.md' })],
+    meta: meta({ posting_closed_at: '2026-09-20' }),
+    today: TODAY,
+  })
+  assert.equal(approx.cycle.leadDays, null)
+  assert.deepEqual(cycleOf({ meta: null, outcome: 'pending', sentDate: '2026-09-01', sentExact: true }),
+    { closedAt: null, outcomeAt: null, outcomeSource: null, leadDays: null, closeToOutcomeDays: null })
+})
+
+test('a meta entry for a reused number does not join', () => {
+  const r = analyzeApplicationOutcomes({
+    applications: [app()],
+    ledger: [move('Applied', 'Evaluated', '2026-09-10')],
+    meta: [meta({ company: 'Contoso', role: 'Other Role', referral: { by: 'Sam K.' } })],
+    today: TODAY,
+  })
+  assert.equal(r.records[0].channel, 'cold')
+})
+
+const grec = (num, outcome, over = {}) => ({ num, outcome, channel: 'cold', cycle: { closedAt: null, leadDays: null, closeToOutcomeDays: null }, ...over })
+const gmany = (count, outcome, start, over = {}) => Array.from({ length: count }, (_, i) => grec(start + i, outcome, over))
+
+test('referred vs cold: withheld below the gate, counts kept, shortfall stated', () => {
+  const records = [...gmany(3, 'progressed', 1, { channel: 'referred' }), ...gmany(10, 'rejected', 10)]
+  const c = referralCheck(records)
+  assert.equal(c.status, 'insufficient')
+  assert.equal(c.ahead, null)
+  assert.deepEqual(c.shortfall, [{ group: 'referred', n: 3, gate: OUTCOME_GATES.minResolved }])
+  assert.deepEqual(c.groups.map((g) => [g.name, g.progressed, g.n]), [['referred', 3, 3], ['cold', 0, 10]])
+  const pendingOnly = referralCheck([...records, ...gmany(20, 'pending', 100, { channel: 'referred' })])
+  assert.equal(pendingOnly.status, 'insufficient', 'pending applications are not answers')
+})
+
+test('referred vs cold: ahead only past the gate and the one-application resolution test', () => {
+  const gate = OUTCOME_GATES.minResolved
+  const referredRecs = (p) => [...gmany(p, 'progressed', 1, { channel: 'referred' }), ...gmany(gate - p, 'rejected', 50, { channel: 'referred' })]
+  const coldRecs = (p) => [...gmany(p, 'progressed', 100), ...gmany(gate - p, 'no-response', 150)]
+  const ahead = referralCheck([...referredRecs(5), ...coldRecs(1)])
+  assert.equal(ahead.status, 'ahead')
+  assert.equal(ahead.ahead, 'referred')
+  assert.ok(ahead.groups.every((g) => g.sample.sufficient))
+  assert.equal(referralCheck([...referredRecs(3), ...coldRecs(2)]).status, 'within-resolution')
+  assert.equal(referralCheck([...referredRecs(2), ...coldRecs(2)]).status, 'same')
+  assert.equal(referralCheck([...referredRecs(1), ...coldRecs(5)]).ahead, 'cold')
+})
+
+test('compareGroups is symmetric in its verdict', () => {
+  const a = [...gmany(6, 'progressed', 1), ...gmany(2, 'rejected', 10)]
+  const b = [...gmany(1, 'progressed', 20), ...gmany(7, 'rejected', 30)]
+  assert.equal(compareGroups('a', a, 'b', b).ahead, 'a')
+  assert.equal(compareGroups('b', b, 'a', a).ahead, 'a')
+})
+
+test('cycle view: counts always, medians from minDatedCycle, earlier vs later split at the median lead', () => {
+  const gate = OUTCOME_GATES.minDatedCycle
+  const dated = (num, outcome, leadDays, closeToOutcomeDays) => grec(num, outcome, { cycle: { closedAt: '2026-09-30', leadDays, closeToOutcomeDays } })
+  const few = [dated(1, 'rejected', 10, 3), dated(2, 'progressed', -1, null), grec(3, 'pending')]
+  const v = cycleView(few)
+  assert.deepEqual(v.counts, { closeDated: 2, lead: 2, appliedBeforeClose: 1, appliedAfterClose: 1, closeToOutcome: 1, answeredBeforeClose: 0 })
+  assert.equal(v.lead.medianDays, null)
+  assert.equal(v.lead.sample.sufficient, false)
+  assert.equal(v.earlierVsLater.status, 'insufficient')
+
+  // 16 resolved: 8 who applied 20+ days before close (6 progressed), 8 who applied in the last days (1 progressed).
+  const early = Array.from({ length: gate }, (_, i) => dated(10 + i, i < 6 ? 'progressed' : 'rejected', 20 + i, 5))
+  const lateRecs = Array.from({ length: gate }, (_, i) => dated(30 + i, i < 1 ? 'progressed' : 'rejected', i, 5))
+  const full = cycleView([...lateRecs, ...early])
+  assert.equal(full.lead.sample.sufficient, true)
+  assert.equal(full.lead.medianDays, (7 + 20) / 2)
+  assert.equal(full.closeToOutcome.medianDays, 5)
+  assert.equal(full.earlierVsLater.status, 'ahead')
+  assert.equal(full.earlierVsLater.ahead, 'earlier')
+  assert.equal(full.earlierVsLater.boundaryLeadDays, 20)
+  assert.deepEqual(full.earlierVsLater.groups.map((g) => [g.name, g.progressed, g.n]), [['earlier', 6, 8], ['later', 1, 8]])
+})
+
+test('end to end: meta joins, the chat block shows referral and cycle counts and withholds every comparison', () => {
+  const r = analyzeApplicationOutcomes({
+    ...fixture,
+    meta: [
+      meta({ num: 1, role: 'Data Analyst (m/f/d)', referral: { by: 'Jordan P.' }, posting_closed_at: '2026-09-05' }),
+    ],
+    today: TODAY,
+  })
+  const nimbus = r.records.find((x) => x.num === 1)
+  assert.equal(nimbus.channel, 'referred')
+  assert.equal(r.slices.channel.find((s) => s.value === 'referred').counts.applications, 1)
+  assert.equal(r.referralCheck.status, 'insufficient')
+  assert.equal(r.cycle.counts.closeDated, 1)
+  const block = formatOutcomesBlock(r)
+  assert.match(block, /By referral \(cold = no referral recorded\):/)
+  assert.match(block, /- referred: 1 sent/)
+  assert.match(block, /Referred vs cold: withheld \(referred 1 resolved, cold 2 resolved; 8 needed per group\)/)
+  assert.match(block, /Hiring cycle \(from application-meta\.yml\): 1 with a posting close date/)
+  assert.match(block, /Applied before close: median withheld \(1 dated applications, 8 needed\)/)
+  assert.match(block, /Descriptive only/)
+  assert.ok(!/%/.test(block), 'no percentage below the gate')
+  assert.match(formatWhyTable(r.records), /\| yes \| applied 4d before close/)
+})
+
+test('without any close date the cycle lines stay to one count line', () => {
+  const r = analyzeApplicationOutcomes({ ...fixture, today: TODAY })
+  const lines = formatContextLines(r).join('\n')
+  assert.match(lines, /Hiring cycle \(from application-meta\.yml\): 0 with a posting close date/)
+  assert.ok(!/Applied before close/.test(lines))
 })

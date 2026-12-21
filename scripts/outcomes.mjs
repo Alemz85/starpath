@@ -5,8 +5,9 @@
  * Joins the status log, applications.md, score-history and (optionally) your
  * materials index on one application key, classifies every application that
  * reached the market (progressed / rejected / no-response / pending /
- * withdrawn), and reports counts, gated rates, rejection timing and the
- * Ease-vs-outcome check. Below a gate the counts stay and every conclusion is
+ * withdrawn), and reports counts, gated rates, rejection timing, referred vs
+ * cold, the hiring-cycle view (application-meta.yml) and the Ease-vs-outcome
+ * check. Below a gate the counts stay and every conclusion is
  * withheld (docs/scoring-statistical-design.md § 3.7).
  *
  * Read-only. Suggest-only: a confirmed gap is printed as a suggestion with a
@@ -67,6 +68,21 @@ function printSummary(r) {
   const t = o.timing
   out.push(`  rejections: ${t.fast} fast · ${t.normal} normal · ${t.late} late${t.untimed ? ` · ${t.untimed} approximate` : ''}` +
     (t.sample.sufficient ? ` — median ${t.medianDays}d` : ` — timing withheld: ${t.sample.n} exactly dated, ${t.sample.gate} needed`))
+  const groups = (c) => c.groups.map((g) => `${g.name} ${g.progressed} of ${g.n}`).join(', ')
+  const verdict = (c) => (c.status === 'insufficient'
+    ? `withheld (${c.shortfall.map((s) => `${s.group} ${s.n}`).join(', ')} resolved, ${c.shortfall[0].gate} needed per group)`
+    : c.status === 'ahead' ? `${c.ahead} ahead` : c.status)
+  const ch = Object.fromEntries(r.slices.channel.map((s) => [s.value, s.counts.applications]))
+  out.push('', `  Referral: ${ch.referred ?? 0} referred · ${ch.cold ?? 0} cold (no referral recorded)`)
+  out.push(`    referred vs cold       ${verdict(r.referralCheck)} — ${groups(r.referralCheck)} progressed`)
+  const cy = r.cycle
+  out.push(`  Hiring cycle: ${cy.counts.closeDated} with a close date · ${cy.counts.lead} with an exact applied date · ${cy.counts.closeToOutcome} with an outcome date`)
+  if (cy.counts.closeDated) {
+    const med = (m) => (m.sample.sufficient ? `median ${m.medianDays}d (${m.sample.n})` : `withheld (${m.sample.n}, ${m.sample.gate} needed)`)
+    out.push(`    applied before close   ${med(cy.lead)}`)
+    out.push(`    close to outcome       ${med(cy.closeToOutcome)}`)
+    out.push(`    earlier vs later       ${verdict(cy.earlierVsLater)} — ${groups(cy.earlierVsLater)} progressed`)
+  }
   out.push('', '  Ease vs outcomes:')
   for (const cmp of r.easeCheck.comparisons) {
     const name = cmp.kind === 'high-no-progress' ? 'high never progresses' : `${cmp.higher} vs ${cmp.lower}`

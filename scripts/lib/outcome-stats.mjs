@@ -13,17 +13,22 @@
  *   materials     the user's materials index rows, header-named
  *                 { company, role, app_num, sent, tailored, materials, notes } (optional)
  *   sizes         Map applicationKey → company-size bucket (optional)
+ *   meta          application-meta.yml entries (app-meta.mjs parseMeta):
+ *                 referral, applied_at, posting_closed_at, outcome_at (optional)
  *
  * Joined on applicationKey (application-key.mjs). Every application that
  * reached the market becomes one record with its outcome, dates (exact or
  * approximate), timing and the context an agent needs to interpret it (the
  * "why" table). Slices carry describeSample(); below a gate the raw counts
- * stay (facts) and every rate / timing / gap conclusion is withheld.
+ * stay (facts) and every rate / timing / gap conclusion is withheld. The meta
+ * adds the referred / cold channel and the hiring-cycle view (lead before the
+ * posting closed, close to outcome), gated the same way.
  *
  * Pure: no I/O, `today` is injected. Unit-tested in outcome-stats.test.mjs.
  */
 
 import { applicationKey, groupByApplication, indexByApplication, lookupApplication } from './application-key.mjs'
+import { entryMatches } from './app-meta.mjs'
 import { EASE_HIGH, EASE_MID } from './score-bands.mjs'
 import { OUTCOME_GATES, OUTCOME_RULES, describeSample } from './scoring-stats.mjs'
 
@@ -31,7 +36,8 @@ import { OUTCOME_GATES, OUTCOME_RULES, describeSample } from './scoring-stats.mj
 
 export const OUTCOMES = Object.freeze(['progressed', 'rejected', 'no-response', 'pending', 'withdrawn'])
 export const EASE_BANDS = Object.freeze(['low', 'mid', 'high'])
-export const SLICE_DIMS = Object.freeze(['easeBand', 'archetype', 'city', 'companySize'])
+export const SLICE_DIMS = Object.freeze(['easeBand', 'archetype', 'city', 'companySize', 'channel'])
+export const CHANNELS = Object.freeze(['referred', 'cold'])
 
 /** How far an application got, by status. Rejected / Discarded say nothing about reach. */
 const REACH = Object.freeze({ Applied: 1, Responded: 2, Interview: 3, Offer: 4 })
@@ -99,7 +105,7 @@ function latestScore(prev, next) {
  * Build one record, or null when the application never reached the market
  * (only Evaluated / SKIP, or Discarded / Rejected straight from Evaluated).
  */
-export function buildRecord(app, { history = [], score = null, material = null, size = null, today, rules = OUTCOME_RULES } = {}) {
+export function buildRecord(app, { history = [], score = null, material = null, size = null, meta = null, today, rules = OUTCOME_RULES } = {}) {
   const hist = chronological(history)
   const statuses = new Set([app.status, ...hist.map((e) => e.to), ...hist.map((e) => e.from)].filter(Boolean))
   const rejection = [...hist].reverse().find((e) => e.to === 'Rejected') ?? null
@@ -112,15 +118,19 @@ export function buildRecord(app, { history = [], score = null, material = null, 
   for (const s of statuses) reach = Math.max(reach, REACH[s] ?? 0)
   if (reach === 0) reach = 1 // rejected after applying: reached Applied
 
-  // Sent date: the materials index, else the logged move to Applied, else the
-  // tracker row. An application that predates the status log (no history, or
-  // a backfilled origin row) was reconstructed, so a materials date for it is
-  // approximate too; an exact logged move then wins over it.
+  // Sent date: the hand-entered applied_at (application-meta.yml), else the
+  // materials index, else the logged move to Applied, else the tracker row.
+  // An application that predates the status log (no history, or a backfilled
+  // origin row) was reconstructed, so a materials date for it is approximate
+  // too; an exact logged move then wins over it.
   const appliedMove = hist.find((e) => e.to === 'Applied')
   const predatesLog = !hist.length || hist.some((e) => e.from === '' && e.source === 'backfill')
   const materialSent = material && isIso(material.sent) ? material.sent : null
+  const metaApplied = isIso(meta?.applied_at) ? meta.applied_at : null
   let sentDate = null, sentExact = false, sentSource = null
-  if (materialSent && !predatesLog) {
+  if (metaApplied) {
+    sentDate = metaApplied; sentExact = true; sentSource = 'meta'
+  } else if (materialSent && !predatesLog) {
     sentDate = materialSent; sentExact = true; sentSource = 'materials'
   } else if (appliedMove && isIso(appliedMove.date) && ledgerDateExact(appliedMove)) {
     sentDate = appliedMove.date; sentExact = true; sentSource = 'ledger'
@@ -167,6 +177,8 @@ export function buildRecord(app, { history = [], score = null, material = null, 
 
   const ease = Number.isFinite(score?.ease) ? score.ease : null
   const band = easeBand(ease)
+  const referral = meta?.referral ? { by: meta.referral.by || '', contact: meta.referral.contact ?? null, date: meta.referral.date ?? null } : null
+  const cycle = cycleOf({ meta, outcome, sentDate, sentExact, rejection: rejectedFromEvaluated ? null : rejection, reply })
   const notes = [
     app.notes,
     ...hist.filter((e) => e.stage || (e.note && e.source !== 'backfill')).map((e) => [e.to, e.stage, e.note].filter(Boolean).join(': ')),
@@ -182,6 +194,8 @@ export function buildRecord(app, { history = [], score = null, material = null, 
     archetype: score?.archetype || 'unknown',
     city: cityOf(score?.location),
     companySize: size || 'unknown',
+    channel: referral ? 'referred' : 'cold',
+    referral,
     match: Number.isFinite(score?.match) ? score.match : null,
     ease,
     easeBand: band,
@@ -196,8 +210,35 @@ export function buildRecord(app, { history = [], score = null, material = null, 
     firstReply,
     materials: String(material?.materials ?? '').trim(),
     tailored: isIso(material?.tailored) ? material.tailored : null,
+    cycle,
     notes,
     agreement: agreementOf(band, outcome, rejected),
+  }
+}
+
+/**
+ * Where an application sat in the posting's hiring cycle (docs § 3.7
+ * "Referral and hiring-cycle context"). Lead = days from the exact sent date
+ * to posting_closed_at (negative: applied after it closed). Close-to-outcome =
+ * days from the close to outcome_at, else to the exactly logged rejection
+ * (rejected) or first reply (progressed); negative: answered before the close.
+ */
+export function cycleOf({ meta, outcome, sentDate, sentExact, rejection = null, reply = null }) {
+  const closedAt = isIso(meta?.posting_closed_at) ? meta.posting_closed_at : null
+  let outcomeAt = null, outcomeSource = null
+  if (isIso(meta?.outcome_at)) {
+    outcomeAt = meta.outcome_at; outcomeSource = 'meta'
+  } else if (outcome === 'rejected' && rejection && ledgerDateExact(rejection)) {
+    outcomeAt = rejection.date; outcomeSource = 'ledger'
+  } else if (outcome === 'progressed' && reply && ledgerDateExact(reply)) {
+    outcomeAt = reply.date; outcomeSource = 'ledger'
+  }
+  return {
+    closedAt,
+    outcomeAt,
+    outcomeSource,
+    leadDays: sentExact && closedAt ? daysBetween(sentDate, closedAt) : null,
+    closeToOutcomeDays: closedAt && outcomeAt ? daysBetween(closedAt, outcomeAt) : null,
   }
 }
 
@@ -380,13 +421,88 @@ export function gapSuggestion(gap) {
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1)
 
+/* ───── Referral and hiring cycle (docs § 3.7) ───────────────────── */
+
+const RESOLVED = ['progressed', 'rejected', 'no-response']
+const isResolved = (r) => RESOLVED.includes(r.outcome)
+
+function groupCounts(name, recs, gates) {
+  const resolved = recs.filter(isResolved)
+  const n = resolved.length
+  return { name, n, progressed: resolved.filter((r) => r.outcome === 'progressed').length, sample: describeSample(n, gates.minResolved) }
+}
+
+/**
+ * Compare two groups' progress share. Descriptive only, never a suggestion.
+ *   insufficient       a group is under minResolved (shortfall stated)
+ *   same               equal shares
+ *   within-resolution  one application per group (adverse) would erase the difference
+ *   ahead              past that; `ahead` names the group
+ */
+export function compareGroups(aName, aRecs, bName, bRecs, gates = OUTCOME_GATES) {
+  const a = groupCounts(aName, aRecs, gates)
+  const b = groupCounts(bName, bRecs, gates)
+  const base = { groups: [a, b] }
+  const short = [a, b].filter((g) => g.n < gates.minResolved)
+  if (short.length) return { ...base, status: 'insufficient', ahead: null, shortfall: short.map((g) => ({ group: g.name, n: g.n, gate: gates.minResolved })) }
+  const sa = a.progressed / a.n
+  const sb = b.progressed / b.n
+  if (sa === sb) return { ...base, status: 'same', ahead: null }
+  const [hi, lo] = sa > sb ? [a, b] : [b, a]
+  const robust = (hi.progressed - 1) / hi.n > (lo.progressed + 1) / lo.n
+  if (!robust) return { ...base, status: 'within-resolution', ahead: null }
+  return { ...base, status: 'ahead', ahead: hi.name }
+}
+
+/** Referred vs cold: progress share among resolved applications. */
+export function referralCheck(records, gates = OUTCOME_GATES) {
+  return compareGroups('referred', records.filter((r) => r.channel === 'referred'), 'cold', records.filter((r) => r.channel === 'cold'), gates)
+}
+
+/**
+ * The hiring-cycle view: counts of dated applications (always), gated medians
+ * of lead and close-to-outcome, and earlier vs later applicants (resolved,
+ * dated, split at the median lead).
+ */
+export function cycleView(records, gates = OUTCOME_GATES) {
+  const fin = (v) => typeof v === 'number' && Number.isFinite(v)
+  const withLead = records.filter((r) => fin(r.cycle?.leadDays))
+  const withAfter = records.filter((r) => fin(r.cycle?.closeToOutcomeDays))
+  const leadSample = describeSample(withLead.length, gates.minDatedCycle)
+  const afterSample = describeSample(withAfter.length, gates.minDatedCycle)
+
+  const dated = withLead.filter(isResolved).sort((x, y) => y.cycle.leadDays - x.cycle.leadDays || x.num - y.num)
+  const mid = Math.floor(dated.length / 2)
+  const earlier = dated.slice(0, mid)
+  const later = dated.slice(mid)
+  const split = compareGroups('earlier', earlier, 'later', later, gates)
+
+  return {
+    counts: {
+      closeDated: records.filter((r) => r.cycle?.closedAt).length,
+      lead: withLead.length,
+      appliedBeforeClose: withLead.filter((r) => r.cycle.leadDays >= 0).length,
+      appliedAfterClose: withLead.filter((r) => r.cycle.leadDays < 0).length,
+      closeToOutcome: withAfter.length,
+      answeredBeforeClose: withAfter.filter((r) => r.cycle.closeToOutcomeDays < 0).length,
+    },
+    lead: { sample: leadSample, medianDays: leadSample.sufficient ? median(withLead.map((r) => r.cycle.leadDays)) : null },
+    closeToOutcome: { sample: afterSample, medianDays: afterSample.sufficient ? median(withAfter.map((r) => r.cycle.closeToOutcomeDays)) : null },
+    earlierVsLater: {
+      ...split,
+      // The lead (days before close) of the latest applicant in the earlier half: a fact about the split, not a cut-off.
+      boundaryLeadDays: earlier.length ? earlier[earlier.length - 1].cycle.leadDays : null,
+    },
+  }
+}
+
 /* ───── Everything ───────────────────────────────────────────────── */
 
 /**
  * The whole analysis. `today` is YYYY-MM-DD; `rules` may override
  * noResponseDays (user/profile.yml `outcomes.no_response_days`).
  */
-export function analyzeApplicationOutcomes({ applications = [], ledger = [], scores = [], materials = [], sizes = new Map(), today, rules = {}, gates = OUTCOME_GATES } = {}) {
+export function analyzeApplicationOutcomes({ applications = [], ledger = [], scores = [], materials = [], sizes = new Map(), meta = [], today, rules = {}, gates = OUTCOME_GATES } = {}) {
   const r = { ...OUTCOME_RULES, ...Object.fromEntries(Object.entries(rules).filter(([, v]) => Number.isFinite(v) && v > 0)) }
   const history = groupByApplication(ledger)
   const scoreIndex = indexByApplication(scores.filter((s) => s && s.company && s.role), { pick: latestScore })
@@ -406,6 +522,7 @@ export function analyzeApplicationOutcomes({ applications = [], ledger = [], sco
       score: lookupApplication(scoreIndex, app.company, app.role) ?? null,
       material,
       size: sizes.get(key) ?? null,
+      meta: meta.find((e) => entryMatches(e, app)) ?? null,
       today,
       rules: r,
     })
@@ -421,6 +538,8 @@ export function analyzeApplicationOutcomes({ applications = [], ledger = [], sco
     overall: sliceStats(records, gates),
     slices: Object.fromEntries(SLICE_DIMS.map((d) => [d, sliceBy(records, d, gates)])),
     easeCheck: check,
+    referralCheck: referralCheck(records, gates),
+    cycle: cycleView(records, gates),
     suggestions: check.gaps.map(gapSuggestion),
     records,
   }
@@ -487,6 +606,44 @@ function comparisonLine(c) {
   return `- ${name}: ${c.status} (${counts})`
 }
 
+function groupLine(label, c) {
+  const counts = c.groups.map((g) => `${g.name} ${g.progressed} of ${g.n}`).join(', ')
+  if (c.status === 'insufficient') return `- ${label}: withheld (${c.shortfall.map((s) => `${s.group} ${s.n} resolved`).join(', ')}; ${c.shortfall[0].gate} needed per group) — ${counts} progressed`
+  const tiers = c.groups.map((g) => `${g.name} ${g.sample.confidence}`).join(', ')
+  const verdict = c.status === 'ahead' ? `${c.ahead} ahead` : c.status
+  return `- ${label}: ${verdict} (${counts} progressed; ${tiers})`
+}
+
+function medianLine(label, m, what) {
+  if (!m.sample.sufficient) return `- ${label}: median withheld (${m.sample.n} ${what}, ${m.sample.gate} needed)`
+  return `- ${label}: median ${m.medianDays} days (${m.sample.n} ${what}, ${m.sample.confidence})`
+}
+
+/** The referral and hiring-cycle lines of the chat block. */
+export function formatContextLines(result) {
+  const lines = ['', 'By referral (cold = no referral recorded):']
+  for (const s of result.slices.channel) lines.push(`- ${sliceLine(s.value, s)}`)
+  lines.push(groupLine('Referred vs cold', result.referralCheck))
+  const cy = result.cycle
+  const c = cy.counts
+  lines.push('', `Hiring cycle (from application-meta.yml): ${c.closeDated} with a posting close date · ${c.lead} with an exact applied date too (${c.appliedBeforeClose} applied before the close, ${c.appliedAfterClose} after) · ${c.closeToOutcome} with an outcome date (${c.answeredBeforeClose} answered before the close)`)
+  if (c.closeDated) {
+    lines.push(medianLine('Applied before close', cy.lead, 'dated applications'))
+    lines.push(medianLine('Close to outcome', cy.closeToOutcome, 'dated outcomes'))
+    lines.push(groupLine('Earlier vs later applicants', cy.earlierVsLater))
+  }
+  lines.push('Descriptive only: referred and early applications differ in other ways too, so no comparison here is a cause or a suggestion.')
+  return lines
+}
+
+function cycleCell(cy) {
+  if (!cy?.closedAt) return ''
+  const parts = []
+  if (cy.leadDays !== null) parts.push(cy.leadDays >= 0 ? `applied ${cy.leadDays}d before close` : `applied ${-cy.leadDays}d after close`)
+  if (cy.closeToOutcomeDays !== null) parts.push(cy.closeToOutcomeDays >= 0 ? `answer ${cy.closeToOutcomeDays}d after` : `answer ${-cy.closeToOutcomeDays}d before`)
+  return parts.join('; ') || `closed ${cy.closedAt}`
+}
+
 const cell = (v) => String(v ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim()
 
 function daysCell(x) {
@@ -496,11 +653,11 @@ function daysCell(x) {
 
 /** The per-application "why" table, markdown. */
 export function formatWhyTable(records) {
-  const head = '| # | Company | Role | Sent | Ease | Archetype | Outcome | Reached | Rejection stage | Reply / rejection | Materials | Notes | vs score |'
-  const sep = '|---|---|---|---|---|---|---|---|---|---|---|---|---|'
+  const head = '| # | Company | Role | Sent | Ease | Archetype | Outcome | Reached | Rejection stage | Reply / rejection | Referred | Cycle | Materials | Notes | vs score |'
+  const sep = '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'
   const rows = records.map((r) => {
     const reply = r.rejected ? `${daysCell(r.rejected)}${r.rejected.timing ? ` ${r.rejected.timing}` : ''}` : daysCell(r.firstReply)
-    return `| ${r.num} | ${cell(r.company)} | ${cell(r.role)} | ${r.sentDate ? `${r.sentExact ? '' : '~'}${r.sentDate}` : ''} | ${r.ease !== null ? `${r.ease} (${r.easeBand})` : 'unscored'} | ${cell(r.archetype)} | ${r.outcome} | ${r.reach} | ${cell(r.rejected?.stage ?? '')} | ${reply} | ${cell(r.materials)} | ${cell(r.notes.join('; ')).slice(0, 160)} | ${r.agreement} |`
+    return `| ${r.num} | ${cell(r.company)} | ${cell(r.role)} | ${r.sentDate ? `${r.sentExact ? '' : '~'}${r.sentDate}` : ''} | ${r.ease !== null ? `${r.ease} (${r.easeBand})` : 'unscored'} | ${cell(r.archetype)} | ${r.outcome} | ${r.reach} | ${cell(r.rejected?.stage ?? '')} | ${reply} | ${r.channel === 'referred' ? 'yes' : ''} | ${cycleCell(r.cycle)} | ${cell(r.materials)} | ${cell(r.notes.join('; ')).slice(0, 160)} | ${r.agreement} |`
   })
   return [head, sep, ...rows].join('\n')
 }
@@ -525,6 +682,7 @@ export function formatOutcomesBlock(result) {
     lines.push('', `By ${dim === 'easeBand' ? 'Ease band' : dim}:`)
     for (const s of slices) lines.push(`- ${sliceLine(s.value, s)}`)
   }
+  lines.push(...formatContextLines(result))
   lines.push('', 'Ease vs outcomes (agreement is not a correction; only a persistent gap is):')
   for (const c of result.easeCheck.comparisons) lines.push(comparisonLine(c))
   if (result.suggestions.length) {

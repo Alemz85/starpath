@@ -12,6 +12,8 @@
  *                            root, or absolute) or an explicit path. A
  *                            header-named TSV; the columns read are company,
  *                            role, app_num, sent, tailored, materials, notes.
+ *   application-meta.yml     beside the real applications.md (app-meta.mjs):
+ *                            referral, applied_at, posting_closed_at, outcome_at
  *
  * Every file is optional: a missing one yields an empty list.
  */
@@ -24,6 +26,7 @@ import { ledgerPathFor, readLedger, todayLocal } from './status-ledger.mjs'
 import { parseScoreHistory } from './targeting-core.mjs'
 import { classifyCompanySize } from './patterns-core.mjs'
 import { applicationKey } from './application-key.mjs'
+import { readMeta } from './app-meta.mjs'
 
 const read = (p) => (p && existsSync(p) ? readFileSync(p, 'utf-8') : '')
 
@@ -66,6 +69,7 @@ export function loadOutcomeInputs(root, { materialsPath = null, today = todayLoc
   }
 
   const ledger = existsSync(appsFile) ? readLedger(ledgerPathFor(appsFile)).rows : []
+  const meta = existsSync(appsFile) ? readMeta(appsFile) : []
   const scores = parseScoreHistory(read(join(root, 'data/score-history.tsv')))
 
   const settings = loadOutcomeSettings(profileFile)
@@ -83,7 +87,7 @@ export function loadOutcomeInputs(root, { materialsPath = null, today = todayLoc
 
   const days = Number(settings.no_response_days)
   return {
-    applications, ledger, scores, materials, sizes, today,
+    applications, ledger, scores, materials, sizes, meta, today,
     rules: Number.isFinite(days) && days > 0 ? { noResponseDays: days } : {},
     sources: { appsFile, materialsFile, materialsFound: Boolean(materialsFile && existsSync(materialsFile)) },
   }

@@ -31,6 +31,20 @@ function fixtureRoot() {
   ].join('\n') + '\n')
   writeFileSync(join(root, 'reports/tier-2/1-nimbus-2026-09-01.md'), '| Field | Value |\n|---|---|\n| **Team size** | 40 people |\n')
   writeFileSync(join(root, 'materials/index.tsv'), 'folder\tcompany\trole\tapp_num\tsent\tmaterials\tnotes\nx\tNimbus Robotics\tData Analyst\t1\t2026-09-01\tcv\t\n')
+  writeFileSync(join(root, 'data/application-meta.yml'), [
+    'applications:',
+    '  - num: 1',
+    '    company: Nimbus Robotics',
+    '    role: Data Analyst',
+    '    referral:',
+    '      by: Jordan P.',
+    '    posting_closed_at: 2026-09-10',
+    '  - num: 2',
+    '    company: Someone Else',
+    '    role: Other Role',
+    '    referral:',
+    '      by: Sam K.',
+  ].join('\n') + '\n')
   writeFileSync(join(root, 'user/profile.yml'), 'outcomes:\n  materials_index: materials/index.tsv\n  no_response_days: 21\n')
   return root
 }
@@ -56,6 +70,10 @@ test('loadOutcomeInputs reads every store from a data root and the profile setti
     assert.equal(r.records[0].companySize, 'startup')
     assert.equal(r.records[0].rejected.timing, 'fast')
     assert.equal(r.rules.noResponseDays, 21)
+    assert.equal(inputs.meta.length, 2)
+    assert.equal(r.records[0].channel, 'referred', 'meta joined by number with company/role guard')
+    assert.equal(r.records[0].cycle.leadDays, 9)
+    assert.equal(r.records[0].cycle.closeToOutcomeDays, -8)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -65,7 +83,7 @@ test('missing files and settings degrade to empty inputs', () => {
   const root = mkdtempSync(join(tmpdir(), 'outcome-inputs-empty-'))
   try {
     const inputs = loadOutcomeInputs(root, { today: '2026-10-20' })
-    assert.deepEqual([inputs.applications, inputs.ledger, inputs.scores, inputs.materials], [[], [], [], []])
+    assert.deepEqual([inputs.applications, inputs.ledger, inputs.scores, inputs.materials, inputs.meta], [[], [], [], [], []])
     assert.deepEqual(inputs.rules, {})
     assert.deepEqual(loadOutcomeSettings(join(root, 'nope.yml')), {})
   } finally {
