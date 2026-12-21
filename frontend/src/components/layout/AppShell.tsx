@@ -79,9 +79,10 @@ export function AppShell() {
           background. pointer-events: none. */}
       <div className="cosmos-grain" aria-hidden />
       <Sidebar />
-      <main className="flex-1 overflow-hidden flex flex-col min-w-0">
+      <main className="relative flex-1 overflow-hidden flex flex-col min-w-0">
         {/* AuthBanner sits OUTSIDE the boundary so an expired-session prompt
-            shows even if the active view itself crashes. */}
+            shows even if the active view itself crashes. It floats in the
+            clearance above the title row (main is its positioning parent). */}
         <AuthBanner />
         {/* key={view} remounts a fresh boundary per tab, so a crash in one
             view clears the moment the user navigates to another. The boundary

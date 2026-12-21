@@ -7,6 +7,7 @@ import { useNavStore } from '@/store/nav'
 import { useProfilesStore } from '@/store/profiles'
 import { profileInitial, formatProfileCounts, type ProfileInfo } from '@/lib/profiles'
 import { OrbitalLoader } from '@/components/ui/orbital-loader'
+import { Tip } from '@/components/ui/tooltip'
 
 // Workspace switcher — sits directly under the wordmark row in the sidebar.
 // Expanded: a full-width row (same visual weight as the Search row below it)
@@ -58,7 +59,21 @@ export function ProfileSwitcher({ expanded }: { expanded: boolean }) {
       if (popRef.current?.contains(t) || btnRef.current?.contains(t)) return
       setOpen(false)
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); setOpen(false); btnRef.current?.focus(); return }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return
+      const items = Array.from(popRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])
+      if (items.length === 0) return
+      e.preventDefault()
+      const at = items.indexOf(document.activeElement as HTMLButtonElement)
+      const next = e.key === 'Home' ? 0
+        : e.key === 'End' ? items.length - 1
+        : e.key === 'ArrowDown' ? (at + 1) % items.length
+        : (at - 1 + items.length) % items.length
+      items[next].focus()
+    }
+    // A menu takes focus on open: the first item you could pick.
+    popRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus()
     const timer = window.setTimeout(() => document.addEventListener('mousedown', onDocMouseDown), 0)
     document.addEventListener('keydown', onKey)
     return () => {
@@ -94,7 +109,8 @@ export function ProfileSwitcher({ expanded }: { expanded: boolean }) {
   }
 
   return (
-    <div className={cn('pt-2', expanded ? 'px-3' : 'px-2 flex justify-center')}>
+    <div className="pt-2 px-2">
+      <Tip label={expanded ? null : (active ? `Profile: ${active.label || active.slug}` : 'Profiles')} side="right">
       <button
         ref={btnRef}
         onClick={toggle}
@@ -102,37 +118,48 @@ export function ProfileSwitcher({ expanded }: { expanded: boolean }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={active ? `Profile: ${active.label || active.slug}` : 'Profiles'}
-        title={!expanded ? (active ? active.label || active.slug : 'Profiles') : undefined}
         className={cn(
-          'btn btn-sm text-nav-text hover:text-nav-strong hover:bg-nav-hover-bg',
-          expanded ? 'w-full justify-start gap-2 px-2' : 'btn-icon',
+          // Same row in both forms: the initial stays put, the name fades and
+          // the rail clips it, so the nav below never jumps mid-fold.
+          'w-full h-7 flex items-center gap-2 px-2.5 rounded overflow-hidden whitespace-nowrap text-label font-medium',
+          'text-nav-text transition-colors duration-150 ease-quart',
+          '[&:not(:disabled)]:hover:text-nav-strong [&:not(:disabled)]:hover:bg-nav-hover-bg disabled:cursor-default',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-nav-accent/70',
+          open && 'bg-nav-hover-bg text-nav-strong',
         )}
       >
         {switching
-          ? <OrbitalLoader size={16} rings={2} />
+          ? <OrbitalLoader size={18} rings={2} className="shrink-0" />
           : active
             ? <InitialCircle profile={active} onNav />
-            : <span className="text-nav-faint">—</span>}
-        {expanded && (
-          <>
-            <span className="flex-1 min-w-0 text-left truncate">
-              {switching ? 'Switching…' : active ? active.label || active.slug : 'no active profile'}
-            </span>
-            <ChevronDown
-              size={12}
-              className={cn('text-nav-faint shrink-0 transition-transform duration-200 ease-quart', open && 'rotate-180')}
-            />
-          </>
-        )}
+            : <span className="w-[18px] text-center text-nav-faint shrink-0" aria-hidden>—</span>}
+        <span
+          className={cn('flex-1 min-w-0 flex items-center gap-2 transition-opacity duration-150 ease-quart', expanded ? 'opacity-100' : 'opacity-0')}
+          aria-hidden
+        >
+          <span className="flex-1 min-w-0 text-left truncate">
+            {switching ? 'Switching…' : active ? active.label || active.slug : 'No active profile'}
+          </span>
+          <ChevronDown
+            size={12}
+            className={cn('text-nav-faint shrink-0 transition-transform duration-200 ease-quart', open && 'rotate-180')}
+          />
+        </span>
       </button>
+      </Tip>
 
       {open && anchor && (
         <div
           ref={popRef}
           role="menu"
           aria-label="Profiles"
-          className="card shadow-menu rounded-lg fixed z-50 overflow-hidden"
-          style={{ left: anchor.left, top: anchor.top, width: POPOVER_WIDTH, animation: 'chip-appear 160ms ease both' }}
+          // Menus float like the context menu: 18px radius, menu shadow, a
+          // 140ms pop from the corner they hang from (DESIGN-meta § 4, § 9).
+          className={cn(
+            'fixed z-50 overflow-hidden rounded-xl border border-border-default bg-bg-base shadow-menu animate-pop-in',
+            expanded ? 'origin-top-left' : 'origin-left',
+          )}
+          style={{ left: anchor.left, top: anchor.top, width: POPOVER_WIDTH }}
         >
           <div className="label px-3 pt-2.5 pb-1">Profiles</div>
           <div className="max-h-60 overflow-y-auto p-1 pt-0">
@@ -154,7 +181,8 @@ export function ProfileSwitcher({ expanded }: { expanded: boolean }) {
                   <span className="block text-label font-medium text-text-1 truncate">{p.label || p.slug}</span>
                   <span className="block text-label text-text-3 truncate">{formatProfileCounts(p.counts)}</span>
                 </span>
-                {p.active && <Check size={13} className="text-accent-text shrink-0" aria-label="Active profile" />}
+                {p.active && <Check size={13} className="text-accent-text shrink-0" aria-hidden />}
+                {p.active && <span className="sr-only">(active)</span>}
                 {switching === p.slug && <OrbitalLoader size={14} rings={2} className="shrink-0" />}
               </button>
             ))}
