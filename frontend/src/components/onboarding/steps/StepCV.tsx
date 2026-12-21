@@ -5,6 +5,7 @@ import { FileText, CheckCircle2, Lock, Upload, FileType, AlertTriangle, Loader2 
 import { ipc } from '@/lib/ipc'
 import { useSpawnsStore, claudeArgs } from '@/store/spawns'
 import { cn } from '@/lib/utils'
+import { StableLabel } from '../StableLabel'
 
 const CV_THRESHOLD = 100  // characters before "Save" enables in paste mode
 const CV_PDF_SPAWN_ID = 'onboard-cv-pdf'
@@ -13,15 +14,26 @@ export function StepCV({ onComplete }: { onComplete: () => void }) {
   const [mode, setMode] = useState<'paste' | 'upload'>('paste')
   const [text, setText] = useState('')
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   const charCount = text.trim().length
   const ready = charCount >= CV_THRESHOLD
 
   const handleSavePaste = async () => {
-    if (!ready) return
-    await ipc.writeFile('user/cv.md', text.trim())
-    setSaved(true)
-    setTimeout(onComplete, 600)
+    if (!ready || saving || saved) return
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await ipc.writeFile('user/cv.md', text.trim())
+      setSaving(false)
+      setSaved(true)
+      setTimeout(onComplete, 600)
+    } catch (err) {
+      setSaving(false)
+      const detail = err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : ''
+      setSaveError(`Your CV could not be saved${detail ? ` (${detail})` : ''}. Check the folder is writable, then try again.`)
+    }
   }
 
   return (
@@ -30,7 +42,7 @@ export function StepCV({ onComplete }: { onComplete: () => void }) {
         <h2 className="text-[26px] font-semibold text-text-1 leading-tight mb-3">
           Add your CV
         </h2>
-        <p className="text-[14px] text-text-3 leading-relaxed">
+        <p className="text-[14px] text-text-3 leading-relaxed text-pretty">
           Claude reads your CV to score offer fit, generate tailored versions per
           application, and ground every report in what you actually have. Paste
           markdown text directly, or upload a PDF and Claude converts it.
@@ -38,13 +50,15 @@ export function StepCV({ onComplete }: { onComplete: () => void }) {
       </div>
 
       {/* Mode switcher */}
-      <div className="inline-flex rounded-md border border-border-default bg-bg-elevated p-0.5">
+      <div className="inline-flex rounded-md border border-border-default bg-bg-elevated p-0.5" role="group" aria-label="How to add your CV">
         {([
           { key: 'paste',  label: 'Paste text', icon: FileText },
           { key: 'upload', label: 'Upload PDF', icon: Upload },
         ] as const).map(({ key, label, icon: Icon }) => (
           <button
             key={key}
+            type="button"
+            aria-pressed={mode === key}
             onClick={() => setMode(key)}
             className={cn(
               'flex items-center gap-1.5 px-3 py-1.5 rounded text-[12.5px] font-medium transition-colors',
@@ -53,7 +67,7 @@ export function StepCV({ onComplete }: { onComplete: () => void }) {
                 : 'text-text-3 hover:text-text-1',
             )}
           >
-            <Icon size={12} />
+            <Icon size={12} aria-hidden />
             {label}
           </button>
         ))}
@@ -61,7 +75,7 @@ export function StepCV({ onComplete }: { onComplete: () => void }) {
 
       {/* Privacy reassurance — same for both modes */}
       <div className="flex items-start gap-3 rounded-lg bg-bg-elevated/60 border border-border-default p-3.5">
-        <Lock size={15} className="text-accent shrink-0 mt-0.5" />
+        <Lock size={15} className="text-accent shrink-0 mt-0.5" aria-hidden />
         <p className="text-[12.5px] text-text-3 leading-relaxed">
           Stored only as <code className="font-mono text-accent bg-accent/10 px-1.5 py-0.5 rounded">user/cv.md</code> in your repo.
           Nothing leaves your machine — Claude reads it locally on each evaluation.
@@ -75,6 +89,8 @@ export function StepCV({ onComplete }: { onComplete: () => void }) {
           charCount={charCount}
           ready={ready}
           saved={saved}
+          saving={saving}
+          error={saveError}
           onSave={handleSavePaste}
         />
       ) : (
@@ -87,44 +103,51 @@ export function StepCV({ onComplete }: { onComplete: () => void }) {
 // ─── Paste mode ──────────────────────────────────────────────────────────────
 
 function PasteMode({
-  text, setText, charCount, ready, saved, onSave,
+  text, setText, charCount, ready, saved, saving, error, onSave,
 }: {
   text: string; setText: (v: string) => void
-  charCount: number; ready: boolean; saved: boolean
+  charCount: number; ready: boolean; saved: boolean; saving: boolean
+  error: string | null
   onSave: () => void
 }) {
+  // A pasted CV is often past 10,000 characters: group the thousands.
+  const count = charCount.toLocaleString('en-US')
   return (
     <>
       <div className="relative">
         <textarea
           value={text}
           onChange={e => setText(e.target.value)}
+          aria-label="CV text"
           placeholder={`Paste your CV here…\n\nExperience, skills, education, projects.\nMarkdown lists, headings, bold — all welcome.`}
-          className="w-full h-72 px-4 py-3 bg-bg-base border border-border-default focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15 rounded-lg text-[12.5px] text-text-1 placeholder:text-text-4 resize-none font-mono leading-relaxed transition-all"
+          className="block w-full h-72 px-4 pt-3 pb-10 bg-bg-base border border-border-default focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15 rounded-lg text-[12.5px] text-text-1 placeholder:text-text-4 resize-none font-mono leading-relaxed transition-[border-color,box-shadow]"
           spellCheck={false}
         />
         <div
           className={cn(
-            'absolute bottom-3 right-3 px-2 py-0.5 rounded-pill font-mono text-[10.5px] tabular-nums transition-colors',
+            'pointer-events-none absolute bottom-3 right-3 px-2 py-0.5 rounded-pill font-mono text-[10.5px] tabular-nums transition-colors',
             ready
               ? 'bg-success/15 text-success border border-success/30'
               : 'bg-bg-elevated/80 text-text-4 border border-border-default',
           )}
         >
           {charCount > 0
-            ? (ready ? `${charCount} chars · ready` : `${charCount} / ${CV_THRESHOLD} chars`)
+            ? (ready ? `${count} chars · ready` : `${count} / ${CV_THRESHOLD} chars`)
             : `min ${CV_THRESHOLD} chars`}
         </div>
       </div>
 
-      <div className="flex items-center justify-end">
+      <div className="flex items-center justify-end gap-3">
+        {error && <p className="text-[12px] text-danger text-pretty min-w-0" role="alert">{error}</p>}
         <button
+          type="button"
           onClick={onSave}
-          disabled={!ready || saved}
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-accent hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] text-white rounded-pill transition-all font-medium text-[14px] shadow-pill hover:shadow-pill-hover"
+          disabled={!ready || saved || saving}
+          aria-busy={saving || undefined}
+          className="shrink-0 inline-flex items-center gap-2 px-5 py-2.5 bg-accent enabled:hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed enabled:active:scale-[0.97] text-white rounded-pill transition-[background-color,box-shadow,transform,opacity] font-medium text-[14px] shadow-pill enabled:hover:shadow-pill-hover"
         >
-          {saved ? <CheckCircle2 size={15} /> : <FileText size={15} />}
-          {saved ? 'Saved' : 'Save CV'}
+          {saved ? <CheckCircle2 size={15} aria-hidden /> : saving ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <FileText size={15} aria-hidden />}
+          <StableLabel label={saved ? 'Saved' : saving ? 'Saving…' : 'Save CV'} reserve="Saving…" />
         </button>
       </div>
     </>
@@ -183,10 +206,11 @@ function UploadMode({ onComplete }: { onComplete: () => void }) {
     <div className="space-y-4">
       {!pdfPath && (
         <button
+          type="button"
           onClick={pickFile}
           className="w-full flex flex-col items-center justify-center gap-3 py-12 px-6 rounded-xl border-2 border-dashed border-border-default hover:border-accent/50 hover:bg-accent/5 transition-colors group"
         >
-          <FileType size={28} className="text-text-4 group-hover:text-accent transition-colors" />
+          <FileType size={28} className="text-text-4 group-hover:text-accent transition-colors" aria-hidden />
           <div className="text-center">
             <p className="text-[14px] text-text-1 font-medium">Choose PDF</p>
             <p className="text-[12px] text-text-4 mt-1">A standard CV PDF — Claude reads it natively, no OCR needed.</p>
@@ -209,8 +233,9 @@ function UploadMode({ onComplete }: { onComplete: () => void }) {
           </div>
           <div className="flex items-center gap-2 pl-7 min-w-0">
             <FileType size={14} className="text-text-3 shrink-0" />
-            <span className="text-[12.5px] text-text-2 font-mono truncate">{fileName}</span>
+            <span className="text-[12.5px] text-text-2 font-mono truncate min-w-0" title={pdfPath ?? undefined}>{fileName}</span>
             <button
+              type="button"
               onClick={() => setPdfPath(null)}
               className="ml-auto shrink-0 text-[11px] text-text-4 hover:text-text-2 transition-colors"
             >
@@ -219,12 +244,14 @@ function UploadMode({ onComplete }: { onComplete: () => void }) {
           </div>
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
+              type="button"
               onClick={() => setPdfPath(null)}
               className="px-3 py-1.5 text-label text-text-2 rounded-md hover:bg-bg-elevated transition-colors"
             >
               Cancel
             </button>
             <button
+              type="button"
               onClick={startConvert}
               className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-accent hover:bg-accent-hover text-white rounded-md text-[12.5px] font-medium transition-colors"
             >
@@ -241,7 +268,7 @@ function UploadMode({ onComplete }: { onComplete: () => void }) {
           <div className="flex-1 min-w-0">
             <p className="text-[13px] font-medium text-text-1">Converting…</p>
             <p className="text-[12px] text-text-3 mt-0.5">
-              Claude is reading <span className="font-mono">{fileName}</span> and writing <code className="font-mono text-accent bg-accent/10 px-1 py-0.5 rounded text-[10.5px]">user/cv.md</code>. Live log on the Activity tab.
+              Claude is reading <span className="font-mono break-all">{fileName}</span> and writing <code className="font-mono text-accent bg-accent/10 px-1 py-0.5 rounded text-[10.5px]">user/cv.md</code>. Live log on the Activity tab.
             </p>
           </div>
         </div>
@@ -270,12 +297,14 @@ function UploadMode({ onComplete }: { onComplete: () => void }) {
           </div>
           <div className="flex items-center justify-end gap-2">
             <button
+              type="button"
               onClick={() => { clearSpawn(CV_PDF_SPAWN_ID); setConfirmed(false); setPdfPath(null) }}
               className="px-3 py-1.5 text-label text-text-2 rounded-md hover:bg-bg-elevated transition-colors"
             >
               Pick different file
             </button>
             <button
+              type="button"
               onClick={() => { clearSpawn(CV_PDF_SPAWN_ID); startConvert() }}
               className="px-3 py-1.5 text-label text-accent-text bg-accent/15 border border-accent/30 rounded-md hover:bg-accent/25 transition-colors"
             >

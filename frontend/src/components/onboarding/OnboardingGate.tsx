@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { useEffect, useRef, useState } from 'react'
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { CheckCircle2, Circle, Lock, Telescope } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/store/app'
@@ -72,6 +72,18 @@ export function OnboardingGate() {
   // root is known; lib/dataRoot.ts holds the rules.
   const [phase, setPhase] = useState<OnboardingPhase | null>(null)
   const [choiceError, setChoiceError] = useState<string | null>(null)
+  // Focus follows a step change: the old step's controls unmount, so without
+  // this, focus falls back to the page and Tab starts over from the sidebar.
+  const stepRef = useRef<HTMLDivElement>(null)
+  const stepKey = phase === 'wizard' ? activeStep : phase ?? 'loading'
+  const firstStepKey = useRef<string | null>(null)
+  useEffect(() => {
+    if (phase === null) return
+    if (firstStepKey.current === null) { firstStepKey.current = stepKey; return }
+    // Wait for the entering step to mount (AnimatePresence mode="wait").
+    const t = setTimeout(() => stepRef.current?.focus({ preventScroll: true }), 160)
+    return () => clearTimeout(t)
+  }, [stepKey, phase])
 
   useEffect(() => {
     if (phase !== null || !dataRootLoaded) return
@@ -131,6 +143,7 @@ export function OnboardingGate() {
       particleCount: 160,
       spread: 80,
       origin: { y: 0.55 },
+      disableForReducedMotion: true,
       // Galaxy palette only — accent + accent-light + the magenta stop
       // from the wordmark gradient + accent-press for a deeper note +
       // white. The earlier `#C99518` gold was a leftover from the old
@@ -146,6 +159,9 @@ export function OnboardingGate() {
   return (
     // Onboarding keeps the original Galaxy palette whatever theme is stored:
     // data-palette pins the tokens for everything inside (themes.css).
+    // MotionConfig: under Reduce motion, framer drops movement and keeps fades
+    // (DESIGN-meta § 9), for the step transitions and the finale alike.
+    <MotionConfig reducedMotion="user">
     <div data-palette="galaxy" className="relative flex h-screen w-screen overflow-hidden galaxy-immersive p-3 gap-3">
       {/* Cosmic backdrop — WebGL celestial sphere shader drifts behind
           the panels. The .galaxy-immersive radial bloom underneath
@@ -168,7 +184,10 @@ export function OnboardingGate() {
             drag from the .titlebar-drag class. */}
         <div className="titlebar-drag h-11 border-b border-border-default flex items-center px-5 gap-2">
           <StarpathLogo size={16} />
-          <span className="text-[15px] tracking-tight galaxy-text font-bold lowercase leading-none titlebar-no-drag select-none">
+          {/* galaxy-text (a gradient fill) left globals.css in the v2
+              redesign, so this wordmark inherited the sky's white and
+              vanished on the white panel. Same ink as the sidebar's. */}
+          <span className="text-[15px] tracking-tight text-text-1 font-semibold lowercase leading-none titlebar-no-drag select-none">
             starpath
           </span>
         </div>
@@ -189,54 +208,59 @@ export function OnboardingGate() {
             <div className="space-y-3 text-[12.5px] text-text-3 leading-snug">
               <div className="flex items-start gap-2.5">
                 <Telescope size={15} className="text-accent shrink-0 mt-0.5" aria-hidden />
-                <span>The demo is a made-up candidate with a full pipeline. Browse every view; nothing can be changed.</span>
+                <span className="text-pretty">The demo is a made-up candidate with a full pipeline. Browse every view; nothing can be changed.</span>
               </div>
               <div className="flex items-start gap-2.5">
                 <Lock size={15} className="text-accent shrink-0 mt-0.5" aria-hidden />
-                <span>Your own search lives in a private folder that stays out of the public repo.</span>
+                <span className="text-pretty">Your own search lives in a private folder that stays out of the public repo.</span>
               </div>
             </div>
           ) : (
-          <div className="space-y-1.5">
+          <nav aria-label="Setup steps" className="space-y-1.5">
             {STEPS.map((step, i) => {
               const isDone = completed.has(step.key)
               const isActive = activeStep === step.key && !isDone
+              // The step on screen, even when it is a finished one you went
+              // back to: it keeps the highlight so the list says where you are.
+              const isCurrent = phase === 'wizard' && activeStep === step.key
               return (
                 <button
                   key={step.key}
+                  type="button"
                   onClick={() => setActiveStep(step.key)}
                   disabled={phase !== 'wizard'}
+                  aria-current={isCurrent ? 'step' : undefined}
                   className={cn(
-                    'w-full text-left flex items-start gap-3 px-3 py-2.5 rounded-lg transition-all duration-200',
-                    isActive
-                      ? 'bg-accent/10 border border-accent/30'
-                      : isDone
-                        ? 'hover:bg-bg-elevated'
-                        : 'hover:bg-bg-elevated border border-transparent',
+                    // Every row carries the border (transparent at rest) so a
+                    // row never shifts by a pixel when its state changes.
+                    'w-full text-left flex items-start gap-3 px-3 py-2.5 rounded-lg border transition-colors duration-150 disabled:cursor-default',
+                    isCurrent
+                      ? 'bg-accent/10 border-accent/30'
+                      : 'border-transparent enabled:hover:bg-bg-elevated',
                   )}
                 >
                   <div className="mt-0.5 shrink-0">
                     {isDone ? (
-                      <CheckCircle2 size={17} className="text-success" />
+                      <CheckCircle2 size={17} className="text-success" aria-label="Done" />
                     ) : isActive ? (
                       <span className="relative inline-flex w-[17px] h-[17px] items-center justify-center">
                         <span className="absolute inset-0 rounded-full border-2 border-accent" />
-                        <span className="absolute inset-0 rounded-full border-2 border-accent animate-ping opacity-70" />
+                        <span className="absolute inset-0 rounded-full border-2 border-accent motion-safe:animate-ping opacity-70 motion-reduce:hidden" />
                         <span className="w-1.5 h-1.5 rounded-full bg-accent" />
                       </span>
                     ) : (
-                      <Circle size={17} className="text-text-4" />
+                      <Circle size={17} className="text-text-4" aria-hidden />
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className={cn(
                       'text-[13px] font-medium transition-colors',
-                      isDone ? 'text-text-3' : isActive ? 'text-text-1' : 'text-text-2',
+                      isCurrent ? 'text-text-1' : isDone ? 'text-text-3' : 'text-text-2',
                     )}>
                       <span className="text-text-4 font-mono mr-1.5">{i + 1}.</span>
                       {step.label}
                     </div>
-                    {(isActive || (!isDone && !isActive)) && (
+                    {(isCurrent || !isDone) && (
                       <div className="text-[11.5px] text-text-4 mt-0.5 leading-snug">
                         {step.description}
                       </div>
@@ -245,7 +269,7 @@ export function OnboardingGate() {
                 </button>
               )
             })}
-          </div>
+          </nav>
           )}
 
           {/* Progress bar */}
@@ -254,7 +278,15 @@ export function OnboardingGate() {
               <span>Progress</span>
               <span className="font-mono text-text-3">{completed.size} / {STEPS.length}</span>
             </div>
-            <div className="h-1 bg-border-default rounded-full overflow-hidden">
+            <div
+              className="h-1 bg-border-default rounded-full overflow-hidden"
+              role="progressbar"
+              aria-label="Setup progress"
+              aria-valuemin={0}
+              aria-valuemax={STEPS.length}
+              aria-valuenow={completed.size}
+              aria-valuetext={`${completed.size} of ${STEPS.length} steps done`}
+            >
               <motion.div
                 className="h-full bg-accent rounded-full"
                 initial={{ width: 0 }}
@@ -283,15 +315,20 @@ export function OnboardingGate() {
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto">
+        {/* Stable gutter: a step that grows past the window (a long city
+            list, an error) must not slide the column sideways. */}
+        <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable]">
           <div className="max-w-[560px] mx-auto px-10 py-12">
             <AnimatePresence mode="wait">
               <motion.div
-                key={phase === 'wizard' ? activeStep : phase ?? 'loading'}
+                key={stepKey}
+                ref={stepRef}
+                tabIndex={-1}
+                className="outline-none"
                 initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.2 }}
+                animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: [0.25, 1, 0.5, 1] } }}
+                // Leaving is faster than arriving (§ 9).
+                exit={{ opacity: 0, transition: { duration: 0.12 } }}
               >
                 {phase === 'choose' && (
                   <StepChoice
@@ -326,6 +363,7 @@ export function OnboardingGate() {
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
+              role="status"
               className="absolute inset-0 flex items-center justify-center backdrop-blur-md z-50"
               style={{
                 background:
@@ -358,7 +396,9 @@ export function OnboardingGate() {
                     center={<StarpathLogo size={56} />}
                   />
                 </motion.div>
-                <h2 className="text-[28px] font-bold leading-tight mb-2 galaxy-text">
+                {/* galaxy-text no longer exists (see the wordmark above): the
+                    title was white on the white veil. */}
+                <h2 className="text-[28px] font-bold leading-tight mb-2 text-text-1">
                   You&apos;re all set
                 </h2>
                 <p className="text-body text-text-3">
@@ -370,5 +410,6 @@ export function OnboardingGate() {
         </AnimatePresence>
       </div>
     </div>
+    </MotionConfig>
   )
 }
