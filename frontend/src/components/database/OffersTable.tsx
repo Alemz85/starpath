@@ -51,11 +51,11 @@ const col = createColumnHelper<ScoreEntry>()
 //
 // `table-layout: fixed`: every column but Listing has a fixed width and Listing
 // takes the rest (never below LISTING_MIN_WIDTH). The fixed columns sum to
-// 592px, so with Listing at its floor the table fits the ~818px card of a
-// 1280px window (app sidebar and facet rail beside it) without scrolling;
+// 592px, so with Listing at its floor the table fits the ~810px card of a
+// 1280px window (app sidebar, facet rail and a scrollbar) without scrolling;
 // narrower windows scroll horizontally with the caret + Listing columns
 // pinned on the left.
-const LISTING_MIN_WIDTH = 220
+const LISTING_MIN_WIDTH = 212
 const CARET_WIDTH = 52
 const STATUS_WIDTH = 104
 const RIGHT_ALIGNED = new Set(['score', 'date'])

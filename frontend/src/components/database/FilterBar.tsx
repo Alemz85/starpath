@@ -142,7 +142,9 @@ export function FilterBar({ value, onChange, chips, onRemoveChip, onRemoveLastCh
   useEffect(() => onAppCommand('search', () => inputRef.current?.focus()), [])
 
   return (
-    <div className="relative w-full">
+    // min-w-0: however many chips there are, the box gives way, never the
+    // view options beside it.
+    <div className="relative flex-1 min-w-0">
       {/* The box: the applied filters as chips, then the text. Styled as an
           input (focus ring on the whole box); clicking anywhere focuses the
           text field. */}
