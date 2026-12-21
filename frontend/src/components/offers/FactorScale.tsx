@@ -19,11 +19,13 @@ interface FactorScaleProps {
   ariaLabel: string
   /** Dim the control (used while a draft has a blank label, etc.). */
   disabled?: boolean
+  /** What the factor means, read after the name by assistive tech. */
+  description?: string
 }
 
 const CELLS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
-export function FactorScale({ value, onChange, ariaLabel, disabled }: FactorScaleProps) {
+export function FactorScale({ value, onChange, ariaLabel, disabled, description }: FactorScaleProps) {
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (disabled) return
     if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
@@ -48,6 +50,8 @@ export function FactorScale({ value, onChange, ariaLabel, disabled }: FactorScal
       aria-valuemin={1}
       aria-valuemax={10}
       aria-valuenow={value}
+      aria-valuetext={`${value} of 10`}
+      aria-description={description}
       aria-disabled={disabled}
       tabIndex={disabled ? -1 : 0}
       onKeyDown={onKeyDown}
@@ -70,7 +74,6 @@ export function FactorScale({ value, onChange, ariaLabel, disabled }: FactorScal
             disabled={disabled}
             onClick={() => onChange(cell)}
             aria-hidden
-            title={`${cell}`}
             className={cn(
               'h-6 flex-1 min-w-0 rounded tabular-nums transition-colors duration-150 ease-quart',
               selected

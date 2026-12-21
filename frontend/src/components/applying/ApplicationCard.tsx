@@ -9,8 +9,8 @@ import { CompanyLogo } from '@/components/shared/CompanyLogo'
 import { FilesStrip } from '@/components/shared/FilesStrip'
 import { StatusDropdown } from '@/components/shared/ApplyAction'
 import { MatchEase } from '@/components/shared/MatchEase'
-import { Button, ScoreNumber, StatusChip, openOnControlClick, useContextMenu, type ContextMenuItemInput } from '@/components/ui'
-import { cn } from '@/lib/utils'
+import { Button, ScoreNumber, StatusChip, Tip, openOnControlClick, useContextMenu, type ContextMenuItemInput } from '@/components/ui'
+import { cn, formatAge, formatDay } from '@/lib/utils'
 import { parseScoreCell } from '@/lib/scoreBands'
 import { boardLabel, stagesFor, type RejectionInfo } from '@/lib/applyingBoard'
 import type { DateCue, DateCueKind } from '@/lib/listingDates'
@@ -37,14 +37,17 @@ function listingUrl(scoreHistory: ScoreEntry[], company: string, role: string): 
   return latest?.url && /^https?:\/\//i.test(latest.url) ? latest.url : null
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** "14 Sep", with the year only when it isn't this year. Kept as an alias of
+ *  `formatDay` (lib/utils) for older imports; new code calls that directly. */
+export const shortDate = (iso: string): string => formatDay(iso)
 
-/** "14 Sep", with the year only when it isn't this year ("14 Sep 2025"). */
-export function shortDate(iso: string): string {
-  const [y, m, d] = iso.split('-').map(Number)
-  if (!y || !m || !d) return iso
-  return y === new Date().getFullYear() ? `${d} ${MONTHS[m - 1]}` : `${d} ${MONTHS[m - 1]} ${y}`
-}
+// A control that shows only while the card is hovered or holds focus keeps its
+// slot (opacity, never display) and stays in the Tab order. `.btn:disabled`
+// sets its own opacity, which would pin a demo-disabled control on screen, so
+// the disabled state is hidden and revealed by the same rule.
+const REVEAL =
+  'opacity-0 disabled:opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 ' +
+  'group-hover:disabled:opacity-50 group-focus-within:disabled:opacity-50 transition-opacity duration-150'
 
 /**
  * One application as the Applying board shows it: logo, company and role,
@@ -98,11 +101,11 @@ export function ApplicationCard({
       'separator',
       ...moves.map(s => ({ label: `Move to ${boardLabel(s)}`, onSelect: () => onMove?.(s), disabled: !canWrite, title: writeTitle })),
       'separator',
-      !!onEditRejection && !!rejection && { label: 'Edit rejection', icon: Pencil, onSelect: onEditRejection, disabled: !canWrite, title: writeTitle },
+      !!onEditRejection && !!rejection && { label: 'Edit rejection…', icon: Pencil, onSelect: onEditRejection, disabled: !canWrite, title: writeTitle },
       !!onMove && app.status !== 'Evaluated' && app.status !== 'Rejected' && {
-        label: 'Mark rejected', icon: X, onSelect: () => onMove('Rejected'), disabled: !canWrite, title: writeTitle,
+        label: 'Mark rejected…', icon: X, onSelect: () => onMove('Rejected'), disabled: !canWrite, title: writeTitle,
       },
-      !!onRemove && { label: 'Remove from Applying', icon: X, tone: 'danger' as const, onSelect: onRemove, disabled: !canWrite, title: writeTitle },
+      !!onRemove && { label: 'Remove from Applying…', icon: X, tone: 'danger' as const, onSelect: onRemove, disabled: !canWrite, title: writeTitle },
     ]
   }
 
@@ -127,8 +130,9 @@ export function ApplicationCard({
         className,
       )}
     >
-      {/* Remove — top-right, fades in on hover. Confirms before marking the
-          row Discarded so the card can't disappear by accident. */}
+      {/* Remove — top-right, shown on hover or focus (Tab reaches it).
+          Confirms before marking the row Discarded so the card can't
+          disappear by accident. */}
       {onRemove && (
         <Button
           tone="ghost"
@@ -137,10 +141,10 @@ export function ApplicationCard({
           onClick={(e) => { e.stopPropagation(); onRemove() }}
           onPointerDown={(e) => e.stopPropagation()}
           disabled={!canWrite}
-          title={readOnlyTitle ?? 'Remove from Applying'}
-          aria-label="Remove from Applying"
-          icon={<X size={12} />}
-          className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-danger"
+          title={readOnlyTitle ?? `Remove ${app.company} from Applying…`}
+          aria-label={`Remove ${app.company} from Applying`}
+          icon={<X size={13} aria-hidden />}
+          className={cn('absolute top-1.5 right-1.5 hover:text-danger', REVEAL)}
         />
       )}
       <div className={cn('flex items-start gap-2', onRemove && 'pr-6')}>
@@ -153,17 +157,17 @@ export function ApplicationCard({
         </div>
       </div>
 
-      <div className="flex items-center justify-between mt-2 gap-2 min-h-5">
-        {score && 'match' in score
-          ? <MatchEase match={score.match} ease={score.ease} size="sm" decimals={1} />
-          : <ScoreNumber value={score && 'legacy' in score ? score.legacy : null} size="sm" />}
+      <div className="flex items-center justify-between mt-2 gap-2 min-h-5 min-w-0">
+        {score && 'legacy' in score
+          ? <ScoreNumber value={score.legacy} size="sm" />
+          : <MatchEase match={score?.match ?? null} ease={score?.ease ?? null} size="sm" decimals={1} className="min-w-0 overflow-hidden" />}
         {cue && <DateCueLabel cue={cue} emphasize={app.status === 'Evaluated'} />}
       </div>
 
       {rejection && (
         <div className="flex items-center gap-1 mt-1.5 min-w-0">
-          <p className="text-label text-text-3 truncate flex-1 min-w-0" title={rejection.date ? `Rejected on ${rejection.date}, ${rejection.label}` : `Rejected, date not recorded, ${rejection.label}`}>
-            {rejection.date ? shortDate(rejection.date) : 'No date'} · {rejection.label}
+          <p className="text-label text-text-3 truncate flex-1 min-w-0" title={rejection.date ? `Rejected on ${formatDay(rejection.date)} · ${rejection.label}` : `Rejected, date not recorded · ${rejection.label}`}>
+            {rejection.date ? formatDay(rejection.date) : 'No date'} · {rejection.label}
           </p>
           {onEditRejection && (
             <Button
@@ -173,9 +177,9 @@ export function ApplicationCard({
               onClick={(e) => { e.stopPropagation(); onEditRejection() }}
               onPointerDown={(e) => e.stopPropagation()}
               disabled={!canWrite}
-              title={readOnlyTitle ?? 'Edit the rejection date or stage'}
+              title={readOnlyTitle ?? 'Edit the rejection date or stage…'}
               aria-label="Edit the rejection date or stage"
-              icon={<Pencil size={12} />}
+              icon={<Pencil size={12} aria-hidden />}
               className="shrink-0"
             />
           )}
@@ -199,32 +203,37 @@ export function ApplicationCard({
         )}
         <span className="flex-1" />
         {referral && (
-          <span className="inline-flex items-center text-accent-text px-0.5" title={referral} aria-label={referral}>
-            <UserCheck size={13} aria-hidden />
-          </span>
+          <Tip label={referral}>
+            <span className="inline-flex items-center justify-center h-6 px-0.5 text-accent-text" role="img" aria-label={referral}>
+              <UserCheck size={13} aria-hidden />
+            </span>
+          </Tip>
         )}
         {noteCount > 0 && (
-          <span
-            className="inline-flex items-center gap-0.5 text-label text-text-3 tabular-nums px-0.5"
-            title={`${noteCount} note${noteCount === 1 ? '' : 's'} (Context tab of the report)`}
-            aria-label={`${noteCount} note${noteCount === 1 ? '' : 's'}`}
-          >
-            <MessageSquareText size={12} aria-hidden />
-            {noteCount}
-          </span>
+          <Tip label={`${noteCount} note${noteCount === 1 ? '' : 's'} in the report's Context tab`}>
+            <span
+              className="inline-flex items-center gap-0.5 h-6 px-0.5 text-label text-text-3 tabular-nums"
+              role="img"
+              aria-label={`${noteCount} note${noteCount === 1 ? '' : 's'}`}
+            >
+              <MessageSquareText size={12} aria-hidden />
+              {noteCount}
+            </span>
+          </Tip>
         )}
         <FilesStrip company={app.company} role={app.role} size="sm" />
         {onViewReport && (
+          // Drawn like the files beside it (a 24px tinted square: something
+          // there to open), so the trailing controls read as one row.
           <Button
-            tone="ghost"
+            tone="tinted"
             size="xs"
             iconOnly
             onClick={(e) => { e.stopPropagation(); onViewReport() }}
             onPointerDown={(e) => e.stopPropagation()}
             title="Open the report"
-            aria-label="Open the report"
-            icon={<ScrollText size={13} />}
-            className="-mr-1"
+            aria-label={`Open the report for ${app.company}`}
+            icon={<ScrollText size={12} aria-hidden />}
           />
         )}
       </div>
@@ -236,21 +245,25 @@ export function ApplicationCard({
 }
 
 // The card's one date: a small icon says which (closes / posted / first
-// scanned), the label says how far ("12d"), the tooltip says the rest. Only a
-// deadline within a week takes a colour, and only on a card not yet sent.
+// scanned), the label says how far in the app's one compact form
+// (`formatAge`: "3d", "8w", "3mo", "in 3d", no "ago"), the tooltip says the
+// rest. Only a deadline within a week takes a colour, and only on a card not
+// yet sent.
 function DateCueLabel({ cue, emphasize }: { cue: DateCue; emphasize: boolean }) {
   const Icon = CUE_ICON[cue.kind]
   return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1 text-label tabular-nums shrink-0',
-        cue.soon && emphasize ? 'text-warning-text' : 'text-text-3',
-      )}
-      title={cue.title}
-      aria-label={cue.title}
-    >
-      <Icon size={12} className="shrink-0" aria-hidden />
-      {cue.label}
-    </span>
+    <Tip label={cue.title}>
+      <span
+        className={cn(
+          'inline-flex items-center gap-1 text-label tabular-nums shrink-0 whitespace-nowrap',
+          cue.soon && emphasize ? 'text-warning-text' : 'text-text-3',
+        )}
+        role="img"
+        aria-label={cue.title}
+      >
+        <Icon size={12} className="shrink-0" aria-hidden />
+        {formatAge(`${cue.date}T00:00:00`)}
+      </span>
+    </Tip>
   )
 }

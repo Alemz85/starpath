@@ -49,6 +49,9 @@ export function OffersView() {
 
   const [drafts, setDrafts] = useState<OfferDraft[]>([])
   const [weights, setWeights] = useState<FactorScores>({ ...DEFAULT_WEIGHTS })
+  // The offer just added: its card takes focus (the menu that added it may
+  // have gone with the empty state).
+  const [focusId, setFocusId] = useState<string | null>(null)
 
   // The evaluated-role corpus, deduped + ranked, for the prefill picker.
   const roles = useMemo(() => pickableRoles(scoreHistory), [scoreHistory])
@@ -105,9 +108,15 @@ export function OffersView() {
   const addRole = (r: PickableRole) => {
     const entry = scoreByKey.get(r.key)
     if (!entry) return
-    setDrafts((ds) => [...ds, draftFromScoreEntry(entry)])
+    const d = draftFromScoreEntry(entry)
+    setDrafts((ds) => [...ds, d])
+    setFocusId(d.id)
   }
-  const addBlank = () => setDrafts((ds) => [...ds, blankDraft('')])
+  const addBlank = () => {
+    const d = blankDraft('')
+    setDrafts((ds) => [...ds, d])
+    setFocusId(d.id)
+  }
   const removeDraft = (id: string) => setDrafts((ds) => ds.filter((d) => d.id !== id))
   const setLabel = (id: string, label: string) =>
     setDrafts((ds) => ds.map((d) => (d.id === id ? { ...d, label } : d)))
@@ -126,18 +135,23 @@ export function OffersView() {
         meta={hasDrafts ? `${drafts.length} ${drafts.length === 1 ? 'offer' : 'offers'}` : undefined}
         actions={
           <>
+            {/* With no offers yet the empty state carries the one Add offer
+                (one primary per view); the header gains it once there is a
+                comparison to add to. */}
             {hasDrafts && (
-              <Button
-                tone="ghost"
-                size="sm"
-                icon={<RotateCcw size={12} aria-hidden />}
-                onClick={clearAll}
-                title="Clear all offers"
-              >
-                Clear
-              </Button>
+              <>
+                <Button
+                  tone="ghost"
+                  size="sm"
+                  icon={<RotateCcw size={12} aria-hidden />}
+                  onClick={clearAll}
+                  title="Remove every offer and start again"
+                >
+                  Clear all
+                </Button>
+                <AddOfferMenu roles={roles} usedKeys={usedKeys} onPickRole={addRole} onAddBlank={addBlank} />
+              </>
             )}
-            <AddOfferMenu roles={roles} usedKeys={usedKeys} onPickRole={addRole} onAddBlank={addBlank} />
           </>
         }
       />
@@ -145,28 +159,32 @@ export function OffersView() {
       <div className="flex-1 overflow-y-auto">
         {/* Getting-started state — no offers yet. */}
         {!hasDrafts ? (
-          <div className="h-full flex items-center justify-center p-8">
-            <div className="max-w-[560px] w-full text-center flex flex-col items-center gap-4">
-              <EmptyState
-                className="py-0"
-                title="Weigh two or more offers side by side"
-                hint={
-                  loaded && roles.length > 0
-                    ? 'Add an offer to start. Prefill from a role you already evaluated — its fit, growth, brand and comp scores carry over — or enter one by hand. Then set how much each factor matters to you and the ranking updates live.'
-                    : 'Add offers to compare them on the same six-factor model the evaluation engine uses — compensation, fit, growth, brand, location and risk — weighted by what you care about.'
-                }
-              />
-              <div className="flex items-center gap-2">
-                <AddOfferMenu roles={roles} usedKeys={usedKeys} onPickRole={addRole} onAddBlank={addBlank} />
-              </div>
-              <p className="text-label text-text-4 max-w-[48ch]">
-                The same weighted-ranking math as the backend <span className="font-mono">compare-offers</span> engine.
-                Nothing here is saved — it&apos;s a decision aid; the call is yours.
-              </p>
-            </div>
+          <div className="h-full flex flex-col items-center justify-center gap-3 p-8">
+            <EmptyState
+              className="py-0"
+              title="Weigh two or more offers side by side"
+              hint={
+                loaded && roles.length > 0
+                  ? 'Prefill an offer from a role you evaluated or enter one by hand, then set how much each factor matters and the ranking updates live.'
+                  : 'Enter offers by hand and compare them on compensation, fit, growth, brand, location and risk, weighted by what you care about.'
+              }
+              action={
+                <AddOfferMenu
+                  roles={roles}
+                  usedKeys={usedKeys}
+                  onPickRole={addRole}
+                  onAddBlank={addBlank}
+                  align="center"
+                  size="md"
+                />
+              }
+            />
+            <p className="text-label text-text-4 max-w-[44ch] text-center text-pretty">
+              Nothing here is saved: it&apos;s a decision aid, and the call is yours.
+            </p>
           </div>
         ) : (
-          <div className="p-5 flex flex-col gap-4 max-w-[1100px] mx-auto">
+          <div className="p-5 flex flex-col gap-4 max-w-column mx-auto w-full">
             {/* Result, or the "not ready yet" nudge. */}
             {result ? (
               <ComparisonResult result={result} />
@@ -193,6 +211,7 @@ export function OffersView() {
                     onScoreChange={(f, v) => setScore(d.id, f, v)}
                     onRemove={() => removeDraft(d.id)}
                     canRemove={drafts.length > MIN_OFFERS || !result}
+                    takeFocus={d.id === focusId}
                   />
                 )
               })}
@@ -212,8 +231,8 @@ function NotReadyHint({ reason }: { reason?: 'need-two' | 'blank-label' | 'dupli
         ? 'Two offers share a name — make each label unique.'
         : 'Add at least one more offer to compare.'
   return (
-    <div className="card border-dashed p-4 flex items-center gap-2.5 text-label text-text-3">
-      <Info size={14} className="text-text-4 shrink-0" aria-hidden />
+    <div className="card p-4 flex items-center gap-2.5 text-label text-text-3" role="status">
+      <Info size={14} className="text-text-3 shrink-0" aria-hidden />
       <p>{text}</p>
     </div>
   )

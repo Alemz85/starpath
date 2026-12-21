@@ -1,16 +1,15 @@
 'use client'
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useAppStore } from '@/store/app'
 import { useDataStore } from '@/store/data'
 import { useNavStore } from '@/store/nav'
-import {
-  Briefcase, ArrowRight,
-} from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { RunningInScanFooter } from '@/components/command-center/CommandCenter'
 import { ClosedApplicationsPanel } from './ClosedApplicationsPanel'
 import { ApplicationCard } from './ApplicationCard'
 import { CompanyLogo } from '@/components/shared/CompanyLogo'
+import { EmptyState } from '@/components/shared/EmptyState'
 import { ReportSlideOver } from '@/components/reports/ReportSlideOver'
 import { orphanScoreEntry } from '@/components/reports/ReportsView'
 import { Button, PageHeader, Stat, StatStrip } from '@/components/ui'
@@ -183,40 +182,35 @@ export function ApplyingView() {
       <div className="flex-1 flex flex-col min-h-0 p-5 gap-4 overflow-hidden">
         {/* Where the applications stand: Sent → Responded → Interviewing →
             Offers, with Rejected set apart. Counts only; nothing to act on. */}
-        {loaded ? (
-          <StatStrip className="shrink-0">
-            <Stat value={totalApplied}   label="Sent" />
-            <Stat value={totalResponded} label="Responded" />
-            <Stat
-              value={totalInterviewing}
-              label="Interviewing"
-              tone={totalInterviewing > 0 ? 'warning' : 'default'}
-            />
-            <Stat
-              value={totalOffers}
-              label="Offers"
-              tone={totalOffers > 0 ? 'success' : 'default'}
-            />
-            <Stat
-              value={totalRejected}
-              label="Rejected"
-              tone={totalRejected > 0 ? 'danger' : 'default'}
-            />
-          </StatStrip>
-        ) : (
-          <div className="shrink-0 flex divide-x divide-border-default" aria-hidden="true">
-            {[0, 1, 2, 3, 4].map(i => (
-              <div key={i} className="space-y-2 px-5 first:pl-0">
-                <div className="h-[22px] w-10 shimmer rounded" />
-                <div className="h-3.5 w-20 shimmer rounded" />
-              </div>
-            ))}
-          </div>
-        )}
+        {/* While loading, the same strip holds a shimmer where each figure
+            goes, so nothing moves when the counts arrive. */}
+        <StatStrip className="shrink-0">
+          <Stat value={loaded ? totalApplied : <FigureSkeleton />}   label="Sent" />
+          <Stat value={loaded ? totalResponded : <FigureSkeleton />} label="Responded" />
+          <Stat
+            value={loaded ? totalInterviewing : <FigureSkeleton />}
+            label="Interviewing"
+            tone={totalInterviewing > 0 ? 'warning' : 'default'}
+          />
+          <Stat
+            value={loaded ? totalOffers : <FigureSkeleton />}
+            label="Offers"
+            tone={totalOffers > 0 ? 'success' : 'default'}
+          />
+          <Stat
+            value={loaded ? totalRejected : <FigureSkeleton />}
+            label="Rejected"
+            tone={totalRejected > 0 ? 'danger' : 'default'}
+          />
+        </StatStrip>
 
         {/* Kanban — fills the remaining space; columns share the width and
-            scroll internally, the board scrolls sideways only when narrow. */}
-        <div className="flex-1 min-h-[260px] overflow-x-auto -mx-1 px-1">
+            scroll internally. Below six 220px columns the board scrolls
+            sideways: the scroll area then runs out to the window edges (the
+            negative margin cancels the page padding), so a column slides
+            under the edge instead of being clipped inside the page, and the
+            scrollbar sits in its own 8px gutter under the wells. */}
+        <div className="flex-1 min-h-[260px] overflow-x-auto overflow-y-hidden -mx-5 px-5 pb-2 -mb-2 scroll-px-5">
           {loaded && boardCount === 0 ? (
             <EmptyBoard onBrowse={() => navigate('database')} />
           ) : (
@@ -225,6 +219,7 @@ export function ApplyingView() {
                 <KanbanColumn
                   key={status}
                   status={status}
+                  loading={!loaded}
                   items={grouped[status] ?? []}
                   dragging={dragging}
                   onDragStart={(app) => setDragging({ company: app.company, role: app.role, from: status })}
@@ -290,6 +285,55 @@ export function ApplyingView() {
   )
 }
 
+// ─── Dialog focus ───────────────────────────────────────────────────────────
+// The board's two dialogs follow § 7a Focus: focus moves in on open (to the
+// element given, else the first field), Tab stays inside, Escape closes, and
+// focus goes back to whatever opened the dialog when it closes.
+
+const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+
+function useDialogFocus(
+  panel: RefObject<HTMLElement | null>,
+  onEscape: () => void,
+  initial?: RefObject<HTMLElement | null>,
+) {
+  const escape = useRef(onEscape)
+  escape.current = onEscape
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null
+    const first = initial?.current ?? panel.current?.querySelector<HTMLElement>(FOCUSABLE)
+    first?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        escape.current()
+        return
+      }
+      if (e.key !== 'Tab' || !panel.current) return
+      const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
+      if (items.length === 0) return
+      const head = items[0]
+      const tail = items[items.length - 1]
+      const active = document.activeElement
+      if (e.shiftKey && (active === head || !panel.current.contains(active))) {
+        e.preventDefault()
+        tail.focus()
+      } else if (!e.shiftKey && (active === tail || !panel.current.contains(active))) {
+        e.preventDefault()
+        head.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('keydown', onKey, true)
+      if (opener && opener.isConnected) opener.focus()
+    }
+    // Runs once per dialog: the refs are stable and onEscape is read live.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+}
+
 // ─── Rejection dialog ───────────────────────────────────────────────────────
 // Asks only for the date (today by default, past dates allowed). The stage is
 // inferred from the status it was rejected from and shown; one-click chips
@@ -305,6 +349,8 @@ function RejectionDialog({ draft, onSave, onClose }: {
   const [stage, setStage] = useState(draft.stage)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const panel = useRef<HTMLFormElement>(null)
+  useDialogFocus(panel, onClose)
   const today = todayIso()
   const options = useMemo(() => {
     const list = rejectionStageOptions(draft.from)
@@ -324,44 +370,30 @@ function RejectionDialog({ draft, onSave, onClose }: {
     else onClose()
   }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const inferred = draft.from
-    ? `${inferredRejectionLabel(draft.from)} (from ${draft.from})`
+    ? `${inferredRejectionLabel(draft.from)} (from ${boardLabel(draft.from as AppStatus)})`
     : inferredRejectionLabel('')
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/[0.32]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/[0.32] animate-fade-in"
       onClick={onClose}
-      style={{ animation: 'chip-appear 160ms ease both' }}
     >
       <form
+        ref={panel}
         role="dialog"
         aria-modal="true"
         aria-labelledby="rejection-title"
         onClick={e => e.stopPropagation()}
         onSubmit={e => { e.preventDefault(); void save() }}
-        className="w-[420px] rounded-xl bg-bg-base border border-border-default shadow-lift overflow-hidden"
+        className="w-[420px] rounded-xl bg-bg-base border border-border-default shadow-lift overflow-hidden animate-dialog-in"
       >
         <div className="px-5 pt-5 pb-4 space-y-4">
-          <div className="flex items-start gap-3">
-            <CompanyLogo company={draft.app.company} size={32} className="shrink-0" />
-            <div className="min-w-0 flex-1">
-              <h3 id="rejection-title" className="text-title text-text-1">
-                {draft.mode === 'move' ? 'Mark as rejected' : 'Edit rejection'}
-              </h3>
-              <p className="text-label text-text-3 mt-1 truncate">
-                <span className="font-medium text-text-2">{draft.app.company}</span> — {draft.app.role}
-              </p>
-            </div>
-          </div>
+          <DialogIdentity
+            id="rejection-title"
+            app={draft.app}
+            title={draft.mode === 'move' ? 'Mark as rejected' : 'Edit rejection'}
+          />
 
           <label className="block">
             <span className="label block">Date</span>
@@ -370,12 +402,15 @@ function RejectionDialog({ draft, onSave, onClose }: {
               value={date}
               max={today}
               required
-              autoFocus
               onChange={e => setDate(e.target.value)}
+              aria-invalid={!dateOk && date !== ''}
+              aria-describedby={!dateOk && date !== '' ? 'rejection-date-error' : undefined}
               className="input mt-1 w-44"
             />
             {!dateOk && date !== '' && (
-              <span className="block text-label text-danger mt-1">The date can't be in the future.</span>
+              <span id="rejection-date-error" className="block text-label text-danger mt-1">
+                Pick today or an earlier day.
+              </span>
             )}
           </label>
 
@@ -398,12 +433,12 @@ function RejectionDialog({ draft, onSave, onClose }: {
                 </button>
               ))}
             </div>
-            <p className="text-micro text-text-4 mt-2">
+            <p className="text-micro text-text-4 mt-2 text-pretty">
               Optional. With none picked, the stage is the one it was rejected from.
             </p>
           </div>
 
-          {error && <p className="text-label text-danger">{error}</p>}
+          {error && <p className="text-label text-danger" role="alert">{error}</p>}
         </div>
         <div className="px-5 py-3 flex items-center justify-end gap-2 border-t border-border-default">
           <Button tone="secondary" size="sm" onClick={onClose}>Cancel</Button>
@@ -413,6 +448,7 @@ function RejectionDialog({ draft, onSave, onClose }: {
             type="submit"
             loading={saving}
             disabled={!dateOk || unchanged}
+            title={unchanged ? 'Nothing changed yet' : undefined}
           >
             {draft.mode === 'move' ? 'Mark rejected' : 'Save'}
           </Button>
@@ -422,7 +458,25 @@ function RejectionDialog({ draft, onSave, onClose }: {
   )
 }
 
+// The logo, title and "Company — role" line both dialogs open with. The
+// company and role truncate on one line with the full text on hover.
+function DialogIdentity({ id, app, title }: { id: string; app: ApplicationEntry; title: string }) {
+  return (
+    <div className="flex items-start gap-3">
+      <CompanyLogo company={app.company} size={32} className="shrink-0" />
+      <div className="min-w-0 flex-1">
+        <h3 id={id} className="text-title text-text-1 text-balance">{title}</h3>
+        <p className="text-label text-text-3 mt-1 truncate" title={`${app.company} — ${app.role}`}>
+          <span className="font-medium text-text-2">{app.company}</span> — {app.role}
+        </p>
+      </div>
+    </div>
+  )
+}
+
 // ─── Discard confirm modal ──────────────────────────────────────────────────
+// A destructive confirmation: focus starts on Cancel, so Enter or Escape on
+// open never removes anything; Remove is one Tab away.
 
 function DiscardConfirmModal({ app, notSent, onConfirm, onCancel }: {
   app: ApplicationEntry
@@ -431,48 +485,33 @@ function DiscardConfirmModal({ app, notSent, onConfirm, onCancel }: {
   onConfirm: () => void
   onCancel: () => void
 }) {
-  // Esc cancels; Enter confirms — keyboard parity with the system dialog
-  // we replaced. Click outside to dismiss.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel()
-      if (e.key === 'Enter')  onConfirm()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onConfirm, onCancel])
+  const panel = useRef<HTMLDivElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  useDialogFocus(panel, onCancel, cancel)
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/[0.32]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/[0.32] animate-fade-in"
       onClick={onCancel}
-      style={{ animation: 'chip-appear 160ms ease both' }}
     >
       <div
+        ref={panel}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="discard-title"
+        aria-describedby="discard-desc"
         onClick={e => e.stopPropagation()}
-        className="w-[380px] rounded-xl bg-bg-base border border-border-default shadow-lift overflow-hidden"
+        className="w-[400px] rounded-xl bg-bg-base border border-border-default shadow-lift overflow-hidden animate-dialog-in"
       >
         <div className="px-5 pt-5 pb-4">
-          <div className="flex items-start gap-3">
-            <CompanyLogo company={app.company} size={32} className="shrink-0" />
-            <div className="min-w-0 flex-1">
-              <h3 className="text-title text-text-1">Remove from Applying?</h3>
-              <p className="text-label text-text-3 mt-1">
-                <span className="font-medium text-text-2">{app.company}</span> — {app.role}
-              </p>
-            </div>
-          </div>
-          {notSent && (
-            <p className="text-label text-text-2 mt-3">
-              This one was never sent, so it can't be rejected. Remove it instead?
-            </p>
-          )}
-          <p className="text-label text-text-3 mt-3">
-            We'll mark this row Discarded in <code className="font-mono text-micro text-text-2 bg-bg-elevated px-1 py-0.5 rounded-sm">data/applications.md</code> and hide it from the kanban. The row stays in the file for audit — you can flip the status back any time.
+          <DialogIdentity id="discard-title" app={app} title="Remove from Applying?" />
+          <p id="discard-desc" className="text-label text-text-3 mt-3 text-pretty">
+            {notSent && <>It was never sent, so it can&apos;t be rejected. </>}
+            It&apos;s marked Discarded and leaves the board. Nothing is deleted, so you can bring it back any time.
           </p>
         </div>
         <div className="px-5 py-3 flex items-center justify-end gap-2 border-t border-border-default">
-          <Button tone="secondary" size="sm" onClick={onCancel}>
+          <Button ref={cancel} tone="secondary" size="sm" onClick={onCancel}>
             Cancel
           </Button>
           <Button tone="danger" size="sm" onClick={onConfirm}>
@@ -487,27 +526,20 @@ function DiscardConfirmModal({ app, notSent, onConfirm, onCancel }: {
 // ─── Empty board ─────────────────────────────────────────────────────────────
 
 // Shown when no application sits on the board. Replaces the row of empty
-// columns (which reads as broken) with a short account of how rows get here:
-// the Apply action on Database rows and report slide-overs.
+// columns (which reads as broken) with how rows get here: the Apply action on
+// Database rows and report sheets.
 function EmptyBoard({ onBrowse }: { onBrowse: () => void }) {
   return (
     <div className="h-full flex items-center justify-center">
-      <div className="max-w-sm text-center px-6">
-        <Briefcase size={40} strokeWidth={1.5} className="mx-auto mb-3 text-text-4" aria-hidden />
-        <h3 className="text-section text-text-1">No applications yet</h3>
-        <p className="text-label text-text-3 mt-1.5">
-          When you Apply to a listing from the Database or a report, it lands here. Set its
-          stage on the card as it moves, from Evaluated to Offer or Rejected.
-        </p>
-        <Button
-          tone="primary"
-          onClick={onBrowse}
-          trailing={<ArrowRight size={14} />}
-          className="mt-4"
-        >
-          Browse the Database
-        </Button>
-      </div>
+      <EmptyState
+        title="No applications yet"
+        hint="Apply to a listing from the Database or a report and it lands here, ready to move from To apply to Offer."
+        action={
+          <Button tone="primary" onClick={onBrowse} trailing={<ArrowRight size={14} aria-hidden />}>
+            Browse the Database
+          </Button>
+        }
+      />
     </div>
   )
 }
@@ -517,6 +549,8 @@ function EmptyBoard({ onBrowse }: { onBrowse: () => void }) {
 interface ColumnProps {
   status: AppStatus
   items: ApplicationEntry[]
+  /** The data hasn't arrived: hold a card's place with a shimmer. */
+  loading?: boolean
   dragging: { company: string; role: string; from: AppStatus } | null
   onDragStart: (a: ApplicationEntry) => void
   onDragEnd: () => void
@@ -524,20 +558,25 @@ interface ColumnProps {
   renderCard: (a: ApplicationEntry, isDragging: boolean) => ReactNode
 }
 
-function KanbanColumn({ status, items, dragging, onDropOnColumn, renderCard }: ColumnProps) {
+function KanbanColumn({ status, items, loading, dragging, onDropOnColumn, renderCard }: ColumnProps) {
   const [hover, setHover] = useState(false)
   // Drop is meaningful only when something's being dragged AND it isn't
   // already in this column.
   const isDropTarget = dragging != null && dragging.from !== status
+  const over = isDropTarget && hover
   return (
-    <div
+    <section
       onDragOver={(e) => {
         if (!dragging) return
         e.preventDefault()
         e.dataTransfer.dropEffect = 'move'
         if (!hover) setHover(true)
       }}
-      onDragLeave={() => setHover(false)}
+      onDragLeave={(e) => {
+        // Leaving for a child (a card) is not leaving the column.
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+        setHover(false)
+      }}
       onDrop={(e) => {
         e.preventDefault()
         setHover(false)
@@ -546,21 +585,28 @@ function KanbanColumn({ status, items, dragging, onDropOnColumn, renderCard }: C
       aria-label={`${boardLabel(status)}: ${items.length}`}
       className={cn(
         'rounded-lg bg-bg-panel/50 border border-border-default/60 flex flex-col flex-1 min-w-[220px] overflow-hidden h-full transition-colors duration-150',
-        isDropTarget && hover && 'border-accent/60 bg-accent/[0.04]',
+        over && 'border-accent/60 bg-accent/[0.04]',
       )}
     >
-      <div className="flex items-center gap-2 px-3 h-9 border-b border-border-default/60 shrink-0">
+      <header className="flex items-center gap-2 px-3 h-9 border-b border-border-default/60 shrink-0">
         <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', STATUS_FILL[status])} aria-hidden />
-        <span className="text-label font-medium text-text-2">{boardLabel(status)}</span>
-        <span className="text-label text-text-4 tabular-nums">{items.length}</span>
-      </div>
+        <h2 className="text-label font-medium text-text-2 truncate">{boardLabel(status)}</h2>
+        {!loading && <span className="text-label text-text-4 tabular-nums">{items.length}</span>}
+      </header>
       <div className="flex-1 overflow-y-auto p-2 space-y-2">
-        {items.length === 0 ? (
+        {loading ? (
+          <CardSkeleton />
+        ) : items.length === 0 ? (
+          // A plain well says it is empty in one quiet line; the line's box
+          // turns into the drop zone while a card is dragged over, at the
+          // same size, so nothing moves.
           <div className={cn(
             'rounded border border-dashed py-5 text-center transition-colors duration-150',
-            isDropTarget && hover ? 'border-accent/40 bg-accent/[0.05]' : 'border-border-default',
+            over ? 'border-accent/40 bg-accent/[0.05]' : 'border-transparent',
           )}>
-            <p className="text-label text-text-4">{isDropTarget && hover ? 'Drop here' : 'Empty'}</p>
+            <p className={cn('text-label', over ? 'text-accent-text' : 'text-text-4')}>
+              {over ? 'Drop here' : 'Nothing here'}
+            </p>
           </div>
         ) : (
           items.map(app => renderCard(
@@ -569,6 +615,29 @@ function KanbanColumn({ status, items, dragging, onDropOnColumn, renderCard }: C
           ))
         )}
       </div>
+    </section>
+  )
+}
+
+// A card's place while the board loads: logo, two lines, the score row and
+// the footer, at the real card's height.
+function CardSkeleton() {
+  return (
+    <div className="card p-2.5" aria-hidden>
+      <div className="flex items-start gap-2">
+        <div className="w-6 h-6 rounded-full shimmer shrink-0 mt-0.5" />
+        <div className="flex-1 space-y-1.5 pt-0.5">
+          <div className="h-3.5 w-2/3 rounded shimmer" />
+          <div className="h-3 w-1/2 rounded shimmer" />
+        </div>
+      </div>
+      <div className="h-3.5 w-3/5 rounded shimmer mt-3" />
+      <div className="h-6 w-full rounded shimmer mt-2.5" />
     </div>
   )
+}
+
+/** A figure's place in the stat strip while the counts load. */
+function FigureSkeleton() {
+  return <span className="inline-block align-middle h-6 w-8 rounded shimmer" aria-label="Loading" />
 }
