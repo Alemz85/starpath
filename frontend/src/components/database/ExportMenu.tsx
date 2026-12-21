@@ -17,17 +17,40 @@ export function ExportMenu({ rows }: { rows: ScoreEntry[] }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const disabled = rows.length === 0
+  // Opened from the keyboard (or the menu bar), focus lands on the first item;
+  // a mouse open leaves it where it is.
+  const [focusOnOpen, setFocusOnOpen] = useState(false)
 
   // File › Export Database… (⇧⌘E) in the menu bar.
-  useEffect(() => onAppCommand('export', () => { if (!disabled) setOpen(true) }), [disabled])
+  useEffect(() => onAppCommand('export', () => { if (!disabled) { setFocusOnOpen(true); setOpen(true) } }), [disabled])
+
+  useEffect(() => {
+    if (open && focusOnOpen) menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+  }, [open, focusOnOpen])
+
+  const close = (restoreFocus: boolean) => {
+    setOpen(false)
+    setFocusOnOpen(false)
+    if (restoreFocus) buttonRef.current?.focus()
+  }
 
   useEffect(() => {
     if (!open) return
     const onDocMouseDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+      if (ref.current && !ref.current.contains(e.target as Node)) close(false)
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { close(true); return }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
+      if (items.length === 0) return
+      e.preventDefault()
+      const at = items.indexOf(document.activeElement as HTMLElement)
+      items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
+    }
     // Defer the click listener a tick so the opening click doesn't also
     // close the menu (same trick as RowActionPopover).
     const t = window.setTimeout(() => document.addEventListener('mousedown', onDocMouseDown), 0)
@@ -47,27 +70,29 @@ export function ExportMenu({ rows }: { rows: ScoreEntry[] }) {
     } catch {
       // Clipboard blocked (rare in Electron) — fail quietly; Download still works.
     }
-    setOpen(false)
+    close(true)
   }
 
   const handleDownload = () => {
     downloadText(exportFilename('csv'), serializeRows(rows, 'csv'), 'text/csv')
-    setOpen(false)
+    close(true)
   }
 
   return (
-    <div
-      ref={ref}
-      className="titlebar-no-drag relative"
-      // A disabled <button> swallows hover, so the reason lives on the wrapper.
-      title={disabled ? 'No rows to export' : undefined}
-    >
+    <div ref={ref} className="titlebar-no-drag relative">
       <Button
+        ref={buttonRef}
         tone="ghost"
         size="sm"
-        onClick={() => { if (!disabled) setOpen(o => !o) }}
+        onClick={(e) => {
+          if (disabled) return
+          if (open) { close(false); return }
+          // detail 0 = Enter or Space, not a pointer.
+          setFocusOnOpen(e.detail === 0)
+          setOpen(true)
+        }}
         disabled={disabled}
-        title={disabled ? 'No rows to export' : 'Export the filtered table'}
+        title={disabled ? 'No rows to export: the filters match nothing' : open ? undefined : 'Export the filtered table'}
         aria-haspopup="menu"
         aria-expanded={open}
         icon={copied ? <Check size={13} className="text-success" aria-hidden /> : <Download size={13} aria-hidden />}
@@ -79,14 +104,20 @@ export function ExportMenu({ rows }: { rows: ScoreEntry[] }) {
           />
         }
       >
-        {copied ? 'Copied' : 'Export'}
+        {/* "Copied" replaces the label in place; both are laid in one grid
+            cell so the button keeps the wider width and never shifts. */}
+        <span className="inline-grid">
+          <span className={clsx('col-start-1 row-start-1', copied && 'invisible')} aria-hidden={copied}>Export</span>
+          <span className={clsx('col-start-1 row-start-1', !copied && 'invisible')} aria-hidden={!copied}>Copied</span>
+        </span>
       </Button>
 
       {open && (
         <div
+          ref={menuRef}
           role="menu"
-          className="absolute right-0 top-full mt-1 w-60 rounded-lg border border-border-default bg-bg-base shadow-menu p-1 z-50"
-          style={{ animation: 'chip-appear 160ms ease both' }}
+          aria-label="Export"
+          className="absolute right-0 top-full mt-1 w-64 rounded-xl border border-border-default bg-bg-base shadow-menu p-1 z-50 animate-pop-in origin-top-right"
         >
           <div className="label px-2 pt-1.5 pb-2">
             Export {rows.length} {rows.length === 1 ? 'row' : 'rows'}
@@ -122,9 +153,9 @@ function MenuItem({
       type="button"
       role="menuitem"
       onClick={onClick}
-      className="group w-full flex items-center gap-2.5 px-2 py-1.5 rounded text-left text-text-2 hover:bg-bg-elevated hover:text-text-1 transition-colors duration-150"
+      className="group w-full flex items-center gap-2.5 px-2 py-1.5 rounded text-left text-text-2 hover:bg-bg-elevated hover:text-text-1 focus-visible:outline-none focus-visible:bg-bg-elevated focus-visible:text-text-1 transition-colors duration-150"
     >
-      <Icon size={14} className="shrink-0 text-text-3 group-hover:text-text-2" aria-hidden />
+      <Icon size={14} className="shrink-0 text-text-3 group-hover:text-text-2 group-focus-visible:text-text-2" aria-hidden />
       <span className="flex-1 min-w-0">
         <span className="block text-body truncate">{label}</span>
         {hint && <span className="block text-label text-text-4 truncate">{hint}</span>}

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, KeyboardEvent } from 'react'
 import { Search, X } from 'lucide-react'
 import { clsx } from 'clsx'
+import { Tip } from '@/components/ui'
 import { onAppCommand } from '@/lib/appCommands'
 import { splitTrailingToken, type FilterChip } from '@/lib/filterChips'
 
@@ -13,9 +14,9 @@ const TOKEN_SUGGESTIONS = [
   { token: 'tier:',      hint: 'T1, T2, T3, T4' },
   { token: 'archetype:', hint: 'filter by role archetype' },
   { token: 'location:',  hint: 'filter by city/country' },
-  { token: 'type:',      hint: 'full-time, contract...' },
-  { token: 'min-match:',  hint: 'minimum Match (1-10)' },
-  { token: 'min-ease:',  hint: 'minimum Ease (1-10)' },
+  { token: 'type:',      hint: 'full-time, contract…' },
+  { token: 'min-match:', hint: 'minimum Match (1–10)' },
+  { token: 'min-ease:',  hint: 'minimum Ease (1–10)' },
 ]
 
 interface FilterBarProps {
@@ -38,6 +39,14 @@ export function FilterBar({ value, onChange, chips, onRemoveChip, onRemoveLastCh
   const [activeIdx, setActiveIdx] = useState(-1)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const chipsRef = useRef<HTMLDivElement>(null)
+
+  // The newest chip is the one just added: keep it in view when the strip
+  // is longer than the box.
+  useEffect(() => {
+    const el = chipsRef.current
+    if (el) el.scrollLeft = el.scrollWidth
+  }, [chips.length])
 
   const isEmpty = value.trim() === ''
   const showSuggestions = focused && isEmpty
@@ -146,7 +155,7 @@ export function FilterBar({ value, onChange, chips, onRemoveChip, onRemoveLastCh
         )}
       >
         {chips.length > 0 && (
-          <div className="flex items-center gap-1 min-w-0 shrink overflow-x-auto no-scrollbar" role="list" aria-label="Applied filters">
+          <div ref={chipsRef} className="flex items-center gap-1 min-w-0 shrink overflow-x-auto no-scrollbar" role="list" aria-label="Applied filters">
             {chips.map(chip => (
               <span key={chip.id} role="listitem" className="chip chip-accent shrink-0 max-w-[220px] pr-0.5">
                 <span className="truncate" title={chip.label}>{chip.label}</span>
@@ -191,17 +200,19 @@ export function FilterBar({ value, onChange, chips, onRemoveChip, onRemoveLastCh
       />
       <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center">
         {hasAnything && (
-          <button
-            type="button"
-            onMouseDown={e => { e.preventDefault(); onClearAll() }}
-            className="inline-flex items-center justify-center w-5 h-5 rounded text-text-4 hover:text-text-2 hover:bg-bg-elevated transition-colors duration-150"
-            aria-label="Clear search and filters"
-            title="Clear search and filters"
-          >
-            <X size={13} aria-hidden />
-          </button>
+          <Tip label="Clear search and filters">
+            <button
+              type="button"
+              onMouseDown={e => { e.preventDefault(); onClearAll() }}
+              onClick={e => { if (e.detail === 0) { onClearAll(); inputRef.current?.focus() } }}
+              className="inline-flex items-center justify-center w-6 h-6 rounded text-text-4 hover:text-text-2 hover:bg-bg-elevated transition-colors duration-150"
+              aria-label="Clear search and filters"
+            >
+              <X size={13} aria-hidden />
+            </button>
+          </Tip>
         )}
-        {!hasAnything && <kbd className="kbd pointer-events-none">/</kbd>}
+        {!hasAnything && !focused && <kbd className="kbd pointer-events-none mr-1" aria-hidden>/</kbd>}
       </div>
 
       {showSuggestions && (
@@ -209,11 +220,11 @@ export function FilterBar({ value, onChange, chips, onRemoveChip, onRemoveLastCh
           ref={listRef}
           role="listbox"
           aria-label="Token filter suggestions"
-          className="absolute top-full left-0 right-0 mt-1 bg-bg-base border border-border-default rounded-lg shadow-menu z-20 p-1"
+          className="absolute top-full left-0 mt-1 w-[440px] max-w-full bg-bg-base border border-border-default rounded-xl shadow-menu z-40 p-1 animate-pop-in origin-top-left"
         >
           <div className="flex items-center justify-between gap-3 px-2 pt-1.5 pb-2">
             <span className="label">Token filters</span>
-            <span className="text-label text-text-4">↑↓ to navigate · Enter to insert</span>
+            <span className="text-label text-text-4">↑↓ to move · Enter to insert</span>
           </div>
           {TOKEN_SUGGESTIONS.map(({ token, hint }, idx) => {
             const isActive = idx === activeIdx

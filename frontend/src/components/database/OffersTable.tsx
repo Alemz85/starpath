@@ -9,7 +9,7 @@ import {
   createColumnHelper,
   type SortingState,
 } from '@tanstack/react-table'
-import { ArrowUpDown, ArrowUp, ArrowDown, Search, ExternalLink, ChevronRight, FileText, TrendingUp, Sparkles, GraduationCap, EyeOff, Eye, Trash2 } from 'lucide-react'
+import { ArrowUpDown, ArrowUp, ArrowDown, ExternalLink, ChevronRight, FileText, TrendingUp, Sparkles, GraduationCap, EyeOff, Eye, Trash2 } from 'lucide-react'
 import { spawnPerListing } from '@/components/shared/RowActionPopover'
 // clsx, not cn(): twMerge reads the custom `text-label` / `text-body` sizes as
 // colours and would silently drop them next to a `text-text-*` class.
@@ -17,8 +17,9 @@ import { clsx } from 'clsx'
 import type { ScoreEntry, AppStatus } from '@/types'
 import { ENGAGED_STATUSES } from '@/types'
 import { CompanyLink } from '@/components/shared/CompanyLink'
-import { Button, Chip, ScoreBar, ScoreNumber, StatusChip, openOnControlClick, useContextMenu, type ChipTone, type ContextMenuItemInput } from '@/components/ui'
+import { Button, Chip, ScoreBar, ScoreNumber, StatusChip, Tip, openOnControlClick, useContextMenu, type ChipTone, type ContextMenuItemInput } from '@/components/ui'
 import { formatLocation, variantLabel } from '@/lib/entityId'
+import { formatAge, formatDay } from '@/lib/utils'
 import { livenessKey } from '@/lib/scanHistory'
 import { useDataStore } from '@/store/data'
 import { useWriteGate } from '@/store/dataRoot'
@@ -50,16 +51,17 @@ const col = createColumnHelper<ScoreEntry>()
 //
 // `table-layout: fixed`: every column but Listing has a fixed width and Listing
 // takes the rest (never below LISTING_MIN_WIDTH). The fixed columns sum to
-// 564px, so the table fits a ~850px container (a 1280px window with the app
-// sidebar and the facet rail) without scrolling; narrower windows scroll
-// horizontally with the caret + Listing columns pinned on the left.
-const LISTING_MIN_WIDTH = 280
+// 592px, so with Listing at its floor the table fits the ~818px card of a
+// 1280px window (app sidebar and facet rail beside it) without scrolling;
+// narrower windows scroll horizontally with the caret + Listing columns
+// pinned on the left.
+const LISTING_MIN_WIDTH = 220
 const CARET_WIDTH = 52
 const STATUS_WIDTH = 104
 const RIGHT_ALIGNED = new Set(['score', 'date'])
 
 // Per-column cell padding. Listing hugs the caret; the action icons need the
-// full 56px for two 24px buttons; Status keeps 24px of air before the scores
+// full 60px for two 24px buttons 4px apart; Status keeps 24px of air before the scores
 // so the chip and the numbers never read as one cluster.
 const CELL_PAD: Record<string, string> = {
   breakdown: 'pl-3 pr-0.5',
@@ -140,21 +142,6 @@ function ScoreCell({ entry }: { entry: ScoreEntry }) {
   )
 }
 
-// ─── Relative date ──────────────────────────────────────────────────────────
-
-function relativeTime(dateStr: string): string {
-  if (!dateStr) return '—'
-  const d = new Date(dateStr)
-  if (Number.isNaN(d.getTime())) return dateStr
-  const days = Math.floor((Date.now() - d.getTime()) / 86_400_000)
-  if (days < 0) return 'soon'
-  if (days === 0) return 'today'
-  if (days < 7) return `${days}d`
-  if (days < 30) return `${Math.floor(days / 7)}w`
-  if (days < 365) return `${Math.floor(days / 30)}mo`
-  return `${Math.floor(days / 365)}y`
-}
-
 // ─── Inline row breakdown ───────────────────────────────────────────────────
 //
 // Click the chevron on a row → that row expands inline, revealing the v2
@@ -168,10 +155,11 @@ const BREAKDOWN_GROUPS: Array<{ title: 'Match' | 'Ease'; keys: readonly V2DimKey
 ]
 
 function BreakdownRow({
-  entry, colSpan, onSelectSibling,
+  entry, colSpan, onSelectSibling, isLast,
 }: {
   entry: ScoreEntry
   colSpan: number
+  isLast: boolean
   onSelectSibling: (sibling: ScoreEntry, evt: React.MouseEvent) => void
 }) {
   // Parent representation: dim bars for the parent (this row) + a
@@ -207,7 +195,10 @@ function BreakdownRow({
     <tr>
       <td
         colSpan={colSpan}
-        className="bg-bg-base bg-gradient-to-r from-bg-elevated/60 to-bg-elevated/60 border-b border-border-default/70 py-3 pr-6"
+        className={clsx(
+          'bg-bg-base bg-gradient-to-r from-bg-elevated/60 to-bg-elevated/60 pt-1 pb-4 pr-6',
+          !isLast && 'border-b border-border-default/50',
+        )}
       >
         {/* Pinned with the Listing column so the breakdown stays in view
             when a narrow window scrolls the table sideways. Indent lines the
@@ -426,8 +417,9 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
 
   // Secondary click on a row: the row popover's actions, reachable without
   // opening it. Items the row can't use are left out (no report → no "View
-  // full report"); the demo's read-only gate disables the one write and says
-  // why. Tailor CV / Prep application run the popover's own spawn helper.
+  // full report"); the demo's read-only gate disables every write or run and
+  // says why, as the popover does. Tailor CV / Prep application run the
+  // popover's own spawn helper.
   const menu = useContextMenu()
   const { canWrite, readOnlyTitle } = useWriteGate()
   const rowMenuItems = (entry: ScoreEntry): ContextMenuItemInput[] => {
@@ -436,8 +428,20 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
       hasReport(entry) && { label: 'View full report', icon: FileText, onSelect: () => onOpenReport(entry) },
       url != null && { label: 'Open listing', icon: ExternalLink, onSelect: () => ipc.openExternal(url) },
       'separator',
-      canWrite && { label: 'Tailor CV', icon: Sparkles, onSelect: () => spawnPerListing('Tailor CV', 'modes/pdf.md', entry, 'tailorCv') },
-      canWrite && { label: 'Prep application', icon: GraduationCap, onSelect: () => spawnPerListing('Prep Application', 'modes/interview-prep.md', entry, 'interviewPrep') },
+      {
+        label: 'Tailor CV',
+        icon: Sparkles,
+        disabled: !canWrite,
+        title: canWrite ? undefined : readOnlyTitle ?? undefined,
+        onSelect: () => spawnPerListing('Tailor CV', 'modes/pdf.md', entry, 'tailorCv'),
+      },
+      {
+        label: 'Prep application',
+        icon: GraduationCap,
+        disabled: !canWrite,
+        title: canWrite ? undefined : readOnlyTitle ?? undefined,
+        onSelect: () => spawnPerListing('Prep Application', 'modes/interview-prep.md', entry, 'interviewPrep'),
+      },
       'separator',
       {
         label: isHiddenRow(entry) ? 'Unhide' : 'Hide',
@@ -472,23 +476,30 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
         const titleSuffix = sibCount > 0 ? ` · ${sibCount} more in this group` : ''
         // Rows with nested variants carry a small "+N" beside the caret, the
         // cue that expanding shows more than the score breakdown.
+        const caretLabel = (isOpen ? 'Hide score breakdown' : 'Show score breakdown') + titleSuffix
         return (
           <span className="inline-flex items-center gap-0.5">
+          <Tip label={caretLabel} side="right">
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); toggleExpandedRef.current(entry) }}
-            title={(isOpen ? 'Hide score breakdown' : 'Show score breakdown') + titleSuffix}
-            aria-label={(isOpen ? 'Hide score breakdown' : 'Show score breakdown') + titleSuffix}
+            onKeyDown={(e) => e.stopPropagation()}
+            aria-label={caretLabel}
             aria-expanded={isOpen}
-            className="inline-flex items-center justify-center w-6 h-6 rounded text-text-4 hover:text-text-1 hover:bg-bg-panel transition-colors duration-150"
+            className={clsx(
+              'inline-flex items-center justify-center w-6 h-6 rounded transition-colors duration-150',
+              isOpen ? 'text-text-2' : 'text-text-4',
+              'hover:text-text-1 hover:bg-bg-panel',
+            )}
           >
             <ChevronRight
               size={14}
-              className="shrink-0 transition-transform duration-150 ease-quart"
+              className="shrink-0 transition-transform duration-200 ease-quart"
               style={{ transform: isOpen ? 'rotate(90deg)' : 'rotate(0deg)' }}
               aria-hidden
             />
           </button>
+          </Tip>
           {sibCount > 0 && (
             <span className="text-micro text-text-4 tabular-nums" title={`${sibCount} more ${sibCount === 1 ? 'variant' : 'variants'} of this listing`} aria-hidden>
               +{sibCount}
@@ -509,7 +520,7 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
           <div className="flex items-center gap-2.5 min-w-0">
             <CompanyLink company={company} size={32} className="shrink-0" />
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] leading-tight font-semibold text-text-1 truncate" title={company}>
+              <div className="text-cell font-semibold text-text-1 truncate" title={company}>
                 {company}
               </div>
               <div className="text-label text-text-3 truncate" title={role}>{role}</div>
@@ -587,11 +598,12 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
     col.accessor('date', {
       header: 'Added',
       size: 56,
+      sortDescFirst: true,
       cell: info => {
         const v = info.getValue()
         return (
-          <span className="text-label text-text-4 whitespace-nowrap" title={v || undefined}>
-            {relativeTime(v)}
+          <span className="text-label text-text-4 whitespace-nowrap" title={v ? formatDay(v) : undefined}>
+            {formatAge(v)}
           </span>
         )
       },
@@ -599,22 +611,22 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
     col.display({
       id: 'actions',
       header: '',
-      size: 56,
+      size: 60,
       enableSorting: false,
       cell: info => {
         const entry = info.row.original
         const url = entry.url
         const validUrl = !!url && /^https?:\/\//i.test(url)
         return (
-          <div className="flex items-center justify-end">
+          <div className="flex items-center justify-end gap-1">
             {hasReport(entry) ? (
               <Button
                 tone="ghost"
                 size="xs"
                 iconOnly
                 onClick={(e) => { e.stopPropagation(); onOpenReport(entry) }}
-                title="Open scouting report"
-                aria-label="Open scouting report"
+                onKeyDown={(e) => e.stopPropagation()}
+                aria-label="View full report"
                 icon={<FileText size={13} aria-hidden />}
               />
             ) : (
@@ -626,8 +638,8 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
                 size="xs"
                 iconOnly
                 onClick={(e) => { e.stopPropagation(); ipc.openExternal(url) }}
-                title="Open job posting in browser"
-                aria-label="Open job posting in browser"
+                onKeyDown={(e) => e.stopPropagation()}
+                aria-label="Open listing"
                 icon={<ExternalLink size={13} aria-hidden />}
               />
             ) : (
@@ -685,10 +697,12 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
                     aria-sort={canSort ? ariaSortVal : undefined}
                     title={headerTitle}
                     className={clsx(
-                      'th h-10 bg-bg-base border-b border-border-default sticky top-0',
+                      'th group/th h-10 bg-bg-base border-b border-border-default sticky top-0',
+                      'focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_1px_theme(colors.accent)]',
                       cellPad(id),
                       STICKY_LEFT[id] ? clsx(STICKY_LEFT[id], 'z-30') : 'z-20',
                       canSort && 'cursor-pointer hover:text-text-1 transition-colors duration-150',
+                      sorted && 'text-text-1',
                     )}
                     onClick={toggleSort}
                     onKeyDown={canSort ? (e) => {
@@ -699,13 +713,27 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
                     } : undefined}
                     tabIndex={canSort ? 0 : undefined}
                   >
+                    {/* The arrow sits on the label's inner side: after it in a
+                        left-aligned column, before it in a right-aligned one, so
+                        the label's edge stays flush with the figures under it.
+                        Only the sorted column shows its arrow at rest; the
+                        others show a faint one on hover or focus, in a slot
+                        that is always reserved so nothing shifts. */}
                     <div className={clsx('flex items-center gap-1', isRight && 'flex-row-reverse')}>
                       {flexRender(header.column.columnDef.header, header.getContext())}
                       {canSort && (
-                        <span className={clsx('shrink-0', sorted ? 'text-accent-text' : 'text-text-4')} aria-hidden>
+                        <span
+                          className={clsx(
+                            'shrink-0 inline-flex transition-opacity duration-150',
+                            sorted
+                              ? 'text-accent-text'
+                              : 'text-text-4 opacity-0 group-hover/th:opacity-100 group-focus-visible/th:opacity-100',
+                          )}
+                          aria-hidden
+                        >
                           {sorted === 'asc' ? <ArrowUp size={12} /> :
                            sorted === 'desc' ? <ArrowDown size={12} /> :
-                           <ArrowUpDown size={12} className="opacity-50" />}
+                           <ArrowUpDown size={12} />}
                         </span>
                       )}
                     </div>
@@ -716,8 +744,9 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
           ))}
         </thead>
         <tbody>
-          {table.getRowModel().rows.map(row => {
+          {table.getRowModel().rows.map((row, rowIdx, allRows) => {
             const entry = row.original
+            const isLast = rowIdx === allRows.length - 1
             const id = `${entry.company}-${entry.role}`
             const isSelected = id === selectedId
             const isExpanded = expanded.has(entryKey(entry))
@@ -747,7 +776,10 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
                       <td
                         key={cell.id}
                         className={clsx(
-                          'h-[52px] align-middle border-b border-border-default/50 transition-colors duration-150',
+                          'h-[52px] align-middle transition-colors duration-150',
+                          // An open row and its breakdown read as one surface;
+                          // the card's own edge closes the last row.
+                          !isLast && !isExpanded && 'border-b border-border-default/50',
                           cellPad(colId),
                           surface,
                           STICKY_LEFT[colId] && clsx(STICKY_LEFT[colId], 'z-10'),
@@ -767,6 +799,7 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
                     entry={entry}
                     colSpan={row.getVisibleCells().length}
                     onSelectSibling={onRowClick}
+                    isLast={isLast}
                   />
                 )}
               </Fragment>
@@ -774,18 +807,8 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
           })}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={columns.length}>
-                <div className="py-20 px-6 flex flex-col items-center justify-center gap-3">
-                  <Search size={24} className="text-text-4" aria-hidden />
-                  <div className="text-center max-w-xs">
-                    <p className="text-section text-text-1">No listings match</p>
-                    <p className="text-label text-text-3 mt-1.5">
-                      Try relaxing a filter or searching a different keyword.
-                      Use the <span className="font-medium text-text-2">Liveness</span> chips to include stale or closed listings,
-                      or turn off <span className="font-medium text-text-2">Untapped</span> to see roles already in your pipeline.
-                    </p>
-                  </div>
-                </div>
+              <td colSpan={columns.length} className="px-6 py-10 text-center text-label text-text-3 text-pretty">
+                No listings match these filters. Clear one, or check Liveness and Untapped.
               </td>
             </tr>
           )}

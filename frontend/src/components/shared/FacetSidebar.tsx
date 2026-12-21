@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronDown, ChevronRight, X } from 'lucide-react'
+import { ChevronRight, X } from 'lucide-react'
 // clsx, not cn(): twMerge reads the custom `text-label` / `text-body` sizes as
 // colours and would drop them next to a `text-text-*` class.
 import { clsx } from 'clsx'
@@ -111,15 +111,28 @@ export function FacetSidebar({ filters, onChange, options, counts }: FacetSideba
     (rangeOn(filters.easeMin, filters.easeMax) ? 1 : 0)
 
   return (
-    <div className="w-[196px] shrink-0 flex flex-col overflow-y-auto">
+    // The rail scrolls on its own; its thumb shows only while the pointer is
+    // over it, so no bar stands against the table card's edge at rest.
+    <div
+      className={clsx(
+        'w-[196px] shrink-0 flex flex-col overflow-y-auto overscroll-contain',
+        '[&::-webkit-scrollbar-thumb]:bg-transparent [&:hover::-webkit-scrollbar-thumb]:bg-track',
+      )}
+      aria-label="Filters"
+      role="region"
+    >
       <div className="flex items-center justify-between gap-2 pl-2 pr-1 h-8 shrink-0">
         <span className="label">Filters</span>
-        {activeCount > 0 ? (
-          <Button tone="ghost" size="xs" onClick={clearAll} icon={<X size={12} aria-hidden />}>
+        {activeCount > 0 && (
+          <Button
+            tone="ghost"
+            size="xs"
+            onClick={clearAll}
+            icon={<X size={12} aria-hidden />}
+            title={`Clear ${activeCount} ${activeCount === 1 ? 'filter' : 'filters'} (Liveness goes back to Active)`}
+          >
             Clear {activeCount}
           </Button>
-        ) : (
-          <span aria-hidden />
         )}
       </div>
 
@@ -225,15 +238,23 @@ function GroupHeader({
     <button
       type="button"
       onClick={onToggle}
+      aria-expanded={expanded}
       className="group w-full h-7 flex items-center justify-between gap-2 px-2 rounded hover:bg-bg-elevated transition-colors duration-150"
     >
       <span className="flex items-center gap-1.5 min-w-0">
         <span className="text-body font-medium text-text-1 truncate">{label}</span>
         {activeCount > 0 && <Chip tone="accent" pill>{activeCount}</Chip>}
       </span>
-      {expanded
-        ? <ChevronDown size={14} className="shrink-0 text-text-4 group-hover:text-text-2 transition-colors" aria-hidden />
-        : <ChevronRight size={14} className="shrink-0 text-text-4 group-hover:text-text-2 transition-colors" aria-hidden />}
+      {/* One chevron that turns, rather than two icons swapped. */}
+      <ChevronRight
+        size={14}
+        className={clsx(
+          'shrink-0 text-text-4 group-hover:text-text-2',
+          'transition-[color,transform] duration-200 ease-quart',
+          expanded && 'rotate-90',
+        )}
+        aria-hidden
+      />
     </button>
   )
 }
@@ -278,17 +299,16 @@ function FacetGroup({
         <div className="pt-0.5">
           {visible.map(item => {
             const isOn = selected.has(item)
-            const count = counts?.[item]
-            // Grey options that would yield nothing under the current filters,
-            // but keep them clickable (and never grey a selected one).
+            // A value the counts don't list matches nothing under the current filters.
+            const count = counts ? (counts[item] ?? 0) : undefined
+            // Options that would yield nothing under the current filters fade
+            // (label only: the checkbox keeps its outline) but stay clickable;
+            // a selected one never fades.
             const muted = count === 0 && !isOn
             return (
               <label
                 key={item}
-                className={clsx(
-                  'h-8 flex items-center gap-2 px-2 rounded cursor-pointer hover:bg-bg-elevated transition-colors duration-150',
-                  muted && 'opacity-50',
-                )}
+                className="h-8 flex items-center gap-2 px-2 rounded cursor-pointer hover:bg-bg-elevated transition-colors duration-150"
               >
                 <input
                   type="checkbox"
@@ -296,7 +316,7 @@ function FacetGroup({
                   onChange={() => onToggle(item)}
                   className="w-[13px] h-[13px] accent-accent cursor-pointer shrink-0"
                 />
-                <span className="flex-1 min-w-0 flex items-center">
+                <span className={clsx('flex-1 min-w-0 flex items-center transition-opacity duration-150', muted && 'opacity-50')}>
                   {renderItem ? renderItem(item) : (
                     <span className={clsx('text-label truncate', isOn ? 'text-text-1' : 'text-text-2')} title={item}>
                       {item}
@@ -304,16 +324,22 @@ function FacetGroup({
                   )}
                 </span>
                 {counts && (
-                  <span className="shrink-0 text-label text-text-4 tabular-nums text-right">
-                    {count ?? 0}
+                  <span className={clsx('shrink-0 min-w-[2ch] text-label tabular-nums text-right', isOn ? 'text-text-2' : 'text-text-4')}>
+                    {count}
                   </span>
                 )}
               </label>
             )
           })}
-          {!showAll && items.length > maxShow && (
-            <Button tone="ghost" size="xs" onClick={() => setShowAll(true)} className="ml-5">
-              +{items.length - maxShow} more
+          {items.length > maxShow && (
+            <Button
+              tone="ghost"
+              size="xs"
+              onClick={() => setShowAll(v => !v)}
+              aria-expanded={showAll}
+              className="ml-5 mt-0.5 text-text-3"
+            >
+              {showAll ? 'Show fewer' : `${items.length - maxShow} more`}
             </Button>
           )}
         </div>
