@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { Check, RotateCcw } from 'lucide-react'
 import { useDataStore } from '@/store/data'
 import { useWriteGate } from '@/store/dataRoot'
@@ -46,6 +46,7 @@ export function StatusMoveCard({
     [applications, proposal.company, proposal.role],
   )
 
+  const dateId = useId()
   const today = todayIso()
   const [date, setDate] = useState(proposal.date ?? today)
   const [stage, setStage] = useState(proposal.stage ?? '')
@@ -65,6 +66,7 @@ export function StatusMoveCard({
   const alreadyThere = !resolved && !!app && app.status === proposal.status
   const missing = loaded && !app
   const disabled = busy || lock !== null || !canWrite
+  const offTitle = canWrite ? undefined : readOnlyTitle
 
   const confirm = () => {
     if (!dateOk) return
@@ -96,19 +98,20 @@ export function StatusMoveCard({
 
       {!resolved && !alreadyThere && !missing && (
         <div className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 items-center">
-          <label htmlFor={`${proposal.company}-${proposal.role}-date`} className="label">Date</label>
+          <label htmlFor={dateId} className="label">Date</label>
           <div>
             <input
-              id={`${proposal.company}-${proposal.role}-date`}
+              id={dateId}
               type="date"
               value={date}
               max={today}
               required
               disabled={disabled}
               onChange={e => setDate(e.target.value)}
+              aria-invalid={!dateOk || undefined}
               className="input input-sm w-40"
             />
-            {!dateOk && <span className="ml-2 text-label text-danger">Not a past date.</span>}
+            {!dateOk && <span className="ml-2 text-label text-danger">Pick today or an earlier day.</span>}
           </div>
 
           <span className="label self-start pt-1.5">Stage</span>
@@ -133,7 +136,8 @@ export function StatusMoveCard({
                     disabled={disabled}
                     onClick={() => setStage(s => (s === o ? '' : o))}
                     className={cn(
-                      'chip transition-colors duration-150 hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+                      'chip chip-md transition-colors duration-150 ease-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+                      'disabled:cursor-not-allowed disabled:opacity-50 [&:not(:disabled)]:hover:border-border-strong',
                       stage === o && 'chip-accent',
                     )}
                   >
@@ -167,16 +171,16 @@ export function StatusMoveCard({
                   onClick={confirm}
                   disabled={disabled || !dateOk}
                   loading={applying}
-                  title={readOnlyTitle ?? undefined}
+                  title={offTitle}
                   icon={error ? <RotateCcw size={12} aria-hidden /> : <Check size={12} aria-hidden />}
                 >
-                  {applying ? 'Moving…' : error ? 'Retry' : `Move to ${proposal.status}`}
+                  {error ? 'Retry' : `Move to ${proposal.status}`}
                 </Button>
               )}
-              <Button tone="ghost" size="sm" onClick={onDismiss} disabled={busy || lock !== null}>
+              <Button tone="ghost" size="sm" onClick={onDismiss} disabled={disabled} title={offTitle}>
                 Dismiss
               </Button>
-              {lock && !busy && <span className="text-label text-text-4">{LOCK_HINT[lock]}</span>}
+              {lock && !busy && <span className="min-w-0 text-label text-text-4 text-pretty">{LOCK_HINT[lock]}</span>}
             </div>
           </>
         )}
