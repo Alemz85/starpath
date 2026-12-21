@@ -8,11 +8,11 @@
 // re-derived in prose by every mode. All parsing is in lib/company-research-core.mjs.
 //
 // Usage:
-//   node scripts/company-research.mjs path "Trade Republic"
+//   node scripts/company-research.mjs path "Nimbus Robotics"
 //       → prints the artifact path for a company name
-//   node scripts/company-research.mjs check "Trade Republic"
+//   node scripts/company-research.mjs check "Nimbus Robotics"
 //       → freshness verdict + schema validation for one company
-//   node scripts/company-research.mjs check "Trade Republic" --json
+//   node scripts/company-research.mjs check "Nimbus Robotics" --json
 //       → machine-readable verdict (for the frontend / other scripts)
 //   node scripts/company-research.mjs list
 //       → table of every cached company with age + state

@@ -2,9 +2,9 @@
 //
 // An "entity" is the persistent thing the user is tracking — one
 // (company, role-canonical, city) tuple, stable across re-posts and
-// re-evaluations. Multi-URL multi-city listings (Trade Republic Berlin
+// re-evaluations. Multi-URL multi-city listings (Nimbus Robotics Berlin
 // posted under one URL, Paris under another) become N entities, one per
-// city, linked as siblings. Single-URL multi-city listings (Rev-celerator
+// city, linked as siblings. Single-URL multi-city listings (a graduate programme
 // listing 4 cities on one posting) become 1 entity with cities[] = the
 // full list and the city-key in entity_id set to the literal "multi".
 //

@@ -18,7 +18,7 @@ schema below so those consumers can rely on it.
 
 - **Location:** `data/companies/{slug}.md` — `{slug}` is the company name
   lowercased, accents stripped, non-alphanumerics collapsed to single hyphens
-  (`Trade Republic` → `trade-republic`, `Société Générale` → `societe-generale`).
+  (`Nimbus Robotics` → `nimbus-robotics`, `Société Générale` → `societe-generale`).
 - **Accessor:** never reimplement slug/path/freshness logic in prose. Use the CLI:
   - `node scripts/company-research.mjs path "{Company}"` → the file path
   - `node scripts/company-research.mjs check "{Company}"` → freshness + schema check

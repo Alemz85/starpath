@@ -43,7 +43,7 @@ export const REQUIRED_KEYS = ['company', 'slug', 'cached'];
 /**
  * Slugify a company name to the filename stem used under data/companies/.
  * Lowercase, ASCII-fold the common accents, spaces/punct → single hyphen,
- * trim leading/trailing hyphens. "Trade Republic" → "trade-republic".
+ * trim leading/trailing hyphens. "Nimbus Robotics" → "nimbus-robotics".
  */
 export function slugify(name) {
   return String(name || '')

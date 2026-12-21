@@ -77,8 +77,8 @@ test('entityId: single-city embeds the city slug and scrubs it from the role', (
 
 test('entityId: multi-city uses the literal "multi" city key', () => {
   assert.equal(
-    entityId('Trade Republic', 'Werkstudent', parseCities('Berlin / Paris')),
-    'trade-republic::werkstudent::multi',
+    entityId('Nimbus Robotics', 'Werkstudent', parseCities('Berlin / Paris')),
+    'nimbus-robotics::werkstudent::multi',
   )
 })
 

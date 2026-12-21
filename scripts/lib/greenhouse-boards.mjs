@@ -65,7 +65,7 @@ function siteLabel(hostname) {
 /**
  * Boards that may hold an embed URL's posting: the tracked Greenhouse
  * companies whose squashed name or slug equals the site's domain label, or
- * whose slug extends it (`traderepublic.com` → `traderepublicbank`).
+ * whose slug extends it (`nimbusrobotics.com` → `nimbusroboticshq`).
  */
 export function embedBoards(raw, boards = []) {
   if (!greenhouseEmbedId(raw)) return [];

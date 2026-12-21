@@ -27,7 +27,7 @@ const TODAY = '2026-06-25';
 
 // ── slugify ──────────────────────────────────────────────────────────────
 test('slugify lowercases and hyphenates spaces', () => {
-  assert.equal(slugify('Trade Republic'), 'trade-republic');
+  assert.equal(slugify('Nimbus Robotics'), 'nimbus-robotics');
 });
 
 test('slugify strips diacritics', () => {
@@ -46,7 +46,7 @@ test('slugify handles empty / nullish input', () => {
 });
 
 test('artifactPath places file under data/companies', () => {
-  assert.equal(artifactPath('Trade Republic'), 'data/companies/trade-republic.md');
+  assert.equal(artifactPath('Nimbus Robotics'), 'data/companies/nimbus-robotics.md');
 });
 
 // ── parseFrontmatter ─────────────────────────────────────────────────────
