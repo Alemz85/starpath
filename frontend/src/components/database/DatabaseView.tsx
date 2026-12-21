@@ -154,7 +154,7 @@ export function DatabaseView() {
                 size="sm"
                 icon={<EyeOff size={13} aria-hidden />}
                 onClick={() => setUntappedOnly(v => !v)}
-                title="Hide listings you've already applied to, are interviewing at, or rejected — shows only scored-but-not-yet-pursued roles"
+                title="Only listings you haven’t pursued yet: hides the ones you applied to, are interviewing for or were rejected from"
                 aria-pressed={untappedOnly}
               >
                 Untapped
@@ -279,11 +279,11 @@ function TableSkeleton() {
       {Array.from({ length: SKELETON_ROWS }, (_, i) => (
         <div
           key={i}
-          className="h-[52px] flex items-center gap-2.5 pl-9 pr-4 border-b border-border-default/50"
+          className="h-[52px] flex items-center gap-2.5 pl-[56px] pr-4 border-b border-border-default/50"
           style={{ opacity: 1 - i * 0.06 }}
           aria-hidden
         >
-          <div className="shimmer w-7 h-7 rounded shrink-0" />
+          <div className="shimmer w-8 h-8 rounded shrink-0" />
           <div className="flex-1 min-w-0 space-y-1.5">
             <div className="shimmer h-2.5 rounded-sm" style={{ width: `${32 + ((i * 17) % 28)}%` }} />
             <div className="shimmer h-2 rounded-sm" style={{ width: `${44 + ((i * 23) % 30)}%` }} />
@@ -319,6 +319,15 @@ function DatabaseTable({
 }) {
   const onRowClick = useCallback(
     (entry: ScoreEntry, evt: React.MouseEvent) => {
+      // Enter or Space on a focused row has no pointer position: hang the
+      // popover under the row's listing cell instead of at (0, 0).
+      if (typeof evt.clientX !== 'number' || evt.detail === 0) {
+        const rect = (evt.currentTarget as HTMLElement | null)?.getBoundingClientRect?.()
+        if (rect) {
+          setPopoverState({ entry, anchor: { x: rect.left + Math.min(rect.width / 2, 320), y: rect.bottom - 8 } })
+          return
+        }
+      }
       setPopoverState({ entry, anchor: { x: evt.clientX, y: evt.clientY } })
     },
     [setPopoverState],

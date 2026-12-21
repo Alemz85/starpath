@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { ipc } from '@/lib/ipc'
 import { useDataStore } from '@/store/data'
 import { useWriteGate } from '@/store/dataRoot'
@@ -16,7 +16,7 @@ import { MatchEase } from '@/components/shared/MatchEase'
 import { VerdictChip } from '@/components/shared/EligibilityChip'
 import { blockedReason, isBlocked, verdictOf } from '@/lib/scoreBands'
 import { clsx } from 'clsx'
-import { Button, Chip, type ChipTone } from '@/components/ui'
+import { Button, Chip, Tip, type ChipTone } from '@/components/ui'
 import type { ScoreEntry } from '@/types'
 
 const POPOVER_WIDTH = 280
@@ -48,7 +48,22 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
     const onDocMouseDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose()
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { onClose(); return }
+      // A menu: the arrows walk its items (disabled ones too, so their reason
+      // can be read), Home and End jump to the ends.
+      const el = ref.current
+      if (!el || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+      const items = [...el.querySelectorAll<HTMLElement>('[data-menu-item]')]
+      if (items.length === 0) return
+      e.preventDefault()
+      const at = items.indexOf(document.activeElement as HTMLElement)
+      const next = e.key === 'Home' ? 0
+        : e.key === 'End' ? items.length - 1
+        : e.key === 'ArrowDown' ? (at + 1) % items.length
+        : (at <= 0 ? items.length - 1 : at - 1)
+      items[next]?.focus()
+    }
     // Defer attaching the click handler so the same click that opened the
     // popover doesn't immediately close it.
     const t = window.setTimeout(() => {
@@ -62,15 +77,28 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
     }
   }, [onClose])
 
+  // Focus moves into the menu (its first item) and goes back to whatever had
+  // it, the row, when the menu closes. A layout effect, so a dialog the menu
+  // opens on its way out (Discard…) can take focus after the row has it back.
+  useLayoutEffect(() => {
+    const prev = document.activeElement as HTMLElement | null
+    ref.current?.querySelector<HTMLElement>('[data-menu-item]')?.focus({ preventScroll: true })
+    return () => { if (prev?.isConnected) prev.focus({ preventScroll: true }) }
+  }, [])
+
   // Position: anchor is the click coord. Clamp so the popover stays within
   // the viewport. Prefer below the click; flip up if not enough room.
   const vw = typeof window !== 'undefined' ? window.innerWidth  : 1440
   const vh = typeof window !== 'undefined' ? window.innerHeight : 900
   const estHeight = 320
   const left = Math.min(Math.max(8, anchor.x - POPOVER_WIDTH / 2), vw - POPOVER_WIDTH - 8)
-  const top  = anchor.y + estHeight + 12 > vh
+  const flipUp = anchor.y + estHeight + 12 > vh
+  const top  = flipUp
     ? Math.max(8, anchor.y - estHeight - 12)
     : anchor.y + 12
+  // Grow from the point that was clicked: its x inside the popover, and the
+  // edge nearest the pointer.
+  const originX = Math.min(Math.max(anchor.x - left, 16), POPOVER_WIDTH - 16)
 
   const url = entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : null
   // Resolve liveness through the SAME helper the table row uses (livenessOf),
@@ -100,14 +128,15 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
     <div
       ref={ref}
       role="menu"
-      className="fixed z-50 rounded-xl border border-border-default bg-bg-base shadow-menu"
-      style={{ left, top, width: POPOVER_WIDTH, animation: 'chip-appear 160ms ease both' }}
+      aria-label={`${entry.company} — ${entry.role}`}
+      className="fixed z-50 rounded-xl border border-border-default bg-bg-base shadow-menu animate-pop-in"
+      style={{ left, top, width: POPOVER_WIDTH, transformOrigin: `${originX}px ${flipUp ? '100%' : '0'}` }}
     >
       {/* Header */}
       <div className="flex items-start gap-2.5 px-3 pt-3 pb-2.5 border-b border-border-default">
         <CompanyLogo company={entry.company} size={28} className="shrink-0" />
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-semibold leading-tight text-text-1 truncate" title={entry.company}>{entry.company}</div>
+          <div className="text-cell font-semibold text-text-1 truncate" title={entry.company}>{entry.company}</div>
           <div className="text-label text-text-3 truncate" title={entry.role}>{entry.role}</div>
           {/* Wraps instead of squeezing: MatchEase never shrinks, so a fixed
               width let the liveness chip sit on top of the Ease number. */}
@@ -157,7 +186,7 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
             "View full report" item above covers it; re-running would
             just rewrite the same file. */}
         {!hasReport && liveness === 'active' && (reportRunning ? (
-          <ItemDisabled icon={FileOutput} label="Generating report…" tooltip="This listing's report is being written; see Activity" note="Running" />
+          <ItemDisabled icon={FileOutput} label="Generating report…" tooltip="This listing’s report is being written; follow it in Activity" />
         ) : canWrite ? (
           <Item
             icon={FileOutput}
@@ -165,13 +194,14 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
             onClick={() => { spawnReport(entry); onClose() }}
           />
         ) : (
-          <ItemDisabled icon={FileOutput} label="Generate report" tooltip={readOnlyTitle ?? ''} note="Read-only" />
+          <ItemDisabled icon={FileOutput} label="Generate report" tooltip={readOnlyTitle ?? ''} />
         ))}
         {!hasReport && liveness !== 'active' && (
           <ItemDisabled
             icon={FileOutput}
             label="Generate report"
-            tooltip="Listing expired — report not available"
+            tooltip="The listing has expired, so there is nothing to evaluate"
+            note="Expired"
           />
         )}
         {canWrite ? (
@@ -186,7 +216,7 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
               label="Prep application"
               onClick={() => { spawnPerListing('Prep Application', 'modes/interview-prep.md', entry, 'interviewPrep'); onClose() }}
             />
-            <div className="my-1 mx-1 border-t border-border-default" />
+            <div className="my-1 mx-1 border-t border-border-default" role="separator" />
             {/* Hide only declutters (Show hidden brings it back); Discard is
                 for good and asks first. */}
             <Item
@@ -207,11 +237,11 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
           </>
         ) : (
           <>
-            <ItemDisabled icon={Sparkles} label="Tailor CV" tooltip={readOnlyTitle ?? ''} note="Read-only" />
-            <ItemDisabled icon={GraduationCap} label="Prep application" tooltip={readOnlyTitle ?? ''} note="Read-only" />
-            <div className="my-1 mx-1 border-t border-border-default" />
-            <ItemDisabled icon={EyeOff} label="Hide" tooltip={readOnlyTitle ?? ''} note="Read-only" />
-            <ItemDisabled icon={Trash2} label="Discard…" tooltip={readOnlyTitle ?? ''} note="Read-only" />
+            <ItemDisabled icon={Sparkles} label="Tailor CV" tooltip={readOnlyTitle ?? ''} />
+            <ItemDisabled icon={GraduationCap} label="Prep application" tooltip={readOnlyTitle ?? ''} />
+            <div className="my-1 mx-1 border-t border-border-default" role="separator" />
+            <ItemDisabled icon={isHidden ? Eye : EyeOff} label={isHidden ? 'Unhide' : 'Hide'} tooltip={readOnlyTitle ?? ''} />
+            <ItemDisabled icon={Trash2} label="Discard…" tooltip={readOnlyTitle ?? ''} />
           </>
         )}
       </div>
@@ -230,18 +260,20 @@ function Item({
   return (
     <button
       type="button"
+      role="menuitem"
+      data-menu-item
       onClick={onClick}
       className={clsx(
         'group w-full h-8 flex items-center gap-2.5 px-2 rounded text-body text-left transition-colors duration-150',
-        'focus-visible:bg-bg-elevated',
+        'focus-visible:outline-none',
         tone === 'muted'
-          ? 'text-text-3 hover:text-danger hover:bg-danger/5'
-          : 'text-text-2 hover:bg-bg-elevated hover:text-text-1',
+          ? 'text-text-3 hover:text-danger hover:bg-danger/5 focus-visible:text-danger focus-visible:bg-danger/5'
+          : 'text-text-2 hover:bg-bg-elevated hover:text-text-1 focus-visible:bg-bg-elevated focus-visible:text-text-1',
       )}
     >
       <Icon
         size={14}
-        className={clsx('shrink-0', tone === 'muted' ? 'text-current' : 'text-text-3 group-hover:text-text-2')}
+        className={clsx('shrink-0', tone === 'muted' ? 'text-current' : 'text-text-3 group-hover:text-text-2 group-focus-visible:text-text-2')}
         aria-hidden
       />
       <span className="truncate">{label}</span>
@@ -249,25 +281,32 @@ function Item({
   )
 }
 
+// A blocked action keeps its place: still focusable (so the reason can be
+// read from the keyboard too), announced as disabled, the reason in its
+// tooltip. `note` is for a state worth seeing without hovering.
 function ItemDisabled({
-  icon: Icon, label, tooltip, note = 'Listing expired',
+  icon: Icon, label, tooltip, note,
 }: {
   icon: React.ElementType
   label: string
   tooltip: string
-  /** Right-aligned reason; defaults to the expired-listing case. */
   note?: string
 }) {
   return (
-    <div
-      title={tooltip}
-      aria-disabled="true"
-      className="w-full h-8 flex items-center gap-2.5 px-2 rounded text-body text-left text-text-4 cursor-not-allowed select-none"
-    >
-      <Icon size={14} className="shrink-0 text-text-4" aria-hidden />
-      <span className="truncate">{label}</span>
-      <span className="ml-auto text-label text-text-4 shrink-0">{note}</span>
-    </div>
+    <Tip label={tooltip} side="right">
+      <button
+        type="button"
+        role="menuitem"
+        data-menu-item
+        aria-disabled="true"
+        onClick={e => e.preventDefault()}
+        className="w-full h-8 flex items-center gap-2.5 px-2 rounded text-body text-left text-text-4 cursor-default select-none focus-visible:outline-none focus-visible:bg-bg-elevated"
+      >
+        <Icon size={14} className="shrink-0 text-text-4" aria-hidden />
+        <span className="truncate">{label}</span>
+        {note && <span className="ml-auto text-label text-text-4 shrink-0">{note}</span>}
+      </button>
+    </Tip>
   )
 }
 
