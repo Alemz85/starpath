@@ -10,6 +10,7 @@ import {
   type UsageTotals,
 } from '@/lib/usage'
 import { formatTokens } from '@/lib/spawnFormat'
+import { cn, formatDay } from '@/lib/utils'
 
 const RECENT_ROWS = 40
 
@@ -39,22 +40,43 @@ export function UsageSection() {
   const weeks = useMemo(() => weeklyTotals(entries ?? [], Date.now()), [entries])
   const recent = useMemo(() => (entries ?? []).slice(0, RECENT_ROWS), [entries])
 
-  if (entries === null) return null
+  // Loading: the two figures and three rows at their real size, so the
+  // section does not grow under the reader when the ledger arrives.
+  if (entries === null) {
+    return (
+      <div className="mt-4" aria-busy="true" aria-label="Loading token usage">
+        <div className="flex gap-12 pb-4">
+          {[0, 1].map(i => (
+            <div key={i} className="space-y-2">
+              <div className="shimmer h-3 w-16 rounded" />
+              <div className="shimmer h-7 w-20 rounded" />
+              <div className="shimmer h-3 w-40 rounded" />
+            </div>
+          ))}
+        </div>
+        <div className="shimmer h-[104px] rounded-lg" />
+      </div>
+    )
+  }
   if (entries.length === 0) {
     return <p className="mt-3 text-label text-text-3">No runs recorded yet.</p>
   }
   return (
     <div className="mt-4">
-      <div className="flex items-stretch divide-x divide-border-default pb-3">
+      <div className="flex items-stretch divide-x divide-border-default pb-4">
         <WeekFigure label="This week" totals={weeks.thisWeek} />
         <WeekFigure label="Last week" totals={weeks.lastWeek} />
       </div>
-      <div className="rounded-lg border border-border-default/60 max-h-[220px] overflow-y-auto px-1.5 py-1.5" role="list" aria-label="Recent runs">
+      <div className="rounded-lg border border-border-default/60 max-h-[220px] overflow-y-auto p-1.5" role="list" aria-label="Recent runs">
         {recent.map((e, i) => (
           <UsageRow key={`${e.at}-${e.label}-${i}`} entry={e} />
         ))}
       </div>
-      <p className="mt-2 text-micro text-text-4">{entries.length} run{entries.length === 1 ? '' : 's'} recorded</p>
+      <p className="mt-2 text-micro text-text-4 tabular-nums">
+        {entries.length > recent.length
+          ? `Latest ${recent.length} of ${entries.length.toLocaleString('en-GB')} runs recorded`
+          : `${entries.length} run${entries.length === 1 ? '' : 's'} recorded`}
+      </p>
     </div>
   )
 }
@@ -63,10 +85,8 @@ function WeekFigure({ label, totals }: { label: string; totals: UsageTotals }) {
   return (
     <div className="px-6 first:pl-0 min-w-0 flex-1">
       <div className="text-label font-medium text-text-2">{label}</div>
-      <div className="flex items-baseline gap-2 min-w-0">
-        <span className="text-stat tabular-nums text-text-1 truncate">{totals.runs === 0 ? '—' : formatCost(totals.costUsd)}</span>
-      </div>
-      <div className="text-label text-text-4 truncate">
+      <div className="text-stat tabular-nums text-text-1 truncate">{totals.runs === 0 ? '—' : formatCost(totals.costUsd)}</div>
+      <div className="text-label text-text-4 tabular-nums truncate">
         {totals.runs === 0
           ? 'No runs'
           : `${totals.runs} run${totals.runs === 1 ? '' : 's'} · ${formatTokens(totals.inputTokens)} in / ${formatTokens(totals.outputTokens)} out` +
@@ -76,25 +96,36 @@ function WeekFigure({ label, totals }: { label: string; totals: UsageTotals }) {
   )
 }
 
+// The calendar day of a timestamp in local time, as the Y-M-D string
+// formatDay reads.
+function localDay(at: number): string {
+  const d = new Date(at)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+// One run on one 32px line (DESIGN-meta § 6 Token usage): label, kind, day,
+// tokens, cost. Numbers are right-aligned and tabular in fixed columns so
+// they line up down the list; the exact time and the cache share ride on
+// the tooltips.
 function UsageRow({ entry }: { entry: UsageEntry }) {
   const when = new Date(entry.at)
   const failed = entry.status === 'failed'
-  const detail =
-    `${formatTokens(entry.inputTokens)} in` +
-    (entry.cachedShare > 0 ? ` (${Math.round(entry.cachedShare * 100)}% cached)` : '') +
-    ` / ${formatTokens(entry.outputTokens)} out`
+  const tokens = `${formatTokens(entry.inputTokens)} in / ${formatTokens(entry.outputTokens)} out`
+  const cached = entry.cachedShare > 0 ? `${Math.round(entry.cachedShare * 100)}% of the input was cached` : undefined
   return (
-    <div role="listitem" className="flex items-center gap-3 h-11 px-2 rounded hover:bg-bg-elevated transition-colors duration-150">
-      <div className="min-w-0 flex-1">
-        <div className="text-body font-medium text-text-1 truncate" title={entry.label}>{entry.label}</div>
-        <div className="text-label text-text-4 tabular-nums truncate" title={when.toLocaleString()}>
-          <span className={failed ? 'text-danger' : 'text-text-3'}>{failed ? 'Failed' : sourceLabel(entry.source)}</span>
-          {' · '}
-          {when.toLocaleDateString([], { day: 'numeric', month: 'short' })} {when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-        </div>
-      </div>
-      <span className="text-label text-text-3 tabular-nums whitespace-nowrap shrink-0 text-right">{detail}</span>
-      <span className="text-body text-text-1 tabular-nums shrink-0 w-[52px] text-right">{formatCost(entry.costUsd)}</span>
+    <div role="listitem" className="flex items-center gap-3 h-8 px-2 rounded hover:bg-bg-elevated transition-colors duration-150">
+      <span className="min-w-0 flex-1 truncate text-body font-medium text-text-1" title={entry.label}>{entry.label}</span>
+      <span className={cn('shrink-0 text-label', failed ? 'text-danger' : 'text-text-3')}>
+        {failed ? 'Failed' : sourceLabel(entry.source)}
+      </span>
+      <span className="shrink-0 w-[52px] text-right text-label text-text-3 tabular-nums" title={when.toLocaleString()}>
+        {formatDay(localDay(entry.at))}
+      </span>
+      <span className="shrink-0 w-[124px] text-right text-label text-text-3 tabular-nums whitespace-nowrap" title={cached}>
+        {tokens}
+      </span>
+      <span className="shrink-0 w-[56px] text-right text-body text-text-1 tabular-nums">{formatCost(entry.costUsd)}</span>
     </div>
   )
 }

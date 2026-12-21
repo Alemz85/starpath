@@ -17,10 +17,11 @@ import { ThemePicker } from '@/components/settings/ThemePicker'
 import { ScheduleSection } from '@/components/settings/ScheduleSection'
 import { UsageSection } from '@/components/settings/UsageSection'
 import { FeatureToggle } from '@/components/settings/FeatureToggle'
+import { PathText } from '@/components/settings/PathText'
 import { ipc } from '@/lib/ipc'
 import { slugValidationHint, formatProfileCounts, profileInitial, describeProfileFailure } from '@/lib/profiles'
 import { FolderOpen, Check, RefreshCw, Sparkles, X, Plus, ChevronRight, Search, Trash2, Star, Eye } from 'lucide-react'
-import { Button, Chip, PageHeader } from '@/components/ui'
+import { Button, Chip, PageHeader, Segmented, Switch, type SegmentedOption } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
 // ─── Role suggestion graph ────────────────────────────────────────────────────
@@ -371,30 +372,32 @@ export function SettingsView() {
         idPrefix="settings"
       />
 
-      {/* Tab panels — one panel per tab, hidden when not active */}
+      {/* Tab panels — one panel per tab, hidden when not active. Settings is a
+          column page (DESIGN-meta § 5): every tab sits in the same centred
+          max-w-column measure, so all four share their two edges. */}
       <div className="flex-1 overflow-y-auto">
         <div
           role="tabpanel"
           id={viewPanelId('settings', 'general')}
           aria-labelledby={viewTabId('settings', 'general')}
           hidden={tab !== 'general'}
-          className="h-full"
         >
-          {tab === 'general' && <GeneralTab />}
+          {tab === 'general' && <Column><GeneralTab /></Column>}
         </div>
         <div
           role="tabpanel"
           id={viewPanelId('settings', 'identity')}
           aria-labelledby={viewTabId('settings', 'identity')}
           hidden={tab !== 'identity'}
-          className="h-full"
         >
           {tab === 'identity' && (
-            <ConfigScope>
-              <div className="max-w-[820px] mx-auto w-full px-5 py-5">
-                <ProfileEditPanel />
-              </div>
-            </ConfigScope>
+            <Column>
+              <ConfigScope>
+                <div className="py-5">
+                  <ProfileEditPanel />
+                </div>
+              </ConfigScope>
+            </Column>
           )}
         </div>
         <div
@@ -402,18 +405,16 @@ export function SettingsView() {
           id={viewPanelId('settings', 'roles')}
           aria-labelledby={viewTabId('settings', 'roles')}
           hidden={tab !== 'roles'}
-          className="h-full"
         >
-          {tab === 'roles' && <ConfigScope><RolesTab /></ConfigScope>}
+          {tab === 'roles' && <Column><ConfigScope><RolesTab /></ConfigScope></Column>}
         </div>
         <div
           role="tabpanel"
           id={viewPanelId('settings', 'portals')}
           aria-labelledby={viewTabId('settings', 'portals')}
           hidden={tab !== 'portals'}
-          className="h-full"
         >
-          {tab === 'portals' && <ConfigScope><PortalsTab /></ConfigScope>}
+          {tab === 'portals' && <Column><ConfigScope><PortalsTab /></ConfigScope></Column>}
         </div>
       </div>
 
@@ -450,11 +451,11 @@ function GeneralTab() {
     label: string
     sub: string
   }> = [
-    { key: 'pipeline',       label: 'Filter to Database',     sub: 'Score-only run that filters pending URLs and writes scoring rows to data/scouting.md. Also editable via the Model chip on the Scout tab.' },
-    { key: 'tailorCv',       label: 'Tailor CV',              sub: 'Per-listing CV regeneration on the Applying tab (modes/pdf.md).' },
-    { key: 'draftApp',       label: 'Draft Application',      sub: 'Per-listing form-fill draft on the Applying tab (modes/apply.md).' },
-    { key: 'interviewPrep',  label: 'Prep Application',       sub: 'Per-listing interview / application brief generation (modes/interview-prep.md).' },
-    { key: 'generateReport', label: 'Generate Report',        sub: 'Full per-listing prose reports — used by both the Reports tab Generate Top 5 button and the per-listing Generate Report action in the Database popover.' },
+    { key: 'pipeline',       label: 'Filter to Database',     sub: 'Score-only run that filters pending URLs and writes scoring rows to data/scouting.md. Also editable via the model chip on Scout.' },
+    { key: 'tailorCv',       label: 'Tailor CV',              sub: 'Per-listing CV regeneration on Applying (modes/pdf.md).' },
+    { key: 'draftApp',       label: 'Draft application',      sub: 'Per-listing form-fill draft on Applying (modes/apply.md).' },
+    { key: 'interviewPrep',  label: 'Prep application',       sub: 'Per-listing interview and application brief (modes/interview-prep.md).' },
+    { key: 'generateReport', label: 'Generate report',        sub: 'Full per-listing prose reports: Generate top 5 on Reports and Generate report in the Database row popover.' },
   ]
 
   // Optional UI surfaces. Off = the surface disappears everywhere (sidebar,
@@ -465,7 +466,7 @@ function GeneralTab() {
     { key: 'offersView',      label: 'Offers tab',           sub: 'Weighted offer-comparison view. Worth re-enabling when live offers land.' },
     { key: 'dailyBriefPanel', label: 'Daily brief panel',    sub: 'The daily-brief digest embedded in the Scout tab (npm run brief is unaffected).' },
     { key: 'peerContext',     label: 'Peer context',         sub: 'Peers column in the Database table and the peer-rank card in report slide-overs. Scores are untouched.' },
-    { key: 'closedLane',      label: 'Closed applications lane', sub: 'The Rejected/Discarded strip on Applying. Closed rows stay visible in Database and Pipeline.' },
+    { key: 'closedLane',      label: 'Closed applications lane', sub: 'The Rejected and Discarded strip on Applying. Closed rows stay visible in the Database.' },
   ]
 
   const changeRepo = async () => {
@@ -496,14 +497,7 @@ function GeneralTab() {
 
       <SettingRow title="Repository" description="The local career-ops folder Claude reads and writes to.">
         <div className="flex items-center gap-2 mt-3">
-          <div
-            className="flex-1 min-w-0 h-7 leading-7 px-2.5 rounded border border-border-default bg-bg-elevated text-label truncate"
-            aria-label="Current repository path"
-          >
-            <span className={repoPath ? 'font-mono text-text-2' : 'text-text-4'}>
-              {repoPath ?? 'Not set'}
-            </span>
-          </div>
+          <PathWell path={repoPath} label="Current repository path" />
           <Button
             tone="secondary"
             size="sm"
@@ -522,7 +516,7 @@ function GeneralTab() {
         title="Models"
         description="Pick the Claude model used for each category of work. Sonnet is cheaper and fast; Opus is more thorough. Each always runs the latest version your Claude CLI knows."
       >
-        <div className="mt-4 space-y-3" role="group" aria-label="Model assignments">
+        <div className="mt-4 space-y-4" role="group" aria-label="Model assignments">
           {MODEL_ROWS.map(row => (
             <ModelChoice
               key={row.key}
@@ -553,7 +547,7 @@ function GeneralTab() {
         title="Features"
         description="Optional surfaces you can switch off to slim the app down. Off means hidden everywhere — nothing is deleted, and switching back On restores the surface instantly."
       >
-        <div className="mt-4 space-y-3" role="group" aria-label="Feature switches">
+        <div className="mt-4 space-y-4" role="group" aria-label="Feature switches">
           {FEATURE_ROWS.map(row => (
             <FeatureToggle
               key={row.key}
@@ -580,9 +574,9 @@ function GeneralTab() {
           onClick={handleRefresh}
           title="Shift-click to force a full SQLite resync"
           icon={refreshDone ? <Check size={13} aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}
-          className="mt-3"
+          className="mt-4"
         >
-          {refreshDone ? 'Done' : 'Refresh data'}
+          <StableLabel current={refreshDone ? 'Done' : 'Refresh data'} options={['Refresh data', 'Done']} />
         </Button>
       </SettingRow>
 
@@ -596,7 +590,7 @@ function GeneralTab() {
           icon={retuneDone ? <Check size={13} aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
           className="mt-3"
         >
-          {retuneDone ? 'Started' : 'Re-tune workspace'}
+          <StableLabel current={retuneDone ? 'Started' : 'Re-tune workspace'} options={['Re-tune workspace', 'Started']} />
         </Button>
       </SettingRow>
     </div>
@@ -628,15 +622,9 @@ function DataRootControls() {
   }
 
   return (
-    <div className="mt-3 space-y-3">
+    <div className="mt-3 space-y-4">
       <div className="flex items-center gap-2">
-        <div
-          className="flex-1 min-w-0 h-7 leading-7 px-2.5 rounded border border-border-default bg-bg-elevated text-label truncate"
-          aria-label="Current data folder"
-          title={shownPath ?? undefined}
-        >
-          <span className={shownPath ? 'font-mono text-text-2' : 'text-text-4'}>{shownPath ?? 'Not set'}</span>
-        </div>
+        <PathWell path={shownPath} label="Current data folder" />
         <Chip tone={info.kind === 'demo' ? 'warning' : 'neutral'} size="md" className="shrink-0">
           {dataKindLabel(info.kind)}
         </Chip>
@@ -662,9 +650,9 @@ function ConfigScope({ children }: { children: React.ReactNode }) {
   if (canWrite) return <>{children}</>
   return (
     <>
-      <div className="mx-5 mt-5 flex items-center gap-2 px-3 h-9 rounded border border-warning/30 bg-warning/15 text-label text-warning-text" role="status">
-        <Eye size={14} className="shrink-0" aria-hidden />
-        <span className="min-w-0 truncate">{readOnlyTitle}. Turn off Show demo data in General to edit your own configuration.</span>
+      <div className="mt-5 flex items-start gap-2 px-3 py-2 rounded border border-warning/30 bg-warning/15 text-label text-warning-text" role="status">
+        <Eye size={14} className="shrink-0 mt-px" aria-hidden />
+        <span className="min-w-0 text-pretty">{readOnlyTitle}. Turn off Show demo data in General to edit your own configuration.</span>
       </div>
       <fieldset disabled title={readOnlyTitle} className="min-w-0">
         {children}
@@ -741,7 +729,7 @@ function ProfilesSection() {
         </p>
       ) : (
         <>
-          <div className="card mt-3 divide-y divide-border-default overflow-hidden" role="list" aria-label="Profiles">
+          <div className="card mt-3 divide-y divide-border-default/70 overflow-hidden" role="list" aria-label="Profiles">
             {profiles.map(p => (
               <div
                 key={p.slug}
@@ -775,7 +763,7 @@ function ProfilesSection() {
                     aria-label={`Switch to ${p.label || p.slug}`}
                     className="shrink-0"
                   >
-                    {switching === p.slug ? 'Switching…' : 'Switch'}
+                    <StableLabel current={switching === p.slug ? 'Switching…' : 'Switch'} options={['Switch', 'Switching…']} />
                   </Button>
                 )}
               </div>
@@ -802,7 +790,7 @@ function ProfilesSection() {
                   id="profile-create-slug"
                   value={slug}
                   onChange={e => setSlug(e.target.value)}
-                  placeholder="slug (e.g. cph-student)"
+                  placeholder="Slug, e.g. lyon-search…"
                   spellCheck={false}
                   className="input font-mono"
                 />
@@ -813,7 +801,7 @@ function ProfilesSection() {
                   id="profile-create-label"
                   value={label}
                   onChange={e => setLabel(e.target.value)}
-                  placeholder="Label (optional)"
+                  placeholder="Label, optional, e.g. Lyon search…"
                   onKeyDown={e => { if (e.key === 'Enter') void handleCreate() }}
                   className="input"
                 />
@@ -841,7 +829,7 @@ function ProfilesSection() {
                 icon={created ? <Check size={13} aria-hidden="true" /> : undefined}
                 className="shrink-0"
               >
-                {creating ? 'Creating…' : created ? 'Created' : 'Create profile'}
+                <StableLabel current={creating ? 'Creating…' : created ? 'Created' : 'Create profile'} options={['Create profile', 'Creating…', 'Created']} />
               </Button>
             </div>
             {(hint || (duplicate && trimmedSlug)) && (
@@ -893,10 +881,10 @@ function RolesTab() {
   // we loaded. Dream Companies + Target Locations have their own save
   // buttons and dirty-track separately under different source ids, so
   // they coexist cleanly.
+  const rolesDirty = JSON.stringify(roles) !== JSON.stringify(baselineRoles)
   useEffect(() => {
-    const dirty = JSON.stringify(roles) !== JSON.stringify(baselineRoles)
-    setConfigDirty('roles', 'roles-primary', dirty)
-  }, [roles, baselineRoles, setConfigDirty])
+    setConfigDirty('roles', 'roles-primary', rolesDirty)
+  }, [rolesDirty, setConfigDirty])
   useEffect(() => () => setConfigDirty('roles', 'roles-primary', false), [setConfigDirty])
 
   const registerSaveHandler = useConfigDirty(s => s.registerSaveHandler)
@@ -943,7 +931,7 @@ function RolesTab() {
       >
         <div className="mt-3 flex flex-wrap items-center gap-1.5 min-h-6" role="list" aria-label="Selected role archetypes">
           {roles.length === 0 ? (
-            <span className="text-label text-text-4">No roles selected. Pick from the suggestions or browse below.</span>
+            <span className="text-label text-text-3">No roles selected. Add one below or pick from the full list.</span>
           ) : (
             roles.map(role => (
               <Chip key={role} role="listitem" tone="accent" size="md">
@@ -962,19 +950,15 @@ function RolesTab() {
 
         {suggestions.length > 0 && (
           <div className="mt-4">
-            <div className="flex items-center gap-3 mb-2">
-              <span className="label" aria-hidden="true">Related</span>
-              <div className="flex-1 h-px bg-border-default" aria-hidden="true" />
-            </div>
+            <div className="label mb-2" aria-hidden="true">Related roles</div>
             <div className="flex flex-wrap gap-1.5" role="list" aria-label="Suggested related roles">
-              {suggestions.map((role, i) => (
+              {suggestions.map(role => (
                 <button
                   key={role}
                   type="button"
                   onClick={() => addRole(role)}
                   aria-label={`Add suggested role: ${role}`}
-                  className="suggestion-chip chip chip-md border-dashed border-border-strong bg-transparent text-text-3 hover:border-accent/50 hover:text-accent-text hover:bg-accent-soft transition-colors duration-150 ease-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                  style={{ animationDelay: `${i * 40}ms` }}
+                  className="chip chip-md border-dashed border-border-strong bg-transparent text-text-3 hover:border-accent/50 hover:text-accent-text hover:bg-accent-soft transition-colors duration-150 ease-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                 >
                   <Plus size={11} className="shrink-0" aria-hidden="true" />
                   {role}
@@ -992,14 +976,14 @@ function RolesTab() {
             value={addInput}
             onChange={e => setAddInput(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addRole(addInput) } }}
-            placeholder="Add a custom role and press Enter…"
+            placeholder="Add a custom role (e.g. Pricing Analyst) and press Enter…"
             aria-label="Add a custom role — press Enter or comma to confirm"
             className="input"
           />
         </div>
       </SettingRow>
 
-      <SettingRow title="Browse all" description="All archetypes in the suggestion graph. Click any to add or remove.">
+      <SettingRow title="All roles" description="Every archetype the suggestions know. Click one to add or remove it.">
         <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="All role archetypes">
           {ROLE_GRAPH_KEYS.map(role => {
             const selected = roles.includes(role)
@@ -1024,29 +1008,22 @@ function RolesTab() {
             )
           })}
         </div>
+        <SaveBar
+          target={<><Code>target_roles.primary</Code> in <Code>user/profile.yml</Code></>}
+          dirty={rolesDirty}
+          saving={saving}
+          saved={saved}
+          onSave={handleSave}
+          disabled={roles.length === 0}
+          disabledReason={roles.length === 0 ? 'Select at least one role first' : undefined}
+          idleLabel="Save roles"
+          what="roles"
+        />
       </SettingRow>
 
       <DreamCompaniesSection rawYaml={raw} />
 
       <TargetLocationsSection rawYaml={raw} />
-
-      <div className="px-5 py-4 flex items-center justify-between gap-3">
-        <p className="text-label text-text-3">
-          Saved to <code className="font-mono text-micro text-text-2 bg-bg-elevated px-1 py-0.5 rounded-sm">target_roles.primary</code> in <code className="font-mono text-micro text-text-2 bg-bg-elevated px-1 py-0.5 rounded-sm">user/profile.yml</code>
-        </p>
-        <Button
-          tone="primary"
-          size="sm"
-          onClick={handleSave}
-          disabled={saving || roles.length === 0}
-          aria-busy={saving}
-          aria-label={saving ? 'Saving roles…' : saved ? 'Roles saved' : 'Save roles'}
-          icon={saved ? <Check size={13} aria-hidden="true" /> : undefined}
-          className="shrink-0"
-        >
-          {saving ? 'Saving…' : saved ? 'Saved' : 'Save roles'}
-        </Button>
-      </div>
     </div>
   )
 }
@@ -1106,11 +1083,11 @@ function DreamCompaniesSection({ rawYaml }: { rawYaml: string | null }) {
   return (
     <SettingRow
       title="Dream companies"
-      description="Floors Brand Value at 10 and Aspirational Fit at 8.0 in scoring — the user wants their foot in the door regardless of function match."
+      description="Floors Brand Value at 10 and Aspirational Fit at 8.0 in scoring: you want a foot in the door at these, whatever the function."
     >
       <div className="mt-3 flex flex-wrap items-center gap-1.5 min-h-6" role="list" aria-label="Dream companies">
         {names.length === 0 ? (
-          <span className="text-label text-text-4">No dream companies yet. Add the brands you'd most want to work for.</span>
+          <span className="text-label text-text-3">No dream companies yet. Add the brands you’d most want to work for.</span>
         ) : (
           names.map(n => (
             <Chip
@@ -1134,7 +1111,7 @@ function DreamCompaniesSection({ rawYaml }: { rawYaml: string | null }) {
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add() } }}
-          placeholder="Add a company (e.g. Stripe, Datadog) and press Enter…"
+          placeholder="Add a company (e.g. Nimbus Robotics) and press Enter…"
           aria-label="Add a dream company — press Enter or comma to confirm"
           className="input flex-1"
         />
@@ -1148,7 +1125,7 @@ function DreamCompaniesSection({ rawYaml }: { rawYaml: string | null }) {
           icon={savedAt ? <Check size={13} aria-hidden="true" /> : undefined}
           className="shrink-0"
         >
-          {saving ? 'Saving…' : savedAt ? 'Saved' : 'Save'}
+          <StableLabel current={saving ? 'Saving…' : savedAt ? 'Saved' : 'Save'} options={['Save', 'Saving…', 'Saved']} />
         </Button>
       </div>
     </SettingRow>
@@ -1259,17 +1236,17 @@ function TargetLocationsSection({ rawYaml }: { rawYaml: string | null }) {
   return (
     <SettingRow
       title="Target locations"
-      description="Cities you want to work in, in priority order. Drives the Best Cities scoring dimension — top of list scores 9-10, bottom of list 6-7, anything not listed scores lower."
+      description="Cities you want to work in, in priority order. Drives the Best Cities scoring dimension: the top of the list scores 9–10, the bottom 6–7, anywhere not listed lower."
     >
       <div className="mt-3 flex flex-wrap items-center gap-1.5 min-h-6" role="list" aria-label="Target cities in priority order">
         {cities.length === 0 ? (
-          <span className="text-label text-text-4">No target locations yet. Add the cities you'd actually relocate to.</span>
+          <span className="text-label text-text-3">No target locations yet. Add the cities you’d actually relocate to.</span>
         ) : (
           cities.map((c, i) => (
             <Chip key={c} role="listitem" size="md">
-              <span className="text-text-4" aria-label={`Priority ${i + 1}`}>#{i + 1}</span>
+              <span className="text-text-4 tabular-nums" aria-label={`Priority ${i + 1}`}>{i + 1}</span>
               {c}
-              <span className="inline-flex items-center -mr-1">
+              <span className="inline-flex items-center gap-0.5 -mr-1">
                 <ChipControl
                   onClick={() => move(c, -1)}
                   disabled={i === 0}
@@ -1301,7 +1278,7 @@ function TargetLocationsSection({ rawYaml }: { rawYaml: string | null }) {
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add() } }}
-          placeholder="Add a city (e.g. Lyon, Vienna, Berlin) and press Enter…"
+          placeholder="Add a city (e.g. Lyon) and press Enter…"
           aria-label="Add a target city — press Enter or comma to confirm"
           className="input flex-1"
         />
@@ -1315,7 +1292,7 @@ function TargetLocationsSection({ rawYaml }: { rawYaml: string | null }) {
           icon={savedAt ? <Check size={13} aria-hidden="true" /> : undefined}
           className="shrink-0"
         >
-          {saving ? 'Saving…' : savedAt ? 'Saved' : 'Save'}
+          <StableLabel current={saving ? 'Saving…' : savedAt ? 'Saved' : 'Save'} options={['Save', 'Saving…', 'Saved']} />
         </Button>
       </div>
     </SettingRow>
@@ -1371,6 +1348,7 @@ function PortalsTab() {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const setConfigDirty = useConfigDirty(s => s.setDirty)
+  const portalsDirty = useConfigDirty(s => s.portals.size > 0)
 
   useEffect(() => {
     ipc.readFile('user/portals.yml').then(text => {
@@ -1449,6 +1427,8 @@ function PortalsTab() {
     setCompanies(prev => prev.filter(c => c.name !== name))
     if (raw) setRaw(removeCompany(raw, name))
   }
+
+  const closeAddCompany = () => { setShowAddCompany(false); setNewCompanyName(''); setNewCompanyUrl('') }
 
   const handleAddCompany = async () => {
     const name = newCompanyName.trim()
@@ -1541,14 +1521,14 @@ function PortalsTab() {
           className="mt-3"
           aria-label="Exclude keywords" />
         {negative.length > 8 && (
-          <p className="mt-2 text-label text-warning-text" role="alert">{negative.length} exclusions. Review them periodically to avoid over-filtering.</p>
+          <p className="mt-2 text-label text-warning-text">{negative.length} exclusions. Review them now and then so the filter doesn’t drop listings you want.</p>
         )}
       </SettingRow>
 
       {/* Companies */}
       <SettingRow
         title="Tracked companies"
-        description={`${enabledCount} of ${companies.length} active for scanning. Toggle to enable/disable — changes take effect on next scan.`}
+        description={`${enabledCount} of ${companies.length} active for scanning. Switch one off to skip it; changes apply from the next scan.`}
       >
         <div className="mt-3 space-y-2">
           {/* Search */}
@@ -1582,37 +1562,26 @@ function PortalsTab() {
             aria-label="Tracked companies"
           >
             {filteredCompanies.length === 0 ? (
-              <div className="px-4 py-6 text-center text-label text-text-4">No companies match</div>
+              <div className="px-4 py-6 text-center text-label text-text-3">No companies match “{companySearch}”.</div>
             ) : (
               filteredCompanies.map(company => (
                 <div
                   key={company.name}
                   role="listitem"
-                  className={cn(
-                    'flex items-center gap-3 px-3 h-10 group',
-                    !company.enabled && 'opacity-50',
-                  )}
+                  className="flex items-center gap-3 pl-3 pr-1.5 h-10 group"
                 >
-                  {/* Toggle switch */}
-                  <button
-                    role="switch"
-                    aria-checked={company.enabled}
-                    aria-label={`${company.enabled ? 'Disable' : 'Enable'} scanning for ${company.name}`}
-                    onClick={() => toggleCompany(company.name)}
-                    className={cn(
-                      'relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-quart focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-                      company.enabled ? 'bg-accent' : 'bg-border-strong',
-                    )}
-                  >
-                    <span className={cn(
-                      'pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200',
-                      company.enabled ? 'translate-x-4' : 'translate-x-0',
-                    )} aria-hidden="true" />
-                  </button>
+                  <Switch
+                    checked={company.enabled}
+                    onChange={() => toggleCompany(company.name)}
+                    label={`Scan ${displayName(company.name)}`}
+                    labelHidden
+                    className="shrink-0"
+                  />
 
                   {/* Info — name, scan method and notes on one 40px line;
-                      the full notes ride on the title. */}
-                  <div className="flex-1 min-w-0 flex items-center gap-2">
+                      the full notes ride on the title. A company switched
+                      off recedes; its switch stays crisp. */}
+                  <div className={cn('flex-1 min-w-0 flex items-center gap-2 transition-opacity duration-150', !company.enabled && 'opacity-50')}>
                     {/* Click the name → open the careers page in the
                         system browser. Falls back to plain text if
                         there's no careers_url on the entry. */}
@@ -1620,14 +1589,14 @@ function PortalsTab() {
                       <button
                         type="button"
                         onClick={() => ipc.openExternal(company.careers_url)}
-                        aria-label={`Open ${company.name} careers page`}
+                        aria-label={`Open ${displayName(company.name)} careers page`}
                         title={company.careers_url}
-                        className="text-body font-medium text-text-1 truncate max-w-[45%] shrink-0 hover:text-accent-text hover:underline underline-offset-2 transition-colors text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                        className="text-body font-medium text-text-1 truncate max-w-[45%] shrink-0 cursor-pointer hover:text-accent-text hover:underline underline-offset-2 transition-colors duration-150 text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                       >
-                        {company.name}
+                        {displayName(company.name)}
                       </button>
                     ) : (
-                      <span className="text-body font-medium text-text-1 truncate max-w-[45%] shrink-0">{company.name}</span>
+                      <span className="text-body font-medium text-text-1 truncate max-w-[45%] shrink-0" title={displayName(company.name)}>{displayName(company.name)}</span>
                     )}
                     <ScanMethodBadge method={company.scan_method} />
                     {company.notes && (
@@ -1635,15 +1604,16 @@ function PortalsTab() {
                     )}
                   </div>
 
-                  {/* Remove */}
+                  {/* Remove — appears on row hover, holds its slot, and is
+                      reachable by Tab. */}
                   <Button
                     tone="ghost"
                     size="xs"
                     iconOnly
                     onClick={() => handleRemoveCompany(company.name)}
-                    aria-label={`Remove ${company.name}`}
+                    aria-label={`Remove ${displayName(company.name)}`}
                     icon={<Trash2 size={13} aria-hidden="true" />}
-                    className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-danger"
+                    className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [&:not(:disabled)]:hover:text-danger"
                   />
                 </div>
               ))
@@ -1652,13 +1622,20 @@ function PortalsTab() {
 
           {/* Add company */}
           {showAddCompany ? (
-            <div className="flex items-center gap-2 pt-1" role="group" aria-label="Add a new company">
+            <div
+              className="flex items-center gap-2 pt-1"
+              role="group"
+              aria-label="Add a new company"
+              onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); closeAddCompany() } }}
+            >
               <label htmlFor="new-company-name" className="sr-only">Company name</label>
               <input
                 id="new-company-name"
                 value={newCompanyName}
                 onChange={e => setNewCompanyName(e.target.value)}
-                placeholder="Company name"
+                onKeyDown={e => { if (e.key === 'Enter') void handleAddCompany() }}
+                placeholder="Company name, e.g. Nimbus Robotics…"
+                autoFocus
                 className="input flex-1"
               />
               <label htmlFor="new-company-url" className="sr-only">Careers page URL</label>
@@ -1666,9 +1643,9 @@ function PortalsTab() {
                 id="new-company-url"
                 value={newCompanyUrl}
                 onChange={e => setNewCompanyUrl(e.target.value)}
-                placeholder="Careers URL"
+                placeholder="Careers page URL, optional…"
                 className="input flex-1"
-                onKeyDown={e => { if (e.key === 'Enter') handleAddCompany() }}
+                onKeyDown={e => { if (e.key === 'Enter') void handleAddCompany() }}
               />
               <Button
                 tone="secondary"
@@ -1683,7 +1660,7 @@ function PortalsTab() {
                 tone="ghost"
                 size="xs"
                 iconOnly
-                onClick={() => { setShowAddCompany(false); setNewCompanyName(''); setNewCompanyUrl('') }}
+                onClick={closeAddCompany}
                 aria-label="Cancel adding company"
                 icon={<X size={13} aria-hidden="true" />}
                 className="shrink-0"
@@ -1697,7 +1674,7 @@ function PortalsTab() {
               icon={<Plus size={13} aria-hidden="true" />}
               className="-ml-2"
             >
-              Add company
+              Add company…
             </Button>
           )}
         </div>
@@ -1746,22 +1723,16 @@ function PortalsTab() {
         )}
       </SettingRow>
 
-      <div className="px-5 py-4 flex items-center justify-between gap-3">
-        <p className="text-label text-text-3">
-          Saved to <code className="font-mono text-micro text-text-2 bg-bg-elevated px-1 py-0.5 rounded-sm">user/portals.yml</code>
-        </p>
-        <Button
-          tone="primary"
-          size="sm"
-          onClick={handleSave}
-          disabled={saving}
-          aria-busy={saving}
-          aria-label={saving ? 'Saving portals…' : saved ? 'Portals saved' : 'Save portals'}
-          icon={saved ? <Check size={13} aria-hidden="true" /> : undefined}
-          className="shrink-0"
-        >
-          {saving ? 'Saving…' : saved ? 'Saved' : 'Save'}
-        </Button>
+      <div className="pb-5">
+        <SaveBar
+          target={<Code>user/portals.yml</Code>}
+          dirty={portalsDirty}
+          saving={saving}
+          saved={saved}
+          onSave={handleSave}
+          idleLabel="Save"
+          what="portals"
+        />
       </div>
     </div>
   )
@@ -1769,6 +1740,19 @@ function PortalsTab() {
 
 // ─── Shared sub-components ────────────────────────────────────────────────────
 
+// The page's one measure (DESIGN-meta § 5): centred, max-w-column, the
+// gutter outside it so every block on every tab shares the same two edges.
+function Column({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="px-5 pb-8">
+      <div className="mx-auto w-full max-w-column">{children}</div>
+    </div>
+  )
+}
+
+// One section of a settings tab: heading, a description at a readable
+// measure, then its controls. Sections are divided by one hairline; the last
+// one on the page has none under it.
 function SettingRow({ title, description, children }: {
   title: string; description: string; children?: React.ReactNode
 }) {
@@ -1776,18 +1760,105 @@ function SettingRow({ title, description, children }: {
   const descId = useId()
   return (
     <div
-      className="px-5 py-5 border-b border-border-default"
+      className="py-6 border-b border-border-default last:border-b-0"
       role="group"
       aria-labelledby={headingId}
       aria-describedby={descId}
     >
-      <div className="max-w-2xl">
-        <h3 id={headingId} className="text-section text-text-1">{title}</h3>
-        <p id={descId} className="text-label text-text-3 mt-0.5">{description}</p>
-        {children}
+      <h3 id={headingId} className="text-section text-text-1">{title}</h3>
+      <p id={descId} className="text-label text-text-3 mt-1 max-w-2xl text-pretty">{description}</p>
+      {children}
+    </div>
+  )
+}
+
+// A read-only path in a mono well. Long paths lose their start, not their
+// end, so the folder name stays visible; the full path rides on the title.
+function PathWell({ path, label }: { path: string | null | undefined; label: string }) {
+  return (
+    <div
+      className="flex-1 min-w-0 h-7 flex items-center px-2.5 rounded border border-border-default bg-bg-elevated text-label"
+      aria-label={label}
+    >
+      {path ? (
+        <PathText path={path} className="w-full text-text-2" />
+      ) : (
+        <span className="text-text-4">Not set</span>
+      )}
+    </div>
+  )
+}
+
+// A button label that changes ("Save" → "Saving…" → "Saved") without the
+// button changing width: every variant sits in the same grid cell and only
+// the current one is visible.
+function StableLabel({ current, options }: { current: string; options: string[] }) {
+  return (
+    <span className="inline-grid">
+      {options.map(o => (
+        <span
+          key={o}
+          aria-hidden={o !== current || undefined}
+          className={cn('col-start-1 row-start-1 text-center', o !== current && 'invisible')}
+        >
+          {o}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function Code({ children }: { children: React.ReactNode }) {
+  return <code className="font-mono text-micro text-text-2 bg-bg-elevated px-1 py-0.5 rounded-sm">{children}</code>
+}
+
+// The save row under a form: where it writes on the left, the unsaved cue and
+// the button on the right. The button keeps its width through Saving… and
+// Saved; the cue holds its slot so nothing shifts when it appears.
+function SaveBar({ target, dirty, saving, saved, onSave, disabled, disabledReason, idleLabel, what }: {
+  target: React.ReactNode
+  dirty: boolean
+  saving: boolean
+  saved: boolean
+  onSave: () => void
+  disabled?: boolean
+  disabledReason?: string
+  idleLabel: string
+  what: string
+}) {
+  return (
+    <div className="mt-5 flex items-center justify-between gap-3">
+      <p className="min-w-0 text-label text-text-3">Saved to {target}</p>
+      <div className="flex items-center gap-3 shrink-0">
+        <span
+          className={cn('flex items-center gap-1.5 text-label text-text-3 transition-opacity duration-150', !(dirty && !saving) && 'opacity-0')}
+          aria-hidden={!(dirty && !saving)}
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-accent" aria-hidden />
+          Unsaved changes
+        </span>
+        <Button
+          tone="primary"
+          size="sm"
+          onClick={onSave}
+          disabled={saving || disabled}
+          title={disabledReason}
+          aria-busy={saving}
+          aria-label={saving ? `Saving ${what}…` : saved ? `${what[0].toUpperCase()}${what.slice(1)} saved` : `Save ${what}`}
+          icon={saved ? <Check size={13} aria-hidden="true" /> : undefined}
+          className="shrink-0"
+        >
+          <StableLabel current={saving ? 'Saving…' : saved ? 'Saved' : idleLabel} options={[idleLabel, 'Saving…', 'Saved']} />
+        </Button>
       </div>
     </div>
   )
+}
+
+// Company names in portals.yml may be quoted ("Northwind Analytics"); the
+// entry keeps the raw form for patching, the UI shows the bare name.
+function displayName(raw: string): string {
+  return raw.replace(/^(["'])(.*)\1$/, '$2')
 }
 
 // Scan method is a property of the entry, not a state — neutral chip.
@@ -1825,38 +1896,22 @@ function ScanMethodBadge({ method }: { method: 'api' | 'websearch' | 'unknown' }
   )
 }
 
-// 16px ghost control inside a chip (remove / reorder). Icon-only: the
-// caller supplies the accessible name and any aria-disabled.
+// 16px ghost control inside a chip (remove / reorder). The glyph stays 16px;
+// an invisible 24px hit area around it keeps it easy to hit (§ 7a). Icon-only:
+// the caller supplies the accessible name and any aria-disabled.
 function ChipControl({ className, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
       type="button"
       {...rest}
-      className={cn('btn btn-ghost h-4 w-4 px-0 rounded-sm text-text-4 hover:bg-bg-panel', className)}
+      className={cn(
+        "btn btn-ghost relative h-4 w-4 px-0 rounded-sm text-text-4 [&:not(:disabled)]:hover:bg-bg-panel",
+        "after:absolute after:-inset-1 after:content-['']",
+        className,
+      )}
     >
       {children}
     </button>
-  )
-}
-
-function Field({ label, value, onChange, placeholder, type = 'text' }: {
-  label: string; value: string
-  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void
-  placeholder: string; type?: string
-}) {
-  const inputId = useId()
-  return (
-    <div>
-      {label && <label htmlFor={inputId} className="label block mb-1">{label}</label>}
-      <input
-        id={inputId}
-        type={type}
-        value={value}
-        onChange={onChange}
-        placeholder={placeholder}
-        className="input"
-      />
-    </div>
   )
 }
 
@@ -1869,12 +1924,14 @@ function TagInput({ tags, onRemove, input, setInput, onAdd, className, 'aria-lab
   'aria-label'?: string
 }) {
   const inputId = useId()
+  const inputRef = useRef<HTMLInputElement>(null)
   const label = ariaLabel ?? 'Tag list'
   return (
     <div
+      onMouseDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); inputRef.current?.focus() } }}
       className={cn(
-        'card p-2.5 flex flex-wrap items-center gap-1.5 min-h-[46px] transition-colors duration-150',
-        'focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/20',
+        'card p-2 flex flex-wrap items-center gap-1.5 min-h-10 cursor-text transition-[border-color,box-shadow] duration-150',
+        'focus-within:border-accent/60 focus-within:ring-[3px] focus-within:ring-accent/15',
         className,
       )}
       role="group"
@@ -1891,67 +1948,65 @@ function TagInput({ tags, onRemove, input, setInput, onAdd, className, 'aria-lab
       <label htmlFor={inputId} className="sr-only">Add a keyword — press Enter or comma to confirm</label>
       <input
         id={inputId}
+        ref={inputRef}
         value={input}
         onChange={e => setInput(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); onAdd() } }}
-        placeholder="Type and press Enter…"
-        className="flex-1 min-w-24 h-6 px-1 bg-transparent outline-none text-body text-text-1 placeholder:text-text-4"
+        placeholder="Add a keyword and press Enter…"
+        className="flex-1 min-w-40 h-6 px-1 bg-transparent outline-none text-body text-text-1 placeholder:text-text-4"
       />
     </div>
   )
 }
 
+// Stands in for a form tab while its YAML loads: two sections at their real
+// rhythm (heading, description, a control block), so nothing jumps.
 function LoadingRows() {
   return (
-    <div className="p-5 space-y-3">
-      {[48, 72, 48, 60].map((w, i) => (
-        <div key={i} className="shimmer h-3 rounded" style={{ width: `${w}%` }} />
+    <div aria-busy="true" aria-label="Loading">
+      {[0, 1].map(i => (
+        <div key={i} className="py-6 border-b border-border-default last:border-b-0">
+          <div className="shimmer h-4 w-36 rounded" />
+          <div className="shimmer h-3 w-3/5 rounded mt-2" />
+          <div className="shimmer h-20 rounded-lg mt-4" />
+        </div>
       ))}
     </div>
   )
 }
 
+type ModelId = 'sonnet' | 'opus' | 'haiku'
+
+const MODEL_OPTIONS: ReadonlyArray<SegmentedOption<ModelId>> = [
+  { value: 'sonnet', label: 'Sonnet', title: 'Cheaper and fast' },
+  { value: 'opus',   label: 'Opus',   title: 'More thorough' },
+]
+
+// One model assignment: the same row anatomy as a feature switch (title and
+// description on the left, the control on the right edge, on the title line).
 function ModelChoice({ label, sub, value, onChange, disabled = false }: {
   label: string
   sub: string
-  value: 'sonnet' | 'opus' | 'haiku'
-  onChange: (m: 'sonnet' | 'opus' | 'haiku') => void
+  value: ModelId
+  onChange: (m: ModelId) => void
   disabled?: boolean
 }) {
+  const labelId = useId()
   const descId = useId()
-  const options: Array<{ id: 'sonnet' | 'opus' | 'haiku'; name: string; tag: string }> = [
-    { id: 'sonnet', name: 'Sonnet', tag: 'cheaper · fast' },
-    { id: 'opus',   name: 'Opus',   tag: 'thorough'      },
-  ]
   return (
-    <div className={cn('flex items-start justify-between gap-6 py-1', disabled && 'opacity-60')}>
-      <div className="min-w-0" id={descId}>
-        <div className="text-body font-medium text-text-1">{label}</div>
-        <div className="text-label text-text-3 mt-0.5">{sub}</div>
+    <div className="flex items-start justify-between gap-6">
+      <div className="min-w-0 max-w-2xl">
+        <div id={labelId} className="text-body font-medium text-text-1">{label}</div>
+        <div id={descId} className="text-label text-text-3 mt-0.5 text-pretty">{sub}</div>
       </div>
-      <div
-        className="flex rounded border border-border-default overflow-hidden divide-x divide-border-default shrink-0"
-        role="group"
-        aria-label={`Model for ${label}`}
-        aria-describedby={descId}
-      >
-        {options.map(opt => (
-          <button
-            key={opt.id}
-            type="button"
-            onClick={() => !disabled && onChange(opt.id)}
-            disabled={disabled}
-            aria-pressed={value === opt.id}
-            title={disabled ? 'Locked' : opt.tag}
-            className={cn(
-              'btn btn-xs rounded-none focus-visible:ring-inset',
-              value === opt.id ? 'btn-tinted' : 'btn-ghost',
-            )}
-          >
-            {opt.name}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        options={MODEL_OPTIONS}
+        value={value}
+        onChange={onChange}
+        disabled={disabled}
+        ariaLabelledBy={labelId}
+        className="shrink-0 -mt-1"
+      />
     </div>
   )
 }

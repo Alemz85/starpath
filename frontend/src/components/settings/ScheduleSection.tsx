@@ -1,12 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Check, FileText, Lightbulb, Eye } from 'lucide-react'
-import { cn } from '@/lib/utils'
 import { useAppStore } from '@/store/app'
 import { useWriteGate } from '@/store/dataRoot'
 import { ipc } from '@/lib/ipc'
-import { Button, Chip, Switch } from '@/components/ui'
+import { Button, Chip, Segmented, type SegmentedOption } from '@/components/ui'
+import { FeatureToggle } from '@/components/settings/FeatureToggle'
+import { PathText } from '@/components/settings/PathText'
 import {
   MINUTE_CHOICES, TOP_CHOICES, WEEKDAY_NAMES, WEEKDAY_ORDER, evaluationCapLine, formatWhen, jobStateLine, parseScheduleStatus,
   parseSlotSuggestion, runResultChip, sameSlot, schedulerArgs, slotLabel,
@@ -23,6 +24,14 @@ import {
 
 const POLL_WHILE_RUNNING_MS = 20_000
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
+
+// The worker model for scheduled evaluations: '' is the batch runner's own
+// default (the latest Opus, same as manual evaluations).
+const WORKER_MODELS: ReadonlyArray<SegmentedOption<string>> = [
+  { value: '',       label: 'Default', title: 'The batch runner’s own default: the latest Opus, same as manual evaluations' },
+  { value: 'sonnet', label: 'Sonnet' },
+  { value: 'opus',   label: 'Opus' },
+]
 
 type Loaded =
   | { state: 'loading' }
@@ -124,21 +133,21 @@ export function ScheduleSection() {
 
   return (
     <div className="mt-4 space-y-4">
-      <SwitchRow
+      <FeatureToggle
         label="Run on its own"
         sub={`${jobStateLine(status)} Scans the job boards at most once every 7 days (counted from the last run, manual or scheduled) and ranks the new listings. It never applies or sends anything.`}
-        checked={status.installed}
+        value={status.installed}
         onChange={(on) => { if (on !== status.installed) void (on ? turnOn() : turnOff()) }}
         disabled={busy}
       />
 
       <div className="space-y-3">
-        <SwitchRow
+        <FeatureToggle
           label="Evaluate automatically"
           sub={status.options.evaluate
             ? `On. Each run also starts Claude workers that score the best new listings and write reports and tracker rows. They run unattended with permission prompts skipped, so nobody confirms their actions. ${evaluationCapLine(status.options)}`
             : 'Off. Runs only scan and rank, which costs no Claude usage. Turn on to also start unattended Claude workers (permission prompts skipped) that score the best new listings.'}
-          checked={status.options.evaluate}
+          value={status.options.evaluate}
           onChange={(on) => { if (on !== status.options.evaluate) void apply('Changing evaluations', schedulerArgs.setEvaluate(on), on ? 'Scheduled runs will evaluate listings.' : 'Scheduled runs will only scan and rank.') }}
           disabled={busy}
         />
@@ -146,21 +155,14 @@ export function ScheduleSection() {
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-label">
             <div className="flex items-center gap-2">
               <span className="text-text-3" id="sched-model-label">Worker model</span>
-              <div className="flex rounded border border-border-default overflow-hidden divide-x divide-border-default" role="group" aria-labelledby="sched-model-label">
-                {([['', 'Default'], ['sonnet', 'Sonnet'], ['opus', 'Opus']] as const).map(([id, name]) => (
-                  <button
-                    key={id || 'default'}
-                    type="button"
-                    disabled={busy}
-                    aria-pressed={status.options.model === id}
-                    title={id === '' ? 'The batch runner\'s own default: the latest Opus, same as manual evaluations' : undefined}
-                    onClick={() => { if (status.options.model !== id) void apply('Changing the model', schedulerArgs.setModel(id), `Workers will use ${id ? name : 'the default model'}.`) }}
-                    className={cn('btn btn-xs rounded-none focus-visible:ring-inset', status.options.model === id ? 'btn-tinted' : 'btn-ghost')}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
+              <Segmented
+                size="sm"
+                ariaLabelledBy="sched-model-label"
+                disabled={busy}
+                value={status.options.model}
+                options={WORKER_MODELS}
+                onChange={id => { if (status.options.model !== id) void apply('Changing the model', schedulerArgs.setModel(id), `Workers will use ${id ? WORKER_MODELS.find(m => m.value === id)?.label : 'the default model'}.`) }}
+              />
             </div>
             <label className="flex items-center gap-2">
               <span className="text-text-3">Listings per run</span>
@@ -239,10 +241,10 @@ export function ScheduleSection() {
               : <span className="text-text-3">Not scheduled</span>}
         </dd>
         <dt className="text-text-3">Runs in</dt>
-        <dd className="min-w-0 truncate font-mono text-text-2" title={status.root}>{status.root}</dd>
+        <dd className="min-w-0"><PathText path={status.root} className="text-text-2" /></dd>
         <dt className="text-text-3">Log</dt>
         <dd className="min-w-0 flex items-center gap-2">
-          <span className="min-w-0 truncate font-mono text-text-2" title={status.logPath}>{status.logPath}</span>
+          <PathText path={status.logPath} className="text-text-2" />
           <Button
             tone="ghost"
             size="xs"
@@ -275,35 +277,6 @@ export function ScheduleSection() {
           {note.text}
         </p>
       )}
-    </div>
-  )
-}
-
-// An on/off setting: title and explanation on the left, the Switch on the
-// right, centred on the title line. The explanation describes the switch.
-function SwitchRow({ label, sub, checked, onChange, disabled }: {
-  label: string
-  sub: ReactNode
-  checked: boolean
-  onChange: (on: boolean) => void
-  disabled?: boolean
-}) {
-  const descId = useId()
-  return (
-    <div className="flex items-start justify-between gap-6 py-1">
-      <div className="min-w-0">
-        <div className="text-body font-medium text-text-1">{label}</div>
-        <div id={descId} className="text-label text-text-3 mt-0.5">{sub}</div>
-      </div>
-      <Switch
-        label={label}
-        labelHidden
-        checked={checked}
-        onChange={onChange}
-        disabled={disabled}
-        aria-describedby={descId}
-        className="shrink-0 mt-0.5"
-      />
     </div>
   )
 }
