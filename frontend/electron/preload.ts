@@ -59,6 +59,11 @@ const electronAPI = {
   trackerStatusHistory: (query?: unknown) => ipcRenderer.invoke('tracker:status-history', query ?? {}),
   trackerAmendStatus:   (req: unknown) => ipcRenderer.invoke('tracker:amend-status', req),
 
+  // Application context (application-meta.yml beside applications.md,
+  // scripts/lib/app-meta.mjs in main under the tracker lock).
+  appMetaList:   () => ipcRenderer.invoke('app-meta:list'),
+  appMetaUpdate: (req: unknown) => ipcRenderer.invoke('app-meta:update', req),
+
   // Agent → user Messages (data/agent-messages.jsonl, scripts/lib/messages-store.mjs
   // in main). messages:changed fires when the file changes on disk.
   messagesList:      ()             => ipcRenderer.invoke('messages:list'),

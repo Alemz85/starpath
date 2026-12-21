@@ -8,6 +8,7 @@ import { normalizeTier } from '@/lib/tierLevers'
 import { canWriteNow } from './dataRoot'
 import type { ScoreEntry, ScoutingEntry, ApplicationEntry, PipelineUrl, ReportFile, AppStatus } from '@/types'
 import type { StatusAmendResult, StatusChangeResult, StatusLogEntry } from '@/lib/statusLog'
+import type { AppMetaEntry, AppMetaPatch, AppMetaUpdateResult } from '@/lib/appMeta'
 import { buildListingDateQueries, listingDateKey, type ListingDatesMap } from '@/lib/listingDates'
 import { isoDayOf, parseReportPosted } from '@/lib/postedDate'
 
@@ -41,6 +42,10 @@ interface DataState {
    *  oldest first. Pair with `historyFor` / `rejectionStage` from
    *  `@/lib/statusLog` to read one application's history. */
   statusLog:    StatusLogEntry[]
+  /** Referral, timing and dated notes per application
+   *  (application-meta.yml beside applications.md). Read one with
+   *  `metaFor` from `@/lib/appMeta`. */
+  appMeta:      AppMetaEntry[]
   /** Deadline / posting date / first-scan date per listing from
    *  scan-history.tsv, keyed by `listingDateKey(company, role)` (every
    *  application and evaluated listing the scans saw). Filled just after the
@@ -78,6 +83,10 @@ interface DataState {
    *  (e.g. a rejection backfilled with an approximate date). Only the status
    *  log changes; `stage: ''` clears it. Null when writes are off (demo). */
   amendStatusEntry: (company: string, role: string, status: AppStatus, detail: { date?: string; stage?: string }) => Promise<StatusAmendResult | null>
+  /** Change one application's referral, dates or notes. Main runs
+   *  scripts/lib/app-meta.mjs under the tracker lock; the store then holds
+   *  the file's new state. Null when writes are off (demo). */
+  updateAppMeta: (app: { num: number; company: string; role: string }, patch: AppMetaPatch) => Promise<AppMetaUpdateResult | null>
   /** Hide a listing: added to data/hidden.tsv. Nothing else changes. */
   hideListing: (company: string, role: string) => Promise<void>
   /** Unhide: the listing's row leaves data/hidden.tsv. */
@@ -100,6 +109,7 @@ export const useDataStore = create<DataState>((set) => ({
   discarded:    new Set<string>(),
   hidden:       new Set<string>(),
   statusLog:    [],
+  appMeta:      [],
   listingDates: {},
   reportPosted: {},
   loaded:       false,
@@ -175,6 +185,16 @@ export const useDataStore = create<DataState>((set) => ({
     return result
   },
 
+  updateAppMeta: async (app, patch) => {
+    if (!canWriteNow()) return null
+    const res = await ipc.appMeta.update({ num: app.num, company: app.company, role: app.role, patch })
+    if (res?.ok) {
+      const appMeta = await ipc.appMeta.list().catch(() => null)
+      if (appMeta) set({ appMeta })
+    }
+    return res
+  },
+
   hideListing: async (company, role) => {
     if (!canWriteNow()) return
     const path = 'data/hidden.tsv'
@@ -242,7 +262,7 @@ let refreshInFlight: Promise<void> | null = null
 // ─── Loading ──────────────────────────────────────────────────────────────────
 
 async function loadAll() {
-  const [apps, scouting, scoreRows, pipelineRows, reportRows, scanHistRaw, discardedRaw, hiddenRaw, statusLog] = await Promise.all([
+  const [apps, scouting, scoreRows, pipelineRows, reportRows, scanHistRaw, discardedRaw, hiddenRaw, statusLog, appMeta] = await Promise.all([
     ipc.db.applications(),
     ipc.db.scouting(),
     ipc.db.scoreHistory(),
@@ -252,6 +272,7 @@ async function loadAll() {
     ipc.readFile('data/discarded.tsv'),
     ipc.readFile('data/hidden.tsv'),
     ipc.tracker.statusHistory(),
+    ipc.appMeta.list().catch(() => null),
   ])
 
   const applications = (apps ?? []).map(toApplicationEntry)
@@ -267,6 +288,7 @@ async function loadAll() {
     discarded:    parseListingMarks(discardedRaw),
     hidden:       parseListingMarks(hiddenRaw),
     statusLog:    statusLog ?? [],
+    appMeta:      appMeta ?? [],
   })
 
   // Dates second: main joins every listing to scan-history in one pass, and

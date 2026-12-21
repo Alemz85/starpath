@@ -42,6 +42,8 @@ import {
 import { Button, Chip, ScoreNumber, ScoreBar, SectionHeading } from '@/components/ui'
 import { loadJdArchive, reportNumberFor, type JdArchive } from '@/lib/jdArchive'
 import { mirroredPathCandidates, reportFileStem, reportPathCandidates, resolveReport } from '@/lib/reportMatch'
+import { metaFor } from '@/lib/appMeta'
+import { ApplicationContext, ReferralChip } from '@/components/applying/ApplicationContext'
 
 // ─── The report dossier ──────────────────────────────────────────────────────
 //
@@ -56,7 +58,7 @@ import { mirroredPathCandidates, reportFileStem, reportPathCandidates, resolveRe
 // and reads everything else itself, so any view can mount it. Scoring v2:
 // docs/scoring-v2.md.
 
-type Tab = 'scouting' | 'application' | 'listing' | 'history'
+type Tab = 'scouting' | 'application' | 'listing' | 'context' | 'history'
 
 interface SiblingInfo {
   company: string
@@ -124,6 +126,15 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
       .sort((a, b) => b.date.localeCompare(a.date))
   }, [scoreHistory, company, role])
   const historyAvailable = history.length >= 2
+
+  // The tracked application for this listing (company + role, the tracker's
+  // identity key) and its context: referral, timing, notes.
+  const application = useMemo(() => {
+    const c = company.trim().toLowerCase()
+    const r = role.trim().toLowerCase()
+    return applicationRows.find(a => a.company.trim().toLowerCase() === c && a.role.trim().toLowerCase() === r) ?? null
+  }, [applicationRows, company, role])
+  const appMeta = useDataStore(s => (application ? metaFor(s.appMeta, application) : null))
 
   // Live peer context (lib/peerRank.ts); null under the cohort gate or when
   // the feature is off, in which case the frozen block in the markdown stays.
@@ -446,6 +457,11 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
                   Listing unconfirmed
                 </Chip>
               )}
+              {appMeta?.referral && (
+                <button type="button" className="self-start rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40" onClick={() => setActiveTab('context')}>
+                  <ReferralChip entry={appMeta} />
+                </button>
+              )}
               <div className="flex items-center gap-2 flex-wrap">
                 <ApplyAction company={company} role={role} scoreEntry={scoreEntry} size="sm" />
                 {url && (
@@ -469,12 +485,13 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
           <TabButton label="Scouting report" active={activeTab === 'scouting'} disabled={!scoutingContent} onClick={() => setActiveTab('scouting')} />
           <TabButton label="Application prep" active={activeTab === 'application'} disabled={!applicationContent} onClick={() => setActiveTab('application')} hint="Not generated yet" />
           <TabButton label="Job listing" active={activeTab === 'listing'} disabled={false} onClick={() => setActiveTab('listing')} />
+          <TabButton label="Context" count={appMeta?.notes.length || undefined} active={activeTab === 'context'} disabled={!application} onClick={() => setActiveTab('context')} hint="Only for listings you track as applications" />
           <TabButton label="History" count={historyAvailable ? history.length : undefined} active={activeTab === 'history'} disabled={!historyAvailable} onClick={() => setActiveTab('history')} hint="Only one evaluation so far" />
         </div>
 
         {/* Body: section index + content */}
         <div className="flex-1 min-h-0 flex">
-          {!loading && !error && activeTab !== 'history' && (
+          {!loading && !error && activeTab !== 'history' && activeTab !== 'context' && (
             <SectionIndex scrollEl={scrollEl} contentKey={`${activeTab}:${company}:${role}`} />
           )}
           <div ref={setScrollEl} className="flex-1 min-w-0 overflow-y-auto pl-5 pr-8 py-6">
@@ -485,7 +502,8 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
                 ))}
               </div>
             )}
-            {error && <EmptyTab message={error} />}
+            {error && activeTab !== 'context' && <EmptyTab message={error} />}
+            {!loading && activeTab === 'context' && application && <ApplicationContext app={application} />}
             {!loading && !error && activeTab === 'scouting' && (
               scoutingContent
                 ? <ReportBody content={scoutingContent} entry={scoreEntry} peer={peer} onOpenComparable={onSwitchEntity} />

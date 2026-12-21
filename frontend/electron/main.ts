@@ -44,6 +44,7 @@ import { logoCacheNames, outcomeForStatus, provisionalIsStale, RATE_LIMIT_PAUSE_
 import { withCacheFlag } from '../src/lib/cacheFlag'
 import { load as loadYaml } from 'js-yaml'
 import type { AgentMessage, MessageStatus, MessageStatusResult } from '../src/lib/messages'
+import type { AppMetaEntry, AppMetaPatch, AppMetaUpdateRequest, AppMetaUpdateResult } from '../src/lib/appMeta'
 
 const execAsync = promisify(exec)
 
@@ -1035,6 +1036,100 @@ ipcMain.handle('tracker:status-history', async (_e, query: unknown): Promise<Sta
   } catch (e) {
     console.error('[tracker] status history failed:', e)
     return []
+  }
+})
+
+// ─── IPC: Application context ────────────────────────────────────────────────
+//
+// Referral, timing and dated notes per application (application-meta.yml
+// beside the real applications.md). Main runs the same code as
+// `node scripts/app-meta.mjs` (scripts/lib/app-meta.mjs): a read parses the
+// file, an update re-reads it under the applications.md tracker lock, applies
+// the patch to the entry matched by number (company and role guard it) and
+// writes atomically.
+
+interface AppMetaModule {
+  readMeta: (appsFile: string) => AppMetaEntry[]
+  updateMetaAsync: (req: {
+    appsFile: string
+    target: { num: number; company?: string; role?: string }
+    patch: AppMetaPatch
+  }) => Promise<{ entry: AppMetaEntry | null }>
+}
+
+function optDate(v: unknown, name: string): string | null | undefined {
+  if (v === undefined) return undefined
+  if (v === null || v === '') return null
+  if (typeof v !== 'string') throw new Error(`${name} must be a date string`)
+  return v.slice(0, 10)
+}
+
+/** Copy only the fields a patch may carry, with types checked (the module
+ *  validates dates and contents). */
+function sanitizeMetaPatch(raw: unknown): AppMetaPatch {
+  if (!raw || typeof raw !== 'object') throw new Error('patch must be an object')
+  const p = raw as Record<string, unknown>
+  const out: AppMetaPatch = {}
+  if ('referral' in p) {
+    if (p.referral == null) out.referral = null
+    else {
+      if (typeof p.referral !== 'object') throw new Error('referral must be an object')
+      const r = p.referral as Record<string, unknown>
+      out.referral = {
+        by: typeof r.by === 'string' ? r.by.slice(0, 200) : '',
+        contact: r.contact == null || r.contact === '' ? null : Number(r.contact),
+        date: optDate(r.date, 'referral date') ?? null,
+      }
+    }
+  }
+  for (const f of ['applied_at', 'posting_closed_at', 'outcome_at'] as const) {
+    const d = optDate(p[f], f)
+    if (d !== undefined) out[f] = d
+  }
+  if (p.addNote != null) {
+    if (typeof p.addNote !== 'object') throw new Error('addNote must be an object')
+    const n = p.addNote as Record<string, unknown>
+    if (typeof n.text !== 'string') throw new Error('a note needs text')
+    out.addNote = { text: n.text.slice(0, 4000), date: optDate(n.date, 'note date') ?? null }
+  }
+  if (p.removeNote != null) out.removeNote = Number(p.removeNote)
+  return out
+}
+
+ipcMain.handle('app-meta:list', async (): Promise<AppMetaEntry[]> => {
+  const hit = await resolveForRenderer('data/applications.md')
+  if (!hit || !hit.s.repoPath) return []
+  try {
+    const mod = await importRepoModule<AppMetaModule>(hit.s.repoPath, 'scripts/lib/app-meta.mjs')
+    return mod.readMeta(hit.r.abs)
+  } catch (e) {
+    // Older checkouts have no app-meta module: no context, not an error.
+    console.error('[app-meta] list failed:', e)
+    return []
+  }
+})
+
+ipcMain.handle('app-meta:update', async (_e, req: unknown): Promise<AppMetaUpdateResult> => {
+  try {
+    if (!req || typeof req !== 'object') throw new Error('request must be an object')
+    const r = req as Partial<AppMetaUpdateRequest>
+    const num = optNum(r.num)
+    if (num == null) throw new Error('num is required')
+    const patch = sanitizeMetaPatch(r.patch)
+    const hit = await resolveForRenderer('data/applications.md')
+    if (!hit || !hit.s.repoPath) return { ok: false, error: 'No repo path configured', code: 'ENOREPO' }
+    const refusal = demoWriteRefusal(hit.s.kind, hit.r, hit.s.isPersonal)
+    if (refusal) return { ok: false, error: refusal, code: 'EDEMO' }
+    const mod = await importRepoModule<AppMetaModule>(hit.s.repoPath, 'scripts/lib/app-meta.mjs')
+    const out = await mod.updateMetaAsync({
+      appsFile: hit.r.abs,
+      target: { num, company: optString(r.company, 'company'), role: optString(r.role, 'role') },
+      patch,
+    })
+    return { ok: true, entry: out.entry }
+  } catch (e) {
+    const err = e as Error & { code?: string }
+    return { ok: false, error: err.message, code: err.code ?? null }
   }
 })
 

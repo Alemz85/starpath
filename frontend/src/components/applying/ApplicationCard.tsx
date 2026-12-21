@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, type ReactNode } from 'react'
-import { CalendarClock, CalendarPlus, ExternalLink, Pencil, Radar, ScrollText, X } from 'lucide-react'
+import { CalendarClock, CalendarPlus, ExternalLink, MessageSquareText, Pencil, Radar, ScrollText, UserCheck, X } from 'lucide-react'
 import { useWriteGate } from '@/store/dataRoot'
 import { useDataStore } from '@/store/data'
 import { ipc } from '@/lib/ipc'
@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils'
 import { parseScoreCell } from '@/lib/scoreBands'
 import { boardLabel, stagesFor, type RejectionInfo } from '@/lib/applyingBoard'
 import type { DateCue, DateCueKind } from '@/lib/listingDates'
+import { metaFor, referralLabel } from '@/lib/appMeta'
 import type { AppStatus, ApplicationEntry, ScoreEntry } from '@/types'
 
 // Which date a card's cue shows, by icon: closes, posted, first scanned.
@@ -78,6 +79,9 @@ export function ApplicationCard({
   const score = useMemo(() => parseScoreCell(app.score), [app.score])
   const draggable = canWrite && !!onDragStart
   const url = useDataStore(s => listingUrl(s.scoreHistory, app.company, app.role))
+  const meta = useDataStore(s => metaFor(s.appMeta, app))
+  const referral = referralLabel(meta?.referral)
+  const noteCount = meta?.notes.length ?? 0
 
   // Secondary click: the card's own actions as a menu. Open actions first,
   // then the stage moves the dropdown offers (Rejected goes through the same
@@ -194,6 +198,21 @@ export function ApplicationCard({
           <StatusChip status={app.status} className="ml-2" />
         )}
         <span className="flex-1" />
+        {referral && (
+          <span className="inline-flex items-center text-accent-text px-0.5" title={referral} aria-label={referral}>
+            <UserCheck size={13} aria-hidden />
+          </span>
+        )}
+        {noteCount > 0 && (
+          <span
+            className="inline-flex items-center gap-0.5 text-label text-text-3 tabular-nums px-0.5"
+            title={`${noteCount} note${noteCount === 1 ? '' : 's'} (Context tab of the report)`}
+            aria-label={`${noteCount} note${noteCount === 1 ? '' : 's'}`}
+          >
+            <MessageSquareText size={12} aria-hidden />
+            {noteCount}
+          </span>
+        )}
         <FilesStrip company={app.company} role={app.role} size="sm" />
         {onViewReport && (
           <Button

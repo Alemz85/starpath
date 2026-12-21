@@ -11,6 +11,7 @@ import type {
 } from './statusLog'
 import type { ListingDatesMap, ListingDatesQuery } from './listingDates'
 import type { AgentMessage, MessageStatus, MessageStatusResult } from './messages'
+import type { AppMetaEntry, AppMetaUpdateRequest, AppMetaUpdateResult } from './appMeta'
 import type {
   ChatProposalDecisionStatus, ChatRuntimeEnvelope, ChatRuntimeSnapshot,
   ChatSession, ChatSessionMeta,
@@ -96,6 +97,15 @@ export const ipc = {
      *  rejection recorded late, say). Only the status log changes. */
     amendStatus:   (req: StatusAmendRequest) =>
                      api().trackerAmendStatus(req) as Promise<StatusAmendResult | null>,
+  },
+
+  /** Referral, timing and dated notes per application (application-meta.yml
+   *  beside applications.md). Main runs scripts/lib/app-meta.mjs; an update
+   *  takes the tracker lock and resolves to `{ ok: false }` on a refusal,
+   *  never a throw. */
+  appMeta: {
+    list:   () => api().appMetaList() as Promise<AppMetaEntry[] | null>,
+    update: (req: AppMetaUpdateRequest) => api().appMetaUpdate(req) as Promise<AppMetaUpdateResult | null>,
   },
 
   /** Agent → user Messages. `list` is every message, folded in main from
