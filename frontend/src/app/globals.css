@@ -423,9 +423,6 @@ select:not([multiple]) {
   from { opacity: 0; transform: translateY(4px) scale(0.97); }
   to   { opacity: 1; transform: translateY(0)   scale(1); }
 }
-.suggestion-chip {
-  animation: chip-appear 200ms cubic-bezier(0.25, 1, 0.5, 1) both;
-}
 
 
 /* ─── Report prose ───────────────────────────────────────────────────────── */
