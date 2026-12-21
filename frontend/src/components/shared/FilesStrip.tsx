@@ -5,6 +5,7 @@ import { ipc } from '@/lib/ipc'
 import { useAppStore } from '@/store/app'
 import { FileText, BookOpen } from 'lucide-react'
 import { clsx } from 'clsx'
+import { Tip } from '@/components/ui'
 import { mirroredPathCandidates } from '@/lib/reportMatch'
 import {
   findCvFile,
@@ -161,31 +162,34 @@ function FileIcon({
 
   if (!exists) {
     return (
-      <span
-        className="inline-flex items-center justify-center w-6 h-6 rounded border border-dashed border-border-default text-text-4 opacity-60 select-none"
-        title={`${label} — not yet generated`}
-        aria-label={`${label} — not yet generated`}
-      >
-        <Icon size={iconN} />
-      </span>
+      <Tip label={`${label}: not generated yet`}>
+        <span
+          role="img"
+          className="inline-flex items-center justify-center w-6 h-6 rounded border border-dashed border-border-default text-text-4 opacity-60 select-none"
+          aria-label={`${label}: not generated yet`}
+        >
+          <Icon size={iconN} aria-hidden />
+        </span>
+      </Tip>
     )
   }
 
   // Title folds the file action and (when present) the ATS readiness into one
   // honest hover string, e.g. "Tailored CV — open · ATS coverage 82% — strong".
+  const what = label.charAt(0).toLowerCase() + label.slice(1)
   const title = ats && ats.verdict !== 'absent'
-    ? `${label} — open · ${ats.label}`
-    : `${label} — open`
+    ? `Open ${what} · ${ats.label}`
+    : `Open ${what}`
 
   return (
+    <Tip label={title}>
     <button
       type="button"
       onClick={(e) => { e.stopPropagation(); onClick() }}
       className="btn btn-tinted btn-xs btn-icon relative"
-      title={title}
       aria-label={title}
     >
-      <Icon size={iconN} />
+      <Icon size={iconN} aria-hidden />
       {showBadge && ats && (
         <span
           className={clsx(
@@ -203,5 +207,6 @@ function FileIcon({
         </span>
       )}
     </button>
+    </Tip>
   )
 }

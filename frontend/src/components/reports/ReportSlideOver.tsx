@@ -2,13 +2,13 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef, type ReactNode } from 'react'
 import {
-  X, FileText, Database as DatabaseIcon, ExternalLink, ChevronLeft, AlertTriangle, ArrowUpRight, HelpCircle,
+  X, Database as DatabaseIcon, ExternalLink, ChevronLeft, AlertTriangle, ArrowUpRight, HelpCircle,
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useNavStore } from '@/store/nav'
 import { useDataStore } from '@/store/data'
 import { ipc } from '@/lib/ipc'
-import { cn, formatRelative } from '@/lib/utils'
+import { cn, formatDay, formatRelative } from '@/lib/utils'
 import type { Eligibility, EligibilityFlag, ScoreEntry, Verdict } from '@/types'
 import {
   assignVerdict, blockedReason, eligibilityCheckLabel, isBlocked, isScored, parseEligibilityFlags,
@@ -32,6 +32,7 @@ import {
 } from '@/lib/reportMarkdown'
 import { peerContext, type PeerContext } from '@/lib/peerRank'
 import { PeerContextCard } from '@/components/reports/PeerContextCard'
+import { useSheetFocus } from '@/components/reports/useSheetFocus'
 import { JobFacts, SummaryCard, type JobFact } from '@/components/reports/DossierParts'
 import {
   contractLabel, reportSummary, roleSummaryFields, splitLocationLine,
@@ -39,7 +40,8 @@ import {
 import {
   GATES, classifyMovement, confidenceTier, formatWithinNoise, NOISE_FLOORS,
 } from '@/lib/scoringStats'
-import { Button, Chip, ScoreNumber, ScoreBar, SectionHeading } from '@/components/ui'
+import { Button, Chip, ScoreNumber, ScoreBar, SectionHeading, Tip } from '@/components/ui'
+import { EmptyState } from '@/components/shared/EmptyState'
 import { loadJdArchive, reportNumberFor, type JdArchive } from '@/lib/jdArchive'
 import { mirroredPathCandidates, reportFileStem, reportPathCandidates, resolveReport } from '@/lib/reportMatch'
 import { metaFor } from '@/lib/appMeta'
@@ -70,7 +72,6 @@ interface SiblingInfo {
 
 interface HistoryEntry {
   date: string
-  monthLabel: string
   match: number | null  // null when that evaluation was blocked
   ease: number | null
   verdict: Verdict | null
@@ -101,7 +102,6 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
   const [applicationContent, setApplicationContent] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [open, setOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<Tab>('scouting')
   const [snapshot, setSnapshot] = useState<{ date: string; content: string } | null>(null)
   const [snapshotLoading, setSnapshotLoading] = useState(false)
@@ -117,7 +117,6 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
       .filter(r => r.company === company && r.role === role)
       .map(r => ({
         date: r.date,
-        monthLabel: r.date.slice(0, 7),
         match: isScored(r) ? r.match : null,
         ease: isScored(r) ? r.ease : null,
         verdict: verdictOf(r),
@@ -171,15 +170,11 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
     return [...byEntity.values()].map(({ date: _d, ...rest }) => rest)
   }, [scoreHistory, company, role, scoreEntry.location, onSwitchEntity])
 
-  useEffect(() => {
-    const id = requestAnimationFrame(() => setOpen(true))
-    return () => cancelAnimationFrame(id)
-  }, [])
-
-  const handleClose = useCallback(() => {
-    setOpen(false)
-    setTimeout(onClose, 220)
-  }, [onClose])
+  // Leaving is instant (DESIGN-meta § 9); the entrance is the keyframe on
+  // the sheet and its scrim.
+  const handleClose = onClose
+  const sheetRef = useRef<HTMLDivElement>(null)
+  useSheetFocus(sheetRef, handleClose)
 
   const loadFiles = useCallback(async () => {
     setLoading(true)
@@ -231,12 +226,6 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
   }, [company, role, repoPath])
 
   useEffect(() => { loadFiles() }, [loadFiles])
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') handleClose() }
-    document.addEventListener('keydown', handler)
-    return () => document.removeEventListener('keydown', handler)
-  }, [handleClose])
 
   useEffect(() => { setSnapshot(null) }, [activeTab])
 
@@ -392,25 +381,40 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
     return out
   }, [reportMeta, scoreEntry, dates, siblings, onSwitchEntity])
 
+  // The tabs answer the arrow keys like any tab strip: one tab stop, Left and
+  // Right (Home, End) move between the tabs that have content.
+  const tabsEnabled: Tab[] = [
+    ...(scoutingContent ? ['scouting' as const] : []),
+    ...(applicationContent ? ['application' as const] : []),
+    'listing',
+    ...(application ? ['context' as const] : []),
+    ...(historyAvailable ? ['history' as const] : []),
+  ]
+  const onTabKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const i = tabsEnabled.indexOf(activeTab)
+    let next: Tab | undefined
+    if (e.key === 'ArrowRight') next = tabsEnabled[(i + 1) % tabsEnabled.length]
+    else if (e.key === 'ArrowLeft') next = tabsEnabled[(i - 1 + tabsEnabled.length) % tabsEnabled.length]
+    else if (e.key === 'Home') next = tabsEnabled[0]
+    else if (e.key === 'End') next = tabsEnabled[tabsEnabled.length - 1]
+    if (!next || next === activeTab) return
+    e.preventDefault()
+    setActiveTab(next)
+    const strip = e.currentTarget
+    requestAnimationFrame(() => strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus())
+  }
+
   return (
     <>
-      <div
-        className={cn(
-          'fixed inset-0 z-30 bg-scrim/[0.32] transition-opacity duration-200',
-          open ? 'opacity-100' : 'opacity-0',
-        )}
-        onClick={handleClose}
-      />
+      <div className="fixed inset-0 z-30 bg-scrim/[0.32] animate-fade-in" onClick={handleClose} aria-hidden />
 
       <div
+        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-label={`${company} · ${role}`}
-        className={cn(
-          'fixed right-0 top-0 bottom-0 z-40 w-[1040px] max-w-[calc(100vw-200px)] bg-bg-base flex flex-col sheet',
-          'transition-[transform,opacity] duration-[260ms] ease-quart',
-          open ? 'translate-x-0 opacity-100' : 'translate-x-6 opacity-0',
-        )}
+        tabIndex={-1}
+        className="fixed right-0 top-0 bottom-0 z-40 w-[1040px] max-w-[calc(100vw-200px)] bg-bg-base flex flex-col sheet animate-sheet-in focus:outline-none"
       >
         <div className="titlebar-drag h-10 shrink-0" />
 
@@ -481,7 +485,7 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
         </div>
 
         {/* Tabs */}
-        <div role="tablist" aria-label="Report sections" className="flex items-center gap-7 border-b border-border-default shrink-0 px-8 mt-1">
+        <div role="tablist" aria-label="Report sections" onKeyDown={onTabKey} className="flex items-center gap-7 border-b border-border-default shrink-0 px-8 mt-1">
           <TabButton label="Scouting report" active={activeTab === 'scouting'} disabled={!scoutingContent} onClick={() => setActiveTab('scouting')} />
           <TabButton label="Application prep" active={activeTab === 'application'} disabled={!applicationContent} onClick={() => setActiveTab('application')} hint="Not generated yet" />
           <TabButton label="Job listing" active={activeTab === 'listing'} disabled={false} onClick={() => setActiveTab('listing')} />
@@ -502,7 +506,12 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
                 ))}
               </div>
             )}
-            {error && activeTab !== 'context' && <EmptyTab message={error} />}
+            {error && activeTab !== 'context' && (
+              <EmptyTab
+                title="Nothing written for this listing yet"
+                message={repoPath ? 'Generate a report from its Database row; it opens here once it is written.' : 'No repository is configured. Choose one in Settings › General.'}
+              />
+            )}
             {!loading && activeTab === 'context' && application && <ApplicationContext app={application} />}
             {!loading && !error && activeTab === 'scouting' && (
               scoutingContent
@@ -517,14 +526,14 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
                       checks={parseEligibilityFlags(scoreEntry.eligibility_flags)}
                       questions={[]}
                     />
-                    <EmptyTab message="No scouting report yet. Use Generate report from the Database row to write one." />
+                    <EmptyTab title="No scouting report yet" message="Generate one from the listing’s Database row; it opens here once it is written." />
                   </div>
                 )
             )}
             {!loading && !error && activeTab === 'application' && (
               applicationContent
                 ? <ProseBody content={applicationContent} />
-                : <EmptyTab message="No application prep yet. Use Prep application from the Database row to research interview intel and map your stories." />
+                : <EmptyTab title="No application prep yet" message="Prep application on the listing’s Database row researches interview intel and maps your stories." />
             )}
             {!loading && !error && activeTab === 'listing' && (
               <JobListingTab jd={jd} url={url} />
@@ -547,11 +556,6 @@ function capitalize(s: string): string {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s
 }
 
-const DAY_FMT = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-function formatDay(iso: string): string {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : DAY_FMT.format(d)
-}
 
 // ─── Tabs ────────────────────────────────────────────────────────────────────
 
@@ -563,26 +567,30 @@ function TabButton({ label, count, active, disabled, onClick, hint }: {
   onClick: () => void
   hint?: string
 }) {
+  // A tab with nothing behind it stays in place, quiet, and says why on hover.
   return (
-    <button
-      role="tab"
-      aria-selected={active}
-      aria-disabled={disabled || undefined}
-      onClick={disabled ? undefined : onClick}
-      title={disabled ? hint ?? `${label} is not available` : undefined}
-      className={cn(
-        'flex items-center gap-1.5 px-0.5 pt-2.5 pb-3 text-[13px] border-b-2 -mb-px transition-colors',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset',
-        active
-          ? 'text-text-1 border-accent'
-          : disabled
-            ? 'text-text-4 border-transparent cursor-default'
-            : 'text-text-3 border-transparent hover:text-text-1',
-      )}
-    >
-      {label}
-      {typeof count === 'number' && <span className={cn('text-[12px] tabular-nums', active ? 'text-text-3' : 'text-text-4')}>{count}</span>}
-    </button>
+    <Tip label={disabled ? hint ?? `${label} is not available` : undefined} side="bottom">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={active}
+        aria-disabled={disabled || undefined}
+        tabIndex={active ? 0 : -1}
+        onClick={disabled ? undefined : onClick}
+        className={cn(
+          'flex items-center gap-1.5 px-0.5 pt-2.5 pb-3 text-body border-b-2 -mb-px transition-colors duration-150 ease-quart',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset rounded-t-sm',
+          active
+            ? 'text-text-1 border-accent'
+            : disabled
+              ? 'text-text-4 opacity-60 border-transparent cursor-default'
+              : 'text-text-3 border-transparent hover:text-text-1',
+        )}
+      >
+        {label}
+        {typeof count === 'number' && <span className={cn('text-label tabular-nums', active ? 'text-text-3' : 'text-text-4')}>{count}</span>}
+      </button>
+    </Tip>
   )
 }
 
@@ -1010,13 +1018,11 @@ function JobListingTab({ jd, url }: { jd: JdArchive | null | undefined; url: str
   }
   if (jd === null) {
     return (
-      <div className="flex flex-col items-center justify-center h-48 gap-3 text-center px-6">
-        <FileText size={22} className="text-text-4" aria-hidden />
-        <p className="text-label text-text-3 leading-relaxed max-w-[44ch]">
-          Not archived; the posting may be gone. If it is still online, this command saves it:
-        </p>
-        <code className="font-mono text-[12px] text-text-2 whitespace-nowrap select-text">node scripts/archive-posting.mjs --missing</code>
-      </div>
+      <EmptyTab
+        title="No saved copy of this posting"
+        message="Postings disappear, so starpath keeps a copy when it can. If this one is still online, this command saves it:"
+        action={<code className="font-mono text-label text-text-2 whitespace-nowrap select-text px-2 py-1 rounded-sm bg-bg-elevated">node scripts/archive-posting.mjs --missing</code>}
+      />
     )
   }
   const live = jd.url || url
@@ -1037,13 +1043,10 @@ function JobListingTab({ jd, url }: { jd: JdArchive | null | undefined; url: str
   )
 }
 
-function EmptyTab({ message }: { message: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center h-48 gap-3 text-center px-6">
-      <FileText size={22} className="text-text-4" aria-hidden />
-      <p className="text-label text-text-3 leading-relaxed max-w-[44ch]">{message}</p>
-    </div>
-  )
+// An empty tab: the shared compact empty state, set a little down the body so
+// it reads as the tab's content rather than a footnote under the strip.
+function EmptyTab({ title, message, action }: { title: string; message: string; action?: ReactNode }) {
+  return <EmptyState compact title={title} hint={message} action={action} className="py-12" />
 }
 
 // ─── History ─────────────────────────────────────────────────────────────────
@@ -1105,8 +1108,8 @@ function HistoryTable({ rows, onPick }: { rows: HistoryEntry[]; onPick: (date: s
       <div className="card overflow-hidden">
         <table className="w-full">
           <thead>
-            <tr className="bg-bg-elevated/60 border-b border-border-default">
-              <th className="th text-left px-4 py-2">Month</th>
+            <tr className="border-b border-border-default">
+              <th className="th text-left px-4 py-2">Evaluated</th>
               <th className="th text-right px-4 py-2">Match · Ease</th>
               <th className="th text-right px-4 py-2">Verdict</th>
               <th className="px-4 py-2" />
@@ -1116,15 +1119,26 @@ function HistoryTable({ rows, onPick }: { rows: HistoryEntry[]; onPick: (date: s
             {rows.map((r, i) => (
               <tr
                 key={`${r.date}-${i}`}
-                className="cursor-pointer hover:bg-bg-elevated transition-colors"
+                // The whole row answers the pointer; the keyboard reaches the
+                // same action through the button in the last cell.
+                className="group cursor-pointer hover:bg-bg-elevated transition-colors duration-150 ease-quart"
                 onClick={() => onPick(r.date)}
               >
-                <td className="px-4 py-2.5 text-body text-text-2 tabular-nums">{r.monthLabel}</td>
+                <td className="px-4 py-2.5 text-body text-text-2 tabular-nums" title={r.date}>{formatDay(r.date)}</td>
                 <td className="px-4 py-2.5 text-right">
                   <MatchEase match={r.match} ease={r.ease} size="sm" bare blockedReason={r.verdict === 'blocked' ? 'Blocked' : null} />
                 </td>
                 <td className="px-4 py-2.5 text-right"><VerdictChip verdict={r.verdict} /></td>
-                <td className="px-4 py-2.5 text-right text-label text-text-4">View snapshot</td>
+                <td className="px-3 py-1.5 text-right">
+                  <Button
+                    tone="ghost"
+                    size="xs"
+                    onClick={(e) => { e.stopPropagation(); onPick(r.date) }}
+                    className="group-hover:text-text-1"
+                  >
+                    View snapshot
+                  </Button>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -1145,7 +1159,7 @@ function HistorySnapshotView({ date, content, loading, onBack }: {
       <Button tone="ghost" size="sm" icon={<ChevronLeft size={13} />} className="-ml-2 mb-3" onClick={onBack}>
         Back to history
       </Button>
-      <div className="label mb-3">Snapshot from {date}</div>
+      <div className="label mb-3" title={date}>Snapshot from {formatDay(date)}</div>
       {loading ? (
         <div className="flex flex-col gap-3">
           {[80, 60, 90, 50, 70].map((w, i) => (

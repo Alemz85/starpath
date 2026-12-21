@@ -5,7 +5,7 @@ import { useDataStore } from '@/store/data'
 import { useWriteGate } from '@/store/dataRoot'
 import { ChevronDown, Check, Plus, Loader2 } from 'lucide-react'
 import { clsx } from 'clsx'
-import { Button } from '@/components/ui'
+import { Button, Tip } from '@/components/ui'
 import type { AppStatus, ScoreEntry, ApplicationEntry } from '@/types'
 
 const STATUSES: AppStatus[] = [
@@ -97,28 +97,50 @@ export function StatusDropdown({
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!open) return
     const onDocMouseDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
     document.addEventListener('mousedown', onDocMouseDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDocMouseDown)
-      document.removeEventListener('keydown', onKey)
-    }
+    // Focus the current status, so the arrow keys start from it.
+    const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]')
+    const at = items ? Array.from(items).findIndex(el => el.getAttribute('aria-checked') === 'true') : -1
+    items?.[Math.max(0, at)]?.focus()
+    return () => document.removeEventListener('mousedown', onDocMouseDown)
   }, [open])
 
+  const close = () => { setOpen(false); triggerRef.current?.focus() }
+
+  // Escape closes the menu only (not a sheet it sits in), and the arrow keys
+  // walk the statuses.
+  const onMenuKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return }
+    if (e.key === 'Tab') { setOpen(false); return }
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])
+    const i = items.indexOf(document.activeElement as HTMLElement)
+    let next = -1
+    if (e.key === 'ArrowDown') next = (i + 1) % items.length
+    else if (e.key === 'ArrowUp') next = (i - 1 + items.length) % items.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = items.length - 1
+    if (next < 0) return
+    e.preventDefault()
+    items[next]?.focus()
+  }
+
   return (
-    <div ref={ref} className="relative inline-flex">
+    <div ref={ref} className="relative inline-flex" onKeyDown={open ? onMenuKey : undefined}>
+      <Tip label={readOnlyTitle}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen(o => !o)}
+        onKeyDown={(e) => { if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setOpen(true) } }}
         disabled={busy || !!readOnlyTitle}
-        title={readOnlyTitle}
         aria-haspopup="menu"
         aria-expanded={open}
         className={clsx(
@@ -132,26 +154,33 @@ export function StatusDropdown({
         {labelFor(current)}
         <ChevronDown
           size={12}
-          className={clsx('shrink-0 text-text-4 transition-transform duration-150', open && 'rotate-180')}
+          className={clsx('shrink-0 text-text-4 transition-transform duration-150 ease-quart', open && 'rotate-180')}
           aria-hidden
         />
       </button>
+      </Tip>
       {open && (
         <div
+          ref={menuRef}
           role="menu"
+          aria-label="Application status"
           className={clsx(
-            'absolute top-full mt-1 z-50 min-w-[180px] rounded-lg border border-border-default bg-bg-base shadow-menu p-1',
-            quiet ? 'left-0' : 'right-0',
+            // Drops from the trigger's corner it hangs from (§ 9 Motion).
+            'absolute top-full mt-1 z-50 min-w-[180px] rounded-xl border border-border-default bg-bg-base shadow-menu p-1 animate-pop-in',
+            quiet ? 'left-0 origin-top-left' : 'right-0 origin-top-right',
           )}
         >
           {statuses.map(s => (
             <button
               key={s}
               type="button"
-              role="menuitem"
-              onClick={() => { onChange(s); setOpen(false) }}
+              role="menuitemradio"
+              aria-checked={s === current}
+              tabIndex={-1}
+              onClick={() => { onChange(s); close() }}
               className={clsx(
-                'w-full h-8 flex items-center gap-2 px-2 rounded text-body text-left transition-colors duration-150',
+                'w-full h-8 flex items-center gap-2 px-2 rounded text-body text-left transition-colors duration-150 ease-quart',
+                'focus-visible:outline-none focus-visible:bg-bg-elevated focus-visible:text-text-1',
                 s === current
                   ? 'text-text-1 font-medium bg-bg-elevated'
                   : 'text-text-2 hover:bg-bg-elevated hover:text-text-1',
