@@ -122,7 +122,9 @@ Shadows are tinted from the theme's night (`shadow` role) so depth reads as ligh
 
 ## 5. Spacing and density
 
-8px grid. Page body padding 20px (`p-5`); inside cards 16px (`p-4`); between cards 12px; between sections 20px. Table rows 36–40px; list rows 44–48px with a 28–32px logo; kanban cards 10px padding. Title bar height is fixed by `.title-bar` (40px top clearance for macOS traffic lights plus 8px) so the sidebar and every view share one horizontal line.
+8px grid. Page body padding 20px (`p-5`); inside cards 16px (`p-4`); between cards 12px; between sections 20px. Table rows 36–40px; list rows 44–48px with a 28–32px logo; kanban cards 10px padding. Title bar height is fixed by `.title-bar` at 77px (40px clearance for the macOS traffic lights, a 28px row, 8px, the hairline), so the sidebar and every view share one horizontal line and the title never moves between views. Controls in the header are 28px (`size="sm"`, `<Segmented>`) at most.
+
+**A page is a canvas or a column.** Tables, boards and dashboards (Scout, Applying, Database, Reports, Trends, Activity, Chat) fill the canvas. Pages that are read or filled in top to bottom (Settings, Profile, Messages, Outreach) are a column: one measure, `max-w-column` (880px), centred (`mx-auto w-full`), and every block on the page, the stat strip included, shares its two edges. Never a full-width strip over a narrower list.
 
 ## 6. Page anatomy
 
@@ -163,12 +165,32 @@ Import from `@/components/ui`.
 - **Verdict** labels come from `tierVerdict()` only: Strong fit, Competitive, Too early, Good fit, Backup, Poor fit, Not eligible; `tierVerdict(v)` appends the action ("Strong fit — apply"; Not eligible has none), `{ short: true }` gives the label alone. A verdict has no colour of its own: `VerdictChip` is a `TierChip` coloured by the verdict's tier (`verdictTier()`: go T1; stretch, solid, thin T2; growth T3; skip, blocked T4).
 - **Switch** (`ui/switch.tsx`): the control for a setting that is on or off (`role="switch"`, 28 × 16 track on `border-strong`, `action` when on, 12px knob, the knob alone transitions). A choice between named options stays a segmented control; a form field stays a checkbox. Never an On | Off segmented pair.
 - **ContextMenu** (`ui/context-menu.tsx`): the secondary-click menu on Database rows, Applying cards and Reports rows, with the same actions the row popover or card shows (view report, open listing, the AI runs, then the destructive one last). Items that do not apply are left out, not dimmed; no shortcut hints inside it; Control-click opens it too. Every item also exists as a visible control, so the menu is a shortcut, never the only route.
-- **ViewTabs** (shared) for sub-surfaces. **EmptyState** for "no data yet" surfaces.
+- **ViewTabs** (shared) for sub-surfaces.
+- **Segmented** (`ui/segmented.tsx`, classes `.seg` / `.seg-item`): a choice between a few named options that applies at once (a date range, Week | Month, Sort, Group, a model). One hairline track, the chosen segment on the accent wash; radio semantics, one tab stop, arrows move the choice; 28px (`md`, header and toolbars) or 24px (`sm`, inside cards). `value={null}` when the group may be empty. Never a row of loose ghost and tinted buttons, never a bordered pair of `.btn`s.
+- **Tip** (`ui/tooltip.tsx`): the one hover label, a small night bubble. `<Button>` shows its `title` through it, also while disabled, and an icon-only button with no `title` shows its `aria-label`. Wrap a raw icon-only control in `<Tip label="…">`. The first tip waits 450ms, a neighbour's then shows at once. Text that is only truncated keeps the native `title`.
+- **EmptyState** (`shared/EmptyState`): `title`, one-sentence `hint`, at most one `action`. Full (constellation glyph) for a view with no data yet; `compact` (no glyph) for an empty block inside a card, whose frame and heading stay. A filter that returns nothing is one plain `text-label text-3` line, not an event.
 - **Demo badge** (`components/layout/DemoBadge`): while the app shows the fictional demo, the sidebar slot the profile switcher normally uses holds a quiet `nav-input` row (Telescope icon in `text-nav-accent`, "Demo data · read-only" in `text-label text-nav-text`) plus one ghost action ("Use my own data" or "Set up my own search"); collapsed sidebar = icon button only. No new colours or shapes.
 - **Read-only gating**: in demo mode every action that writes or spawns work stays visible but disabled (`useWriteGate()`), with the tooltip "Demo data is read-only". Never hide the action: the demo should show what the app can do.
 - CSS classes for plain markup: `.input`, `.input-sm`, `.kbd`, `.th` (table header cell), `.card`, `.label`.
 
-Every interactive element has hover, focus-visible, disabled and (where it applies) loading and active states. Icons come from `lucide-react` at 14px (buttons, headings), 13px (chips, dense rows) or 12px (inline), never hand-drawn and never emoji.
+Icons come from `lucide-react` at 14px (buttons, headings), 13px (chips, dense rows) or 12px (inline), never hand-drawn and never emoji. A decorative icon is `aria-hidden` and `shrink-0`.
+
+## 7a. Details
+
+The rules under every screen. A view is not done until each holds.
+
+- **Every state exists.** A control has rest, hover, focus-visible, pressed, disabled and, when it runs something, loading. Buttons press to 0.97 (built into `.btn`). Rows, tabs, nav items, segments and chips never scale: they are hit all day, so they answer with a background step. A disabled control keeps its place and says why in its tooltip. A loading button keeps its width: the label stays and the icon becomes the spinner.
+- **The target stays still.** Nothing moves under the pointer. A label that changes ("Copy" → "Copied") reserves the wider one; counts are tabular; a control that appears on row hover holds its slot (`opacity-0 group-hover:opacity-100 group-focus-within:opacity-100`, never `hidden`) and is reachable by Tab. A block that loads takes its final size first: skeleton rows at the real row height, never a spinner the content then pushes aside. Confirmations ("Saved", "Copied") replace the label in place and clear themselves.
+- **Hit areas.** At least 24 × 24px for anything clickable, with the glyph centred in it; neighbours keep 4px between them. Widen the hit area with padding, not the glyph.
+- **Text holds.** Names, roles and paths truncate inside a `min-w-0` flex child with the full string in `title`; a long name never pushes an action off its card. Descriptions clamp to two or three lines. Titles and empty-state copy wrap with `text-balance` / `text-pretty`. Try each surface with a 60-character company name, a one-letter one and a missing value before calling it done.
+- **Characters.** The ellipsis is "…", one character. Ranges take an en dash and no spaces (36K–46K). A missing value is "—". Middle dots separate inline facts ("Lyon · Hybrid"). Quotes are curly in prose.
+- **Time.** Three forms, from `lib/utils.ts`: `formatAge` in dense cells and card corners ("today", "3d", "2w", "3mo", "in 3d", no "ago"); `formatRelative` in sentences ("3 months ago"); `formatDay` for a calendar day ("14 Sep", the year only when it is not this year). The exact date goes in the tooltip. Never a local date helper in a view.
+- **Radii nest.** An inner radius is the outer one minus the padding between them (a 14px card with 8px padding holds 6px tiles); equal radii on nested corners read as pinched.
+- **One edge per boundary.** A border or a divider, never both; the last row in a card has no hairline under it; a sticky header shows its hairline only once content has scrolled under it.
+- **Empty, loading, error.** Every block that reads data has all three (§ 7 EmptyState). An error says what failed and what to do next in plain words, offers Retry when one exists, and colours only the failure line `text-danger`.
+- **Focus.** Everything focusable shows the ring. A dialog moves focus to its first field (or its primary action when it has none), traps Tab, restores focus to its trigger on close, and Escape closes the top layer only. Destructive confirmations focus Cancel.
+- **Keyboard.** Whatever a click does, Enter or Space does. A clickable row is a `button` or has `role`, `tabIndex` and a key handler; `onClick` on a bare `div` is a defect.
+- **Numbers.** Right-aligned in columns, tabular, one decimal for scores, a thousands separator from 10,000, the unit once in the header rather than on every row.
 
 ## 8. Tables and lists
 
@@ -190,7 +212,25 @@ starpath is a macOS app, so the window's conventions are Apple's, whatever the w
 
 ## 9. Motion
 
-150–250ms, `ease-quart`. Motion conveys state (open, select, hover, load, expand), never decoration. The running indicator (orbital loader) and the one pulsing dot on an "act now" figure are the only animated elements at rest. No mount choreography. `prefers-reduced-motion` disables the starfield, loaders and shimmer.
+Motion conveys state (open, select, hover, press, load, expand), never decoration. The running indicator (orbital loader) and the one pulsing dot on an "act now" figure are the only animated elements at rest.
+
+| What | Timing | How |
+|---|---|---|
+| Hover, selection, focus colour | 150ms `ease-quart` | `transition-colors` |
+| Button press | 80ms down, 150ms back | built into `.btn` |
+| Tooltip | 120ms in, none out; none at all when a neighbour's is open | `Tip` |
+| Menu, popover, dropdown | 140ms in from its trigger, none out | `animate-pop-in` + `origin-[--radix-…-content-transform-origin]` (or the corner it hangs from) |
+| Dialog | 200ms in; its scrim fades 160ms | `animate-dialog-in`, `animate-fade-in` |
+| Edge sheet | 260ms `ease-expo` | `animate-sheet-in` |
+| Expand, collapse, a bar filling, the sidebar folding | 200–250ms `ease-quart` | a transition on the one property that changes |
+
+- **Name the properties.** `transition-colors`, `transition-opacity`, `transition-[opacity,transform]`; never `transition-all`, which animates layout by accident.
+- **Only opacity and transform move.** Width, height, top and left do not animate for an entrance. A bar that fills and the sidebar that folds are the two exceptions.
+- **Nothing a shortcut opens animates.** The command palette, the shortcuts overlay and ⌘1 … ⌘9 view switches appear at once: they are used a hundred times a day.
+- **Rows do not animate** beyond their background colour. No staggered list entrances, no mount choreography.
+- **Leaving is faster than arriving**, and usually instant. Never `ease-in`.
+- **Reversible motion uses transitions** (a toggle, an expander, a hover), so reversing mid-way continues from where it is. Keyframes are for one-shot entrances only.
+- `prefers-reduced-motion` drops movement and keeps fades; it disables the starfield, loaders and shimmer.
 
 ## 10. Keep / retire
 
@@ -211,6 +251,8 @@ Retired: the Meta-store hero cards, pill buttons, ring dials, the teal "stellar"
 ## 12. Changelog
 
 Newest first; every entry below landed on 2026-10-20 unless dated. The audit that started this is `docs/design-audit-2026-10-20.md`.
+
+- **2026-12-21: detail pass.** A sweep of every surface for the small things, guided by three polish skills (make-interfaces-feel-better, Emil Kowalski's design-engineering set, Vercel's web interface guidelines) and a library of 153 DESIGN.md files. New in the system: § 7a Details (states, stillness, hit areas, text, characters, time, radii, edges, empty/loading/error, focus, keyboard, numbers); § 9 Motion as a table with named entrances (`animate-pop-in`, `-dialog-in`, `-sheet-in`); a fixed 77px title bar so the title no longer moves between views; `Segmented`, `Tip` and a fuller `EmptyState`; buttons press, and a disabled button can finally show its reason (it used to swallow the hover); `max-w-column` for column pages; `formatAge` / `formatDay` as the only date forms.
 
 - **2026-11-28: Hide, Discard, filter chips, grouping.** "Mark not interested" split into Hide (reversible, Show hidden) and Discard (for good, confirmed); the Database search box shows applied filters as chips; Database and Reports sort by the mean of Match and Ease by default; Reports' verdict chips replaced by Group: City · Company (§ 6).
 

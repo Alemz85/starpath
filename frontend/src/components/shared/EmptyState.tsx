@@ -1,26 +1,35 @@
+import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
 interface EmptyStateProps {
   title: string
   hint?: string
+  /** One way forward (a Button), under the copy. */
+  action?: ReactNode
+  /** For an empty block inside a card or panel: no glyph, tighter, the frame
+   *  around it stays. The full form is for a view with nothing in it yet. */
+  compact?: boolean
   className?: string
 }
 
-// Small reusable empty state with a hand-drawn constellation glyph.
-// Reserved for the "you have no data yet" surfaces — not for filter-
-// returns-nothing inline messages, which keep the simple-text pattern
-// to avoid over-decorating routine search misses.
-export function EmptyState({ title, hint, className }: EmptyStateProps) {
+// The one empty state. Full: the constellation glyph, a title, one sentence
+// and at most one action, for a view that has no data yet. Compact: the same
+// words without the glyph, for an empty block inside a card.
+// A filter that returns nothing keeps a plain one-line message instead, so a
+// routine search miss is not dressed up as an event.
+export function EmptyState({ title, hint, action, compact, className }: EmptyStateProps) {
   return (
     <div className={cn(
-      'flex flex-col items-center justify-center text-center gap-4 py-10',
+      'flex flex-col items-center justify-center text-center',
+      compact ? 'gap-2.5 py-6' : 'gap-4 py-10',
       className,
     )}>
-      <ConstellationGlyph />
+      {!compact && <ConstellationGlyph />}
       <div className="space-y-1">
-        <p className="text-section text-text-1">{title}</p>
-        {hint && <p className="text-label text-text-3 max-w-[44ch]">{hint}</p>}
+        <p className={cn(compact ? 'text-body font-medium' : 'text-section', 'text-text-1')}>{title}</p>
+        {hint && <p className="text-label text-text-3 max-w-[44ch] mx-auto text-pretty">{hint}</p>}
       </div>
+      {action}
     </div>
   )
 }

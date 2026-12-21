@@ -3,6 +3,7 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Tip } from './tooltip'
 
 // The one button. Tones map to the `.btn-*` classes in globals.css so a
 // plain `className="btn btn-primary"` on a raw element renders identically.
@@ -21,6 +22,10 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean
   /** Fully rounded; used for the page-level action row. */
   pill?: boolean
+  /** Where the hover label opens. The label is `title` (shown as a styled
+   *  tooltip, also while the button is disabled); an icon-only button with no
+   *  `title` shows its `aria-label`. */
+  tipSide?: 'top' | 'right' | 'bottom' | 'left'
 }
 
 // Literal class maps: Tailwind only emits `@layer components` classes it can
@@ -41,10 +46,14 @@ const SIZE_CLASS: Record<ButtonSize, string> = {
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { tone = 'secondary', size = 'md', icon, trailing, iconOnly, loading, pill, className, children, disabled, type = 'button', ...rest },
+  { tone = 'secondary', size = 'md', icon, trailing, iconOnly, loading, pill, tipSide, className, children, disabled, type = 'button', title, ...rest },
   ref,
 ) {
+  // The native `title` never showed on a disabled button and takes a second
+  // on an enabled one; the label goes through <Tip> instead.
+  const tip = title ?? (iconOnly ? rest['aria-label'] : undefined)
   return (
+    <Tip label={tip} side={tipSide}>
     <button
       ref={ref}
       type={type}
@@ -64,5 +73,6 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {!iconOnly && children}
       {!loading && trailing}
     </button>
+    </Tip>
   )
 })

@@ -12,6 +12,7 @@ import { AppShell } from '@/components/layout/AppShell'
 import { OnboardingGate } from '@/components/onboarding/OnboardingGate'
 import { TailoringScreen } from '@/components/onboarding/TailoringScreen'
 import { PALETTE_BOOT_SCRIPT } from '@/lib/themes'
+import { TipProvider } from '@/components/ui'
 
 // Self-hosted through next/font: downloaded at build time, served from
 // _next/static, no runtime request to Google. The CSS variables feed
@@ -72,10 +73,12 @@ export default function RootLayout({ children: _children }: { children: React.Re
         <meta name="viewport" content="width=device-width, initial-scale=1" />
       </head>
       <body>
-        {view === 'loading' ? null
-          : view === 'onboarding' ? <OnboardingGate />
-          : view === 'tailoring' ? <TailoringScreen />
-          : <AppShell key={dataKey} />}
+        <TipProvider>
+          {view === 'loading' ? null
+            : view === 'onboarding' ? <OnboardingGate />
+            : view === 'tailoring' ? <TailoringScreen />
+            : <AppShell key={dataKey} />}
+        </TipProvider>
       </body>
     </html>
   )

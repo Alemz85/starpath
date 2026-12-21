@@ -158,6 +158,25 @@ const config: Config = {
       spacing: {
         '4.5': '18px',
       },
+      // The one measure for column pages (Settings, Profile, Messages,
+      // Outreach): every block on the page shares it, centred (DESIGN-meta § 5).
+      maxWidth: {
+        'column': '880px',
+      },
+      // Entrances for floating layers only (DESIGN-meta § 9). One-shot, so
+      // keyframes are fine; anything a person can reverse mid-way transitions.
+      keyframes: {
+        'pop-in':    { from: { opacity: '0', transform: 'scale(0.97)' }, to: { opacity: '1', transform: 'scale(1)' } },
+        'fade-in':   { from: { opacity: '0' }, to: { opacity: '1' } },
+        'dialog-in': { from: { opacity: '0', transform: 'translateY(6px) scale(0.985)' }, to: { opacity: '1', transform: 'translateY(0) scale(1)' } },
+        'sheet-in':  { from: { opacity: '0', transform: 'translateX(24px)' }, to: { opacity: '1', transform: 'translateX(0)' } },
+      },
+      animation: {
+        'pop-in':    'pop-in 140ms cubic-bezier(0.25, 1, 0.5, 1) both',
+        'fade-in':   'fade-in 160ms cubic-bezier(0.25, 1, 0.5, 1) both',
+        'dialog-in': 'dialog-in 200ms cubic-bezier(0.25, 1, 0.5, 1) both',
+        'sheet-in':  'sheet-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both',
+      },
     },
   },
   plugins: [],
