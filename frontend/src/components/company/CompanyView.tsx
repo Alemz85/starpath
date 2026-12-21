@@ -24,7 +24,7 @@ import {
 import { scoreColor } from '@/lib/tier'
 import { MatchEase } from '@/components/shared/MatchEase'
 import { parseScoreCell } from '@/lib/scoreBands'
-import { cn } from '@/lib/utils'
+import { cn, formatDay } from '@/lib/utils'
 import type { ScoreEntry, ApplicationEntry } from '@/types'
 import { themeColor } from '@/lib/themes'
 
@@ -102,15 +102,17 @@ export function CompanyView({ slug }: { slug: string }) {
         {loaded && !hasAnyData && (
           <div className="flex items-center justify-center h-full">
             <EmptyState
-              title={`No data found for "${companyName}"`}
-              hint="Run a scouting evaluation to build this company's dossier, or check the Database for nearby matches."
+              title={`No data for “${companyName}” yet`}
+              hint="Evaluate one of its listings in Scout to start this dossier, or look in the Database for a similar name."
             />
           </div>
         )}
 
         {/* Loaded and there is data */}
         {loaded && hasAnyData && (
-          <div className="max-w-6xl mx-auto p-5 space-y-5">
+          // A canvas (DESIGN-meta § 5): the dossier is tables and figures, so
+          // every block fills the width and shares the same two edges.
+          <div className="p-5 space-y-5">
             {stats.evalCount > 0 && (
               <section aria-labelledby="stats-heading">
                 <h2 id="stats-heading" className="sr-only">Company snapshot</h2>
@@ -158,8 +160,9 @@ export function CompanyView({ slug }: { slug: string }) {
               ) : (
                 /* Company is in applications but has no score-history rows */
                 <EmptyState
+                  compact
                   title="No evaluations on record yet"
-                  hint={`Paste a ${companyName} job listing into scouting to build the history.`}
+                  hint={`Add a ${companyName} listing in Scout to build its score history.`}
                 />
               )}
             </section>
@@ -193,16 +196,9 @@ export function CompanyView({ slug }: { slug: string }) {
 // doesn't collapse to a spinner dot while data loads.
 function LoadingSkeleton() {
   return (
-    <div className="max-w-6xl mx-auto p-5 space-y-5" aria-busy="true" aria-label="Loading company data">
-      {/* Stat strip placeholder */}
-      <div className="flex gap-10">
-        {[...Array(5)].map((_, i) => (
-          <div key={i} className="space-y-2">
-            <div className="shimmer h-5 rounded w-10" />
-            <div className="shimmer h-3 rounded w-16" />
-          </div>
-        ))}
-      </div>
+    <div className="p-5 space-y-5" aria-busy="true" aria-label="Loading company data">
+      {/* Stat strip placeholder, at the strip's real height */}
+      <div className="shimmer h-[102px] rounded-lg" />
 
       {/* History table placeholder */}
       <div className="card overflow-hidden">
@@ -210,7 +206,7 @@ function LoadingSkeleton() {
           <div className="shimmer h-4 rounded w-40" />
         </div>
         {[...Array(4)].map((_, i) => (
-          <div key={i} className="flex items-center gap-3 px-4 h-10 border-b border-border-default last:border-b-0">
+          <div key={i} className="flex items-center gap-3 px-4 h-[52px] border-b border-border-default/50 last:border-b-0">
             <div className="shimmer h-3 rounded flex-1" />
             <div className="shimmer h-3 rounded w-10" />
             <div className="shimmer h-3 rounded w-16" />
@@ -232,11 +228,11 @@ function StatStrip({ stats, appCount }: { stats: CompanyStats; appCount: number 
           is the highest-Priority listing; Average is over scored rows. */}
       <Stat
         label="Best listing"
-        value={stats.best ? <MatchEase match={stats.best.match} ease={stats.best.ease} /> : '—'}
+        value={stats.best ? <PairFigure match={stats.best.match} ease={stats.best.ease} /> : '—'}
       />
       <Stat
         label="Average"
-        value={stats.avgMatch != null || stats.avgEase != null ? <MatchEase match={stats.avgMatch} ease={stats.avgEase} /> : '—'}
+        value={stats.avgMatch != null || stats.avgEase != null ? <PairFigure match={stats.avgMatch} ease={stats.avgEase} /> : '—'}
       />
       <Stat
         label="Top tier"
@@ -249,6 +245,16 @@ function StatStrip({ stats, appCount }: { stats: CompanyStats; appCount: number 
       />
       <Stat label="Applications" value={String(appCount)} />
     </StatRow>
+  )
+}
+
+// A Match · Ease pair inside a 26px stat cell: the pair keeps its own size,
+// so its middle dot must not inherit the figure size and swell into a bullet.
+function PairFigure({ match, ease }: { match: number | null | undefined; ease: number | null | undefined }) {
+  return (
+    <span className="text-section">
+      <MatchEase match={match} ease={ease} />
+    </span>
   )
 }
 
@@ -337,8 +343,8 @@ function TrajectoryCard({ trajectory }: { trajectory: ScoreTrajectory }) {
       </svg>
 
       <div className="mt-1.5 flex items-center justify-between text-label text-text-4">
-        <span>{points[0].date}</span>
-        <span>{points[points.length - 1].date}</span>
+        <span title={points[0].date}>{formatDay(points[0].date)}</span>
+        <span title={points[points.length - 1].date}>{formatDay(points[points.length - 1].date)}</span>
       </div>
     </div>
   )
@@ -386,7 +392,7 @@ function TimelineRow({ ev, last }: { ev: TimelineEvent; last: boolean }) {
 
       <div className="min-w-0 flex-1 -mt-0.5">
         <div className="flex items-baseline gap-2">
-          <span className="text-body text-text-1 truncate">{ev.role || '—'}</span>
+          <span className="text-body text-text-1 truncate min-w-0" title={ev.role || undefined}>{ev.role || '—'}</span>
           {(ev.match != null || ev.blocked) && (
             <MatchEase match={ev.match} ease={ev.ease} size="sm" blockedReason={ev.blocked ? 'Blocked' : null} className="shrink-0" />
           )}
@@ -398,7 +404,7 @@ function TimelineRow({ ev, last }: { ev: TimelineEvent; last: boolean }) {
           {isApp
             ? <StatusChip status={ev.status ?? 'Applied'} />
             : <Chip size="sm">{label}</Chip>}
-          <span>{ev.date}</span>
+          <span title={ev.date}>{formatDay(ev.date)}</span>
         </div>
       </div>
     </li>
@@ -426,22 +432,22 @@ function ApplicationsSection({ apps }: { apps: ApplicationEntry[] }) {
       />
       <table className="w-full text-body border-collapse" aria-label={`${apps.length} application${apps.length !== 1 ? 's' : ''}`}>
         <thead>
-          <tr className="bg-bg-elevated/60 border-b border-border-default">
+          <tr className="border-b border-border-default">
             <th className="th text-left px-4 h-8">Role</th>
             <th className="th text-right px-3 h-8 w-28">Match · Ease</th>
             <th className="th text-left px-3 h-8 w-28">Date</th>
             <th className="th text-left px-4 h-8 w-32">Status</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border-default">
+        <tbody className="divide-y divide-border-default/50">
           {apps.map(a => {
             return (
-              <tr key={`${a.num}-${a.role}`} className="h-10 hover:bg-bg-elevated transition-colors duration-150">
-                <td className="px-4 text-text-1 truncate max-w-0 w-full">{a.role}</td>
+              <tr key={`${a.num}-${a.role}`} className="h-10">
+                <td className="px-4 text-text-1 truncate max-w-0 w-full" title={a.role}>{a.role}</td>
                 <td className="px-3 text-right">
                   <AppScoreCell raw={a.score} />
                 </td>
-                <td className="px-3 text-label text-text-3 whitespace-nowrap">{a.date}</td>
+                <td className="px-3 text-label text-text-3 whitespace-nowrap" title={a.date}>{formatDay(a.date)}</td>
                 <td className="px-4">
                   <span aria-label={`Status: ${a.status}`}>
                     <StatusChip status={a.status} />

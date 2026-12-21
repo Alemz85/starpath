@@ -2,6 +2,7 @@ import { useNavStore } from '@/store/nav'
 // clsx, not cn(): twMerge reads the custom `text-body` size as a colour and
 // would drop a caller's size class next to `text-text-1`.
 import { clsx } from 'clsx'
+import { Tip } from '@/components/ui/tooltip'
 import { CompanyLogo } from './CompanyLogo'
 
 export function toCompanySlug(company: string): string {
@@ -20,8 +21,9 @@ export function CompanyLink({ company, size = 20, className = '', showName = fal
   // <Link>. Under static export the AppShell decides what to render from
   // useNavStore.view, so a real route navigation would full-reload and reset
   // nav state back to the default tab. navigate('company', …) keeps us inside
-  // the shell and opens the dossier in place.
-  return (
+  // the shell and opens the dossier in place. It stays inside the app, so the
+  // pointer is the arrow (DESIGN-meta § 8a), not the hand.
+  const button = (
     <button
       type="button"
       onClick={(e) => {
@@ -29,16 +31,22 @@ export function CompanyLink({ company, size = 20, className = '', showName = fal
         useNavStore.getState().navigate('company', '', toCompanySlug(company))
       }}
       className={clsx(
-        'inline-flex items-center gap-2 min-w-0 rounded duration-150',
+        'group/company inline-flex items-center gap-2 min-w-0 max-w-full rounded text-left',
         showName
-          ? 'font-medium text-text-1 hover:text-accent-text hover:underline underline-offset-2 transition-colors'
-          : 'hover:opacity-80 transition-opacity',
+          ? 'font-medium text-text-1 hover:text-accent-text transition-colors duration-150 ease-quart'
+          : 'hover:opacity-80 transition-opacity duration-150 ease-quart',
         className,
       )}
-      title={`View ${company} details`}
+      // With the name showing, the native title carries the full name for a
+      // truncated one; the logo alone gets a styled tip and a label instead.
+      title={showName ? company : undefined}
+      aria-label={showName ? undefined : `${company}, view details`}
     >
       <CompanyLogo company={company} size={size} className="shrink-0" />
-      {showName && <span className="truncate">{company}</span>}
+      {showName && (
+        <span className="truncate underline-offset-2 decoration-1 group-hover/company:underline">{company}</span>
+      )}
     </button>
   )
+  return showName ? button : <Tip label={`View ${company} details`}>{button}</Tip>
 }
