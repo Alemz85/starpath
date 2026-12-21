@@ -83,6 +83,7 @@ Scoring v2 (`docs/scoring-v2.md`) colours **Match** and **Ease** each on their o
 `chart-1…7` are for categorical series only. They never appear in chrome, chips or text.
 
 - **Count bars** (Trends › Listings posted per week / month): bars count listings by the period they were posted (scan-history's posting date, else their first evaluation), split into the strong matches at the foot in `tier-1` (`tierColor('T1')`: Match ≥ 8.0 and not blocked, the colour a Match of 8 takes everywhere), the rest in `chart-7`, and the blocked share on top in `danger` at 0.4 (the eligibility red). No score line: a count needs no gate. The tooltip states the counts and which date placed the bar's listings (posting date or first evaluation); a `text-micro text-4` footnote under the chart gives the totals and the wanted rule.
+- Count bars carry a 3px cap on the topmost segment only, cut inside the segment's own box so heights stay true. A chart's tooltip is the `.tip` night bubble with tabular numbers; axis days use `formatDay`. A shift that is neither good nor bad (an archetype's share moving) stays neutral: the sign carries it.
 - **Composition bars** (Trends › Archetype focus): 100% stacked rows, one per half of the window, segments in the categorical palette with the muted `chart-7` for the tail, and a legend that doubles as the table (share, shift). No scores on a composition card.
 
 ## 3. Type
@@ -213,7 +214,7 @@ starpath is a macOS app, so the window's conventions are Apple's, whatever the w
 
 ## 9. Motion
 
-Motion conveys state (open, select, hover, press, load, expand), never decoration. The running indicator (orbital loader) and the one pulsing dot on an "act now" figure are the only animated elements at rest.
+Motion conveys state (open, select, hover, press, load, expand), never decoration. The running indicator (orbital loader), the one pulsing dot on an "act now" figure and the slow orbit of the Profile constellation (it pauses under the pointer or keyboard focus and stops under reduced motion) are the only animated elements at rest.
 
 | What | Timing | How |
 |---|---|---|
