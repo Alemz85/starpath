@@ -80,32 +80,39 @@ export function MessagesView() {
         idPrefix="messages"
       />
       <div
-        className="flex-1 min-h-0 overflow-y-auto p-5"
+        className="flex-1 min-h-0 overflow-y-auto p-5 [scrollbar-gutter:stable]"
         role="tabpanel"
         id={viewPanelId('messages', tab)}
         aria-labelledby={viewTabId('messages', tab)}
       >
-        {loaded && shown.length === 0 ? (
-          <EmptyState
-            className="h-full"
-            title={tab === 'open' ? 'Nothing needs you' : 'No closed messages yet'}
-            hint={tab === 'open'
-              ? 'When an agent gets stuck, finds an important issue, or wants your OK before changing something, it leaves a note here.'
-              : 'Messages you resolve or dismiss are kept here.'}
-          />
-        ) : tab === 'open' ? (
-          <div className="flex flex-col gap-3 max-w-[880px]">
-            {open.map(m => (
-              <MessageCard key={m.id} message={m} canWrite={canWrite} readOnlyTitle={readOnlyTitle} onSetStatus={onSetStatus} onOpenLink={onOpenLink} />
-            ))}
-          </div>
-        ) : (
-          <div className="card max-w-[880px] overflow-hidden">
-            {closed.map(m => (
-              <MessageCard key={m.id} message={m} canWrite={canWrite} readOnlyTitle={readOnlyTitle} onSetStatus={onSetStatus} onOpenLink={onOpenLink} />
-            ))}
-          </div>
-        )}
+        {/* A column page (DESIGN-meta § 5): one centred measure for both tabs. */}
+        <div className="mx-auto w-full max-w-column min-h-full flex flex-col">
+          {!loaded ? (
+            <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading messages">
+              {[0, 1].map(i => <div key={i} className="h-[200px] shimmer rounded-lg" />)}
+            </div>
+          ) : shown.length === 0 ? (
+            <EmptyState
+              className="flex-1"
+              title={tab === 'open' ? 'Nothing needs you' : 'No closed messages yet'}
+              hint={tab === 'open'
+                ? 'When an agent gets stuck, finds an important issue, or wants your OK before changing something, it leaves a note here.'
+                : 'Messages you resolve or dismiss are kept here.'}
+            />
+          ) : tab === 'open' ? (
+            <div className="flex flex-col gap-3">
+              {open.map(m => (
+                <MessageCard key={m.id} message={m} canWrite={canWrite} readOnlyTitle={readOnlyTitle} onSetStatus={onSetStatus} onOpenLink={onOpenLink} />
+              ))}
+            </div>
+          ) : (
+            <div className="card overflow-hidden">
+              {closed.map(m => (
+                <MessageCard key={m.id} message={m} canWrite={canWrite} readOnlyTitle={readOnlyTitle} onSetStatus={onSetStatus} onOpenLink={onOpenLink} />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {report && reportScore && (
