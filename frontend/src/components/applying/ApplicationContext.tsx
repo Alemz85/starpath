@@ -7,6 +7,7 @@ import { useWriteGate } from '@/store/dataRoot'
 import { Button, Chip, SectionHeading } from '@/components/ui'
 import { metaFor, referralLabel, timingSummary, type AppMetaEntry, type AppMetaPatch } from '@/lib/appMeta'
 import type { ApplicationEntry } from '@/types'
+import { cn, formatDay as formatCalendarDay } from '@/lib/utils'
 
 // The application's context, as the report dossier's Context tab shows it:
 // who referred it, the dates around it (applied, posting closed, outcome)
@@ -15,12 +16,9 @@ import type { ApplicationEntry } from '@/types'
 // file stays the source of truth. Demo mode reads normally and disables the
 // writes.
 
-const DAY_FMT = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-function formatDay(iso: string | null): string {
-  if (!iso) return ''
-  const d = new Date(`${iso}T00:00:00`)
-  return Number.isNaN(d.getTime()) ? iso : DAY_FMT.format(d)
-}
+// The app's one calendar-day form ("14 Sep", the year only when it is not
+// this year); an absent date stays empty here rather than "—".
+const formatDay = (iso: string | null): string => (iso ? formatCalendarDay(iso) : '')
 
 const todayIso = () => {
   const d = new Date()
@@ -285,7 +283,12 @@ function NotesSection({ entry, canWrite, readOnlyTitle, busy, save }: SectionPro
                 tone="ghost" size="xs" iconOnly icon={<X size={12} />}
                 aria-label="Delete note" title={readOnlyTitle ?? 'Delete note'}
                 disabled={!canWrite || busy != null}
-                className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-danger"
+                // Shown on row hover or focus, holding its slot; `.btn:disabled`
+                // sets its own opacity, so the disabled state is revealed the same way.
+                className={cn(
+                  'shrink-0 hover:text-danger opacity-0 disabled:opacity-0 focus-visible:opacity-100',
+                  'group-hover:opacity-100 group-focus-within:opacity-100 group-hover:disabled:opacity-50 transition-opacity duration-150',
+                )}
                 onClick={() => void save(`remove-${i}`, { removeNote: i })}
               />
             </li>

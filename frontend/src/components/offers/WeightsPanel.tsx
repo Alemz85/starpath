@@ -48,36 +48,64 @@ export function WeightsPanel({ weights, onChange, onReset }: WeightsPanelProps) 
           const share = Math.round(normalized[f] * 100)
           return (
             <div key={f} className="flex items-center gap-3">
-              <span className="text-label text-text-2 w-[108px] shrink-0 truncate">{FACTOR_LABELS[f]}</span>
-              <div className="flex gap-0.5 flex-1" role="radiogroup" aria-label={`${FACTOR_LABELS[f]} importance`}>
+              <span className="text-label text-text-2 w-[132px] shrink-0 truncate" title={FACTOR_LABELS[f]}>{FACTOR_LABELS[f]}</span>
+              <div
+                className="flex gap-0.5 flex-1"
+                role="radiogroup"
+                aria-label={`${FACTOR_LABELS[f]} importance`}
+                // One tab stop per factor; arrows move the choice (radio semantics).
+                onKeyDown={(e) => {
+                  const step =
+                    e.key === 'ArrowRight' || e.key === 'ArrowUp' ? Math.min(5, weights[f] + 1)
+                    : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? Math.max(0, weights[f] - 1)
+                    : e.key === 'Home' ? 0
+                    : e.key === 'End' ? 5
+                    : null
+                  if (step == null) return
+                  e.preventDefault()
+                  onChange(f, step)
+                  const group = e.currentTarget
+                  requestAnimationFrame(() => group.querySelector<HTMLElement>('[aria-checked="true"]')?.focus())
+                }}
+              >
                 {STEPS.map((step) => {
                   const active = weights[f] >= step && step > 0
                   const isZeroSelected = weights[f] === 0 && step === 0
+                  const checked = weights[f] === step
                   return (
                     <button
                       key={step}
                       type="button"
                       role="radio"
-                      aria-checked={weights[f] === step}
-                      aria-label={`${FACTOR_LABELS[f]} importance ${step}`}
+                      aria-checked={checked}
+                      tabIndex={checked ? 0 : -1}
+                      aria-label={step === 0 ? `${FACTOR_LABELS[f]}: ignore` : `${FACTOR_LABELS[f]} importance ${step} of 5`}
                       onClick={() => onChange(f, step)}
                       className={cn(
-                        'h-4 flex-1 rounded-sm transition-colors duration-150 ease-quart cursor-pointer',
+                        // 24px tall hit area around an 8px bar, so the row stays slim.
+                        'group/step h-6 flex-1 flex items-center cursor-pointer rounded-sm',
                         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-                        active
-                          ? 'bg-accent hover:bg-accent-hover'
-                          : isZeroSelected
-                            ? 'bg-border-strong'
-                            : 'bg-bg-panel hover:bg-border-default',
                       )}
-                      title={step === 0 ? 'Ignore this factor' : `Importance ${step}`}
-                    />
+                      title={step === 0 ? 'Ignore this factor' : `Importance ${step} of 5`}
+                    >
+                      <span
+                        aria-hidden
+                        className={cn(
+                          'block w-full h-2 rounded-sm transition-colors duration-150 ease-quart',
+                          active
+                            ? 'bg-accent group-hover/step:bg-accent-hover'
+                            : isZeroSelected
+                              ? 'bg-border-strong'
+                              : 'bg-bg-panel group-hover/step:bg-border-default',
+                        )}
+                      />
+                    </button>
                   )
                 })}
               </div>
               <span
-                className={`w-9 text-right text-label tabular-nums shrink-0 ${share === 0 ? 'text-text-4' : 'text-text-3'}`}
-                title="Normalized share of the ranking"
+                className={cn('w-10 text-right text-label tabular-nums shrink-0', share === 0 ? 'text-text-4' : 'text-text-3')}
+                title="This factor's share of the ranking"
               >
                 {share}%
               </span>
