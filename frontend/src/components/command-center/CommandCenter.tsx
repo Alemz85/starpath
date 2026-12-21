@@ -17,7 +17,7 @@ import { OrbitalLoader } from '@/components/ui/orbital-loader'
 import { Button, Panel, Stat, StatStrip, type StatTone } from '@/components/ui'
 import { Play, Zap, Filter, Square, ArrowRight, ChevronDown, Check, Plus, Star, AlertTriangle, RotateCw, Loader2, ListFilter, X } from 'lucide-react'
 import { useAddListingStore } from '@/store/addListing'
-import { useDialogFocus } from '@/components/scouting/useDialogFocus'
+import { useDialogFocus } from '@/components/ui/use-dialog-focus'
 import { onAppCommand } from '@/lib/appCommands'
 
 // Class strings below are combined with `clsx`, not `cn`: tailwind-merge

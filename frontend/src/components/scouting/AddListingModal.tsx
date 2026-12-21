@@ -25,7 +25,7 @@ import { MatchEase } from '@/components/shared/MatchEase'
 import { blockedReason, isBlocked } from '@/lib/scoreBands'
 import { Button } from '@/components/ui'
 import { formatDay } from '@/lib/utils'
-import { useDialogFocus } from './useDialogFocus'
+import { useDialogFocus } from '@/components/ui/use-dialog-focus'
 import { guessCompanyFromUrl, isValidHttpUrl, normalizeUrl } from '@/lib/listingUrl'
 import type { ScoreEntry, PipelineUrl } from '@/types'
 

@@ -158,6 +158,9 @@ select:not([multiple]) {
   .btn-sm.btn-icon { @apply w-7; }
   .btn-xs.btn-icon { @apply w-6; }
   .btn-primary   { @apply bg-action text-action-text shadow-pill [&:not(:disabled)]:hover:bg-action-hover [&:not(:disabled)]:active:bg-action-press [&:not(:disabled)]:hover:shadow-pill-hover; }
+  /* Off, the one filled button steps back to a quiet panel fill, so a disabled
+     primary is never the heaviest grey thing in its row. */
+  .btn-primary:disabled { @apply bg-bg-panel text-text-4 shadow-none opacity-100; }
   .btn-secondary { @apply bg-bg-base text-text-1 border border-border-default [&:not(:disabled)]:hover:bg-bg-elevated [&:not(:disabled)]:active:bg-bg-panel; }
   .btn-ghost     { @apply text-text-3 [&:not(:disabled)]:hover:text-text-1 [&:not(:disabled)]:hover:bg-bg-elevated [&:not(:disabled)]:active:bg-bg-panel; }
   .btn-tinted    { @apply bg-accent-soft text-accent-text [&:not(:disabled)]:hover:bg-accent/20 [&:not(:disabled)]:active:bg-accent/25; }
