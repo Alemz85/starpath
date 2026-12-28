@@ -1,0 +1,105 @@
+/**
+ * pipeline-ticks.mjs — close the Pending lines of listings that were already
+ * evaluated (scripts/tick-pipeline.mjs does the locked I/O).
+ *
+ * The batch runner scores listings from batch/batch-input.tsv and its workers
+ * may not write data/pipeline.md, so nothing ticked the lines those listings
+ * came from: they stayed Pending and the next app run took them for new ones.
+ * The runner now calls tick-pipeline.mjs after its merges.
+ *
+ *   evaluated → - [x] #204 | <url> | <Company> | <Role> | M 7.25 · E 5.95 | T2 | thin
+ *               (blocked: … | Blocked | T4)
+ *   duplicate → - [x] DUPE | <url> | <Company> | <Role> | → already evaluated
+ *   closed    → moved to `## Filtered Out` as `posting closed — …`
+ *
+ * URLs are compared canonically, so tracking params don't matter. No fs and no
+ * clock here; tested in pipeline-ticks.test.mjs.
+ */
+
+import { canonicalizeUrl } from './merge-staging-core.mjs'
+import { cell, closeInPipeline, jdSavedPath, namesFromPending, parsePendingLine } from './browser-read-core.mjs'
+import { parseScoreHistory } from './targeting-core.mjs'
+
+const EVALUATED = 'evaluated'
+
+/** Marks from batch-state.tsv: what each finished job means for its pipeline line. */
+export function marksFromBatchState(tsv) {
+  const marks = []
+  for (const line of String(tsv ?? '').split('\n')) {
+    const [id, url, status, , , num, , reason] = line.split('\t')
+    if (!/^\d+$/.test(id ?? '') || !/^https?:\/\//.test(url ?? '')) continue
+    if (status === 'completed') marks.push({ url, kind: EVALUATED, num: /^\d+$/.test(num ?? '') ? num : '' })
+    else if (status === 'skipped' && reason === 'duplicate') marks.push({ url, kind: 'duplicate' })
+    else if (status === 'skipped' && reason === 'posting-closed') marks.push({ url, kind: 'closed' })
+    // needs-browser-read is already parked; score-gate skips and failures run again.
+  }
+  return marks
+}
+
+/** The latest score-history row per canonical URL. */
+export function scoresByUrl(historyTsv) {
+  const map = new Map()
+  for (const r of parseScoreHistory(historyTsv)) {
+    if (!/^https?:\/\//.test(r.url ?? '')) continue
+    const key = canonicalizeUrl(r.url)
+    const old = map.get(key)
+    if (!old || r.date >= old.date) map.set(key, r)
+  }
+  return map
+}
+
+function outcomeFields(score) {
+  if (!score) return []
+  if (score.blocked) return ['Blocked', 'T4']
+  if (!Number.isFinite(score.match) || !Number.isFinite(score.ease)) return []
+  return [`M ${score.match} · E ${score.ease}`, score.tier, score.verdict].filter(Boolean)
+}
+
+/**
+ * Apply `marks` to the Pending lines of pipeline.md. Lines that are already
+ * ticked, filtered or parked are left alone, so running it twice changes
+ * nothing. `hasNum(num, company)` says whether the tracker really holds that
+ * number for that company (a merge can fold a listing into an older row).
+ * Returns `{ text, ticked: [{ url, kind, line }] }`.
+ */
+export function tickPipeline(text, marks, { scores = new Map(), hasNum = () => true, date }) {
+  const byUrl = new Map((marks ?? []).map((m) => [canonicalizeUrl(m.url), m]))
+  const ticked = []
+  const closed = []
+  const lines = String(text ?? '').split('\n').map((line) => {
+    const p = parsePendingLine(line)
+    const mark = p && byUrl.get(canonicalizeUrl(p.url))
+    if (!mark) return line
+    if (mark.kind === 'closed') { closed.push(p); return line }
+    const { company, role } = namesFromPending(p.fields)
+    const names = [cell(company), cell(role)].filter(Boolean)
+    const num = mark.num && hasNum(Number(mark.num), company) ? `#${mark.num}` : ''
+    const parts = mark.kind === 'duplicate'
+      ? ['DUPE', p.url, ...names, '→ already evaluated']
+      : [num, p.url, ...names, ...outcomeFields(scores.get(canonicalizeUrl(p.url)))].filter(Boolean)
+    const out = `- [x] ${parts.join(' | ')}`
+    ticked.push({ url: p.url, kind: mark.kind, line: out })
+    return out
+  })
+  let next = lines.join('\n')
+  for (const p of closed) {
+    const { company, role } = namesFromPending(p.fields)
+    const r = closeInPipeline(next, {
+      url: p.url, date, why: 'found gone by the batch run', company: company || 'Unknown company', role: role || 'Unknown role',
+    })
+    next = r.text
+    ticked.push({ url: p.url, kind: 'closed', line: r.line })
+  }
+  return { text: next, ticked }
+}
+
+/**
+ * Pending lines whose URL already has a score: evaluated, but never ticked. A
+ * line with a `JD saved:` note was put back on purpose and does not count.
+ */
+export function scoredButPending(text, scores) {
+  return String(text ?? '').split('\n').flatMap((line) => {
+    const p = parsePendingLine(line)
+    return p && !jdSavedPath(line) && scores.has(canonicalizeUrl(p.url)) ? [p.url] : []
+  })
+}

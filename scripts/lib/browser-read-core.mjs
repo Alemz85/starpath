@@ -30,6 +30,7 @@
 import { createHash } from 'node:crypto'
 import { canonicalizeUrl } from './merge-staging-core.mjs'
 import { archiveFileName } from './jd-archive-core.mjs'
+import { uuidInPath } from './ats-url.mjs'
 
 export const PARKED_HEADING = '## Needs a browser read'
 export const PARKED_TAG = 'BROWSER READ'
@@ -61,6 +62,18 @@ export function urlId(url) {
 /** The Messages dedupe key for a listing: one alert per URL, never repeated while open. */
 export function messageKey(url) {
   return `${KEY_PREFIX}${urlId(url)}`
+}
+
+/**
+ * What makes two URLs the same posting for an alert: its UUID when the path
+ * carries one (a career site serves one posting under several locales and
+ * slugs: `/careers/position/<uuid>`, `/en-XX/careers/position/<slug>-<uuid>`),
+ * else the canonical URL.
+ */
+export function listingKey(url) {
+  const uuid = uuidInPath(url)
+  if (!uuid) return String(canonicalizeUrl(String(url ?? '').trim()))
+  return `${new URL(url).hostname.toLowerCase().replace(/^www\./, '')}#${uuid}`
 }
 
 const sameUrl = (a, b) => canonicalizeUrl(a) === canonicalizeUrl(b)
@@ -106,7 +119,7 @@ export function pendingLine({ url, company, role, note }) {
 }
 
 /** Company / Role from a pending line's fields (the scanner writes them first). */
-function namesFromPending(fields) {
+export function namesFromPending(fields) {
   const isNote = (f) => /^relevance [0-9.]/.test(f) || /^NOT EVALUATED/i.test(f) || f.startsWith(JD_SAVED)
   const named = fields.filter((f) => !isNote(f))
   return { company: named[0] ?? '', role: named[1] ?? '' }
@@ -310,17 +323,63 @@ export function suggestedJdPath({ company, role }) {
 }
 
 /** The Messages post input for a parked listing (one per URL, keyed). */
-export function parkMessage({ url, company, role, why, source = 'eval' }) {
+export function parkMessage({ url, company, role, why, source = 'eval', queued = true }) {
   const jd = suggestedJdPath({ company, role })
+  // A listing that was never in the pipeline has no line to take its names from.
+  const quoted = (s) => `'${cell(s).replace(/'/g, '’')}'`
+  const names = queued ? '' : ` --company ${quoted(company)} --role ${quoted(role)}`
   const title = `Needs a browser read: ${cell(company)} — ${cell(role)}`.slice(0, 200)
   const body = [
-    `Starpath couldn't read this posting without a real browser (${cell(why)}), so it left the Pending inbox instead of being retried on every run.`,
+    `Starpath couldn't read this posting without a real browser (${cell(why)}), so ${queued ? 'it left the Pending inbox instead of being retried on every run' : 'it is not in the pipeline. You get this alert once per posting'}.`,
     '',
     '**To get it evaluated**',
     '1. Open the link in your browser.',
     '2. Paste the job description into the app\'s chat and say which listing it is, or ask a Claude Code session to read the page in its browser.',
     '',
-    `The chat or session saves the text as \`${jd}\` and runs \`node scripts/browser-read.mjs requeue --url '${url}' --jd-file ${jd}\`. That puts the listing back in the Pending inbox, the next evaluation reads the saved text instead of fetching the page, and this message resolves itself.`,
+    `The chat or session saves the text as \`${jd}\` and runs \`node scripts/browser-read.mjs requeue --url '${url}' --jd-file ${jd}${names}\`. That puts the listing ${queued ? 'back ' : ''}in the Pending inbox, the next evaluation reads the saved text instead of fetching the page, and this message resolves itself.`,
   ].join('\n')
   return { source, kind: 'alert', key: messageKey(url), title, body, links: [url] }
+}
+
+const URL_IN_TEXT_RE = /https?:\/\/[^\s<>"'`)\]|\\]+/g
+
+/** Every URL a message names, in its links or its body. */
+export function messageUrls(message) {
+  const links = (message?.links ?? []).filter((l) => l.kind === 'url').map((l) => l.target)
+  return [...links, ...(String(message?.body ?? '').match(URL_IN_TEXT_RE) ?? []).map((u) => u.replace(/[.,;:]+$/, ''))]
+}
+
+/** The first alert that already named this posting (in `statuses`), or null. */
+export function flaggedBefore(messages, url, statuses = ['open', 'dismissed', 'resolved']) {
+  const key = listingKey(url)
+  return (messages ?? []).find((m) => m.kind === 'alert' && statuses.includes(m.status)
+    && messageUrls(m).some((u) => listingKey(u) === key)) ?? null
+}
+
+/**
+ * Should a scan tell the user about a posting it could not read? Only when it
+ * would have entered the pipeline had it been readable, and only once ever.
+ * `gate` is the scanner's own admission gate; `knownUrls` are the URLs in
+ * scan-history, the pipeline and score-history.
+ * Returns `{ alert: true }` or `{ alert: false, reason }`.
+ */
+export function scanAlertVerdict({ url, company, role, location = '' }, { gate, messages = [], knownUrls = [] }) {
+  const before = flaggedBefore(messages, url)
+  if (before) return { alert: false, reason: `already flagged in ${before.id} (${before.status})` }
+  const key = listingKey(url)
+  if ([...knownUrls].some((u) => listingKey(u) === key)) return { alert: false, reason: 'already in the pipeline or evaluated' }
+  const job = { url, company, title: role, location }
+  const verdict = location ? gate.prefilter(job) : gate.screen(job)
+  if (!verdict.ok) return { alert: false, reason: `the ${verdict.stage} filter drops it` }
+  return { alert: true }
+}
+
+/**
+ * Is this free-form scan post really about postings nobody could read? Those
+ * go through `--listing`, one per posting, so repeats and filtered titles are
+ * caught; a hand-written alert with a dated key repeated every scan.
+ */
+export function isUnreadablePostingsPost({ title, body }) {
+  return /\bbrowser[ -](?:read|check)|\bunverif|\b(?:could|can)(?:n['’]?t| ?not) (?:be )?(?:read|verif|check|confirm|open)/i.test(String(title ?? ''))
+    && /https?:\/\//.test(String(body ?? ''))
 }

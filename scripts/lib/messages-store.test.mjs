@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -145,5 +145,33 @@ test('CLI: post, list, show, resolve, dismiss, reopen, count', () => {
     assert.match(bad.stderr, /kind must be one of/)
     assert.equal(run(['resolve']).status, 1)
     assert.equal(run(['frobnicate']).status, 1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('CLI --listing: a scan reports an unreadable posting once, and only one the filters keep', () => {
+  const root = makeRoot()
+  try {
+    mkdirSync(join(root, 'user'))
+    writeFileSync(join(root, 'user/portals.yml'), 'title_filter:\n  positive: ["Analyst"]\n  negative: ["Senior"]\n')
+    writeFileSync(join(root, 'data/pipeline.md'), '## Pending\n- [ ] https://jobs.example.com/contoso/ops-1 | Contoso | Ops Analyst\n')
+    const run = (...a) => spawnSync(process.execPath, [CLI, 'post', '--source', 'scan', ...a], { env: { ...process.env, CAREER_OPS_ROOT: root }, encoding: 'utf-8' })
+    const report = (url, role) => run('--listing', url, '--company', 'Nimbus Robotics', '--role', role, '--why', 'HTTP 403')
+    const url = 'https://www.nimbus.example/careers/position/0a1b2c3d-1111-4222-8333-444455556666/'
+
+    assert.match(report(url, 'Data Analyst').stdout, /^posted m-.*Needs a browser read: Nimbus Robotics — Data Analyst/)
+    const [m] = readMessages(messagesPathFor(root))
+    assert.deepEqual([m.kind, m.source], ['alert', 'scan'])
+    setMessageStatus(messagesPathFor(root), m.id, 'dismissed')
+    const again = report(url.replace('/careers/position/', '/en-XX/careers/position/data-analyst-'), 'Data Analyst')
+    assert.equal(again.status, 0, 'a skip is not a failure')
+    assert.match(again.stdout, /not posted: already flagged/)
+    assert.match(report('https://www.nimbus.example/jobs/2', 'Senior Data Analyst').stdout, /not posted: the title filter drops it/)
+    assert.match(report('https://jobs.example.com/contoso/ops-1?utm_source=x', 'Ops Analyst').stdout, /not posted: already in the pipeline/)
+
+    const free = run('--kind', 'alert', '--title', 'Two Nimbus postings need a browser read', '--body', `Open ${url}`, '--key', 'scan:2026-05-02:x')
+    assert.equal(free.status, 1)
+    assert.match(free.stderr, /--listing/)
+    assert.equal(run('--title', 'Contoso board stopped answering', '--body', 'HTTP 404', '--key', 'scan:board:contoso').status, 0)
+    assert.equal(readMessages(messagesPathFor(root)).length, 2)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

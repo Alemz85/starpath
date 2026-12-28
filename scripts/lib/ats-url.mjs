@@ -151,6 +151,48 @@ export function parsePostingUrl(raw) {
   return null;
 }
 
+/**
+ * The page that actually shows a posting. SmartRecruiters answers every
+ * `careers.smartrecruiters.com/{Company}/{id}` with a redirect to the company's
+ * careers homepage, live postings included; `jobs.smartrecruiters.com` serves
+ * the posting. Any other URL comes back unchanged.
+ */
+export function postingPageUrl(url) {
+  const p = parsePostingUrl(url);
+  return p?.ats === 'smartrecruiters' ? `https://jobs.smartrecruiters.com/${p.org}/${p.id}` : url;
+}
+
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/** The last UUID in a URL's path, lower-cased ('' when it has none). */
+export function uuidInPath(url) {
+  try { return (new URL(String(url)).pathname.match(UUID_RE) || []).pop()?.toLowerCase() || ''; } catch { return ''; }
+}
+
+/** The part of a URL that names one posting: its ATS id, a UUID, or a long number. '' when none is evident. */
+export function postingToken(url) {
+  const p = parsePostingUrl(url);
+  if (p) return p.id;
+  const uuid = uuidInPath(url);
+  if (uuid) return uuid;
+  try { return (new URL(String(url)).pathname.match(/\d{6,}/g) || []).pop() || ''; } catch { return ''; }
+}
+
+/**
+ * Did following redirects from `requested` end on a page that is not the
+ * posting? True when the URL named a posting and the final URL no longer does
+ * (a careers homepage, a job list). A page that carries `JobPosting` data is
+ * believed whatever its URL.
+ */
+export function landedElsewhere(requested, final, html = '') {
+  const token = postingToken(requested).toLowerCase();
+  if (!token || String(requested) === String(final)) return false;
+  let landed = String(final);
+  try { landed = decodeURIComponent(landed); } catch { /* keep it as written */ }
+  if (landed.toLowerCase().includes(token)) return false;
+  return !/"@type"\s*:\s*(?:\[[^\]]*)?"JobPosting"/.test(html);
+}
+
 /** The CXS per-job JSON endpoint for a Workday posting on `site`. */
 export function workdayPerJobUrl(p, site) {
   return `https://${p.host}/wday/cxs/${p.tenant}/${site}${p.externalPath}`;
@@ -195,7 +237,7 @@ export function postingApiUrls(p, originalUrl) {
         perJob: `https://api.smartrecruiters.com/v1/companies/${p.org}/postings/${p.id}`,
         board: null, // paginated: the per-job endpoint is the authority
         boardType: 'smartrecruiters',
-        html: originalUrl,
+        html: postingPageUrl(originalUrl),
       };
     case 'workday':
       return {

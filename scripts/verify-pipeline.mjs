@@ -45,6 +45,7 @@ import { loadAudit } from './lib/jd-archive-fs.mjs';
 import { describeMissing } from './check-jd-archive.mjs';
 import { reportLinkTarget } from './lib/report-link.mjs';
 import { malformedParkedLines, parkedEntries, savedJdEntries } from './lib/browser-read-core.mjs';
+import { scoredButPending, scoresByUrl } from './lib/pipeline-ticks.mjs';
 
 const CAREER_OPS = process.env.CAREER_OPS_ROOT || dirname(dirname(fileURLToPath(import.meta.url)));
 // Support both layouts: data/applications.md (boilerplate) and applications.md (original)
@@ -68,6 +69,7 @@ const PORTAL_HOMEPAGE_HOSTS = new Set([
   'jobs.ashbyhq.com',
   'jobs.lever.co',
   'careers.smartrecruiters.com',
+  'jobs.smartrecruiters.com',
 ]);
 const LISTING_QUERY_KEYS = ['gh_jid', 'gh_src', 'jobid', 'job_id', 'id', 'postingid'];
 
@@ -399,6 +401,8 @@ if (portalUrls === 0) ok('No portal-homepage URLs (all join keys are listing-spe
     for (const { url, path } of savedJdEntries(text)) {
       if (!existsSync(join(CAREER_OPS, path))) warn(`pipeline.md: ${url} says "JD saved: ${path}" but that file is missing`);
     }
+    const unticked = existsSync(SCORE_HISTORY_FILE) ? scoredButPending(text, scoresByUrl(readFileSync(SCORE_HISTORY_FILE, 'utf-8'))) : [];
+    if (unticked.length) warn(`pipeline.md: ${unticked.length} pending line${unticked.length === 1 ? ' is' : 's are'} already evaluated: run node scripts/tick-pipeline.mjs --scored (first: ${unticked[0].slice(0, 100)})`);
     const parked = parkedEntries(text).length;
     if (parked > 0 && bad.length === 0) ok(`${parked} listing${parked === 1 ? '' : 's'} parked for a browser read (not pending; see Messages)`);
   }

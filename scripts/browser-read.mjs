@@ -44,7 +44,7 @@ import { writeFileAtomic } from './lib/write-file-atomic.mjs'
 import { SOURCES } from './lib/messages-core.mjs'
 import { messagesPathFor, postMessage, readMessages, setMessageStatus } from './lib/messages-store.mjs'
 import {
-  checkJdPath, closeInPipeline, messageKey, parkInPipeline, parkMessage, parkedEntries, requeueInPipeline, savedJdFor,
+  checkJdPath, closeInPipeline, flaggedBefore, messageKey, parkInPipeline, parkMessage, parkedEntries, requeueInPipeline, savedJdFor,
 } from './lib/browser-read-core.mjs'
 
 const argv = process.argv.slice(2)
@@ -96,7 +96,9 @@ function park() {
   const input = { url: flag('--url'), company: flag('--company'), role: flag('--role'), why: flag('--why'), date: today() }
   const result = editPipeline('browser-read park', (text) => parkInPipeline(text, input))
   const post = parkMessage({ url: input.url.trim(), company: result.company, role: result.role, why: input.why, source })
-  const { posted, message } = postMessage(MESSAGES, post)
+  // One alert per posting, whatever URL form or free-form message named it first.
+  const before = flaggedBefore(readMessages(MESSAGES), input.url.trim(), ['open', 'dismissed'])
+  const { posted, message } = before ? { posted: false, message: before } : postMessage(MESSAGES, post)
   if (JSON_OUT) return console.log(JSON.stringify({ parked: result.line, wasPending: result.wasPending, posted, message: message.id }))
   console.log(`parked: ${result.company} — ${result.role} (${result.wasPending ? 'moved out of Pending' : result.wasParked ? 'already parked, date refreshed' : 'added'})`)
   console.log(posted ? `message ${message.id} posted: ${message.title}` : `message ${message.id} already ${message.status}; not posted again`)
