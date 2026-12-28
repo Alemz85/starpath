@@ -397,6 +397,28 @@ export async function scoreListing(input, opts = {}) {
 
 export const NO_COMP_BASE_SCORE = 5
 
+/**
+ * Why an override can't be used, or null when it is fine. A wrong key (the
+ * cache column is `effective_rate`, the override's is `rate`) must stop the
+ * run: it used to compute NaN savings and write "undefined" to the cache.
+ */
+export function overrideProblem(input) {
+  const got = (o) => (o && typeof o === 'object' ? `got ${JSON.stringify(o)}` : `got ${JSON.stringify(o)}, not an object`)
+  if (input.tax_override && !taxCache.isTaxRate(input.tax_override.rate)) {
+    return {
+      error: 'tax_override_invalid',
+      message: `tax_override needs "rate": a decimal from 0 up to 1 (0.27 for 27%), e.g. { "rate": 0.27, "source": "…" }; ${got(input.tax_override)}`,
+    }
+  }
+  if (input.col_override && !colCache.isBaseline(input.col_override.baseline_eur)) {
+    return {
+      error: 'col_override_invalid',
+      message: `col_override needs "baseline_eur": monthly living costs in EUR, above 0, e.g. { "baseline_eur": 2100, "source": "…" }; ${got(input.col_override)}`,
+    }
+  }
+  return null
+}
+
 async function salaryAdjForCity(input, { isIntern, writeCache }) {
   if (input.comp_source === 'none') {
     const modifier = input.soft_benefits_modifier ?? 0
@@ -417,6 +439,9 @@ async function salaryAdjForCity(input, { isIntern, writeCache }) {
       message: 'comp.base (annual EUR) is required to compute Salary Adj for City; when pay is undisclosed and the comp search found nothing, pass "comp_source": "none" instead',
     }
   }
+
+  const problem = overrideProblem(input)
+  if (problem) return problem
 
   const { total: totalComp, breakdown } = buildTotalComp(input.comp)
 
