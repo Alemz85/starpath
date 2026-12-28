@@ -49,7 +49,7 @@ import {
   pickDisplayDate,
 } from './scan-history.mjs';
 import { parseLocationsCell } from './listing-fields.mjs';
-import { ANY_LOCATION, locationTokens, recordLocations, isNewLocation } from './location-identity.mjs';
+import { ANY_LOCATION, REOPEN_AFTER_DAYS, isCityPhrase, locationTokens, recordLocations, isNewLocation } from './location-identity.mjs';
 
 // The ORIGINAL scan-history header (8 columns): what every scan-history.tsv
 // must at least carry, and what `npm run doctor` validates against. The files
@@ -156,13 +156,30 @@ export function canonicalizeUrl(raw) {
 // all collapse to the same (company, role) key.
 const GENDER_TAG_RE = /\(\s*[mwfdx](?:\s*[\/|]\s*[mwfdx])+\s*\)/gi; // (m/f/d) (w/m/x) …
 const PARENTHETICAL_NOISE_RE =
-  /\(\s*(?:remote|hybrid|on[- ]?site|onsite|full[- ]?time|part[- ]?time|permanent|contract|temporary|intern(?:ship)?|working student|werkstudent|maternity cover|fixed[- ]?term|\d+\s*%|h\/f|all genders?|any gender|d\/f\/m|f\/m\/d|m\/f|m\/w\/d)\s*\)/gi;
-// Trailing location / modality after a separator: " - Remote", " | Dublin", " – Berlin (Hybrid)"
-const TRAILING_SEP_NOISE_RE =
-  /\s*[-|–—•·/]\s*(?:remote|hybrid|on[- ]?site|onsite|full[- ]?time|part[- ]?time|permanent|contract|temporary|relocation|visa sponsorship|eu|emea|dublin|berlin|london|madrid|paris|amsterdam|munich|barcelona|copenhagen|stockholm|[a-z .]{2,30})\s*$/i;
-// Req-id / job-id suffixes: "(JR0099)", "#12345", "- Req 12345", "Ref: ABC-123"
+  /\(\s*(?:remote|hybrid|on[- ]?site|onsite|full[- ]?time|part[- ]?time|permanent|contract|temporary|maternity cover|fixed[- ]?term|\d+\s*%|h\/f|all genders?|any gender|d\/f\/m|f\/m\/d|m\/f|m\/w\/d)\s*\)/gi;
+// A trailing clause after a separator: " - Remote", " | Dublin", " – Berlin (Hybrid)".
+// A plain hyphen needs a space on one side, so "Pre-Sales" is one word. Only a
+// work mode or a city is noise (canonicalizeRole checks which): any other clause
+// says WHICH job it is ("Graduate Programme - Finance" / "- Marketing",
+// "… - Italian Market" / "… - German Market", "- Internship").
+const TRAILING_CLAUSE_RE = /^(.*\S)(?:\s+[-–—•·|/]\s*|-\s+|\s*[|–—•·/]\s*)([^-–—•·|/]+(?:\s\/\s[^-–—•·|/]+)*)$/;
+const WORK_MODE_RE =
+  /^(?:(?:fully |100% )?remote|hybrid|on[- ]?site|full[- ]?time|part[- ]?time|permanent|contract|temporary|relocation|visa sponsorship)$/i;
+
+function stripTrailingNoise(title) {
+  // "Full-time" / "On-site" / "Part-time" hold a hyphen the clause regex stops at.
+  const mode = /^(.*\S)\s*(?:\s[-–—•·|/]|[|–—•·/])\s*((?:full|part)[- ]?time|on[- ]?site)\s*$/i.exec(title);
+  if (mode) return mode[1];
+  const m = TRAILING_CLAUSE_RE.exec(title.trim());
+  if (!m) return title;
+  const clause = m[2].trim();
+  return WORK_MODE_RE.test(clause) || isCityPhrase(clause) ? m[1] : title;
+}
+
+// Req-id / job-id suffixes: "(JR0099)", "#12345", "- Req 12345", "Ref: ABC-123".
+// A year in brackets is the cycle ("Internship (2031)"), not an id.
 const REQ_ID_RE =
-  /\s*(?:[#(]\s*(?:jr|req|ref|id|r)?[-\s]?\d{3,}[a-z0-9-]*\s*\)?|\b(?:req|ref|job\s*id|requisition)\b[:#]?\s*[a-z]?\d{3,}[a-z0-9-]*)\s*$/i;
+  /\s*(?:[#(]\s*(?!20\d\d\s*\)?\s*$)(?:jr|req|ref|id|r)?[-\s]?\d{3,}[a-z0-9-]*\s*\)?|\b(?:req|ref|job\s*id|requisition)\b[:#]?\s*[a-z]?\d{3,}[a-z0-9-]*)\s*$/i;
 
 /**
  * Canonicalize a raw job title for (company, role) dedup. Strips the
@@ -181,7 +198,7 @@ export function canonicalizeRole(title) {
     const before = t;
     t = t.replace(REQ_ID_RE, '');
     t = t.replace(GENDER_TAG_RE, ' ');
-    t = t.replace(TRAILING_SEP_NOISE_RE, '');
+    t = stripTrailingNoise(t);
     if (t === before) break;
   }
   const stripped = normalizeRole(t);
@@ -270,8 +287,8 @@ export function dataLines(text, { hasHeader = true } = {}) {
  * Index existing scan-history rows: a canonical-URL→rowIndex map (for re-seen
  * scan-date bumps) plus the set of normalized (company, role) keys already
  * present, and `companyRoleLocations`: per key, the place tokens its rows name
- * (lib/location-identity.mjs; a row with no usable location records
- * ANY_LOCATION, so that key keeps blocking every city).
+ * and when each was last seen (lib/location-identity.mjs; a row with no usable
+ * location records ANY_LOCATION, so that key blocks every city).
  *
  * `rows` is the array of raw TSV data lines (no header). URLs are stored under
  * their canonical form so a re-seen posting whose URL only differs by a
@@ -289,14 +306,22 @@ export function indexHistory(rows, columns = HISTORY_COLUMNS) {
     const url = cols[COL_URL];
     if (url) urlToIndex.set(canonicalizeUrl(url), i);
     const key = companyRoleKey(cols[COL_COMPANY], cols[COL_TITLE]);
-    if (key) {
+    // A skipped_* row (a dead web-search hit) never reached the pipeline: its
+    // URL stays known, but it says nothing about a live posting of that role.
+    if (key && !getCell(line, columns, 'status').startsWith('skipped_')) {
       companyRoleSeen.add(key);
-      recordLocations(companyRoleLocations, key, rowLocationTokens(line, columns));
+      recordLocations(companyRoleLocations, key, rowLocationTokens(line, columns), lastSeenOn(line, columns));
     }
     const idKey = postingIdKey(getCell(line, columns, 'portal'), getCell(line, columns, 'posting_id'));
     if (idKey) idToIndex.set(idKey, i);
   });
   return { urlToIndex, companyRoleSeen, companyRoleLocations, idToIndex };
+}
+
+/** The last date a scan saw this row's posting (its first_seen when no scan date is recorded). */
+export function lastSeenOn(line, columns = HISTORY_COLUMNS) {
+  const dates = getCell(line, columns, 'scan_dates').split('|').filter(Boolean).sort();
+  return dates.at(-1) || getCell(line, columns, 'first_seen');
 }
 
 /** Place tokens of a scan-history row: its `location` and `locations` cells together. */
@@ -330,7 +355,9 @@ export function appendScanDate(row, date) {
  *   2. Known (company, role) — already in history or accepted this run, under
  *      a different URL → DROP as a cross-URL duplicate, unless the row names a
  *      city no earlier row of that key named (a multi-city programme posted
- *      city by city; an unknown location on either side is still a duplicate).
+ *      city by city; an unknown location on either side is still a duplicate),
+ *      or the known ones have been gone for `reopenAfterDays` (a yearly
+ *      programme that opened again).
  *   3. Otherwise   → append as a new row.
  *
  * Pure: takes the current rows + staging lines, returns the new rows array
@@ -357,7 +384,7 @@ export function appendScanDate(row, date) {
  * the same canonical space). `appendedUrls` is the subset appended as new rows
  * (the pipeline pass lets those past its location-blind role check).
  */
-export function mergeHistory(existingRows, stagingLines, today, { columns = HISTORY_COLUMNS, stagingColumns = columns, prefilter = null } = {}) {
+export function mergeHistory(existingRows, stagingLines, today, { columns = HISTORY_COLUMNS, stagingColumns = columns, prefilter = null, reopenAfterDays = REOPEN_AFTER_DAYS } = {}) {
   const rows = existingRows.slice();
   const { urlToIndex, companyRoleSeen, companyRoleLocations, idToIndex } = indexHistory(rows, columns);
 
@@ -439,7 +466,7 @@ export function mergeHistory(existingRows, stagingLines, today, { columns = HIST
     // 2. Same (company, role) under a different URL → cross-URL duplicate.
     const key = companyRoleKey(cols[COL_COMPANY], cols[COL_TITLE]);
     const places = rowLocationTokens(line, columns);
-    if (key && companyRoleSeen.has(key) && !isNewLocation(companyRoleLocations, key, places)) {
+    if (key && companyRoleSeen.has(key) && !isNewLocation(companyRoleLocations, key, places, { openedOn: today, reopenAfterDays })) {
       droppedDuplicateRole++;
       continue;
     }
@@ -450,7 +477,7 @@ export function mergeHistory(existingRows, stagingLines, today, { columns = HIST
     appendedUrls.add(url);
     if (key) {
       companyRoleSeen.add(key);
-      recordLocations(companyRoleLocations, key, places);
+      recordLocations(companyRoleLocations, key, places, today);
       acceptedKeys.add(key);
     }
     rows.push(line);
@@ -505,18 +532,22 @@ export function mergeHistory(existingRows, stagingLines, today, { columns = HIST
  * @param {object} [opts]
  * @param {Iterable<string>} [opts.urls] raw URLs already seen anywhere
  * @param {string[]} [opts.historyRows] raw scan-history.tsv data lines (no header)
- * @param {Iterable<[string,string,string?]>} [opts.companyRolePairs] extra `[company, role, location?]`
- *        tuples (e.g. parsed from applications.md)
+ * @param {Iterable<[string,string,string?,string?]>} [opts.companyRolePairs] extra
+ *        `[company, role, location?, date?]` tuples (e.g. parsed from applications.md)
+ * @param {string} [opts.today] the scan's date: a role last seen `reopenAfterDays`
+ *        before it no longer blocks a new posting. Without it nothing goes stale.
+ * @param {number} [opts.reopenAfterDays]
  * @returns {{seenUrls: Set<string>, seenKeys: Set<string>, seenIds: Set<string>,
- *            seenLocations: Map<string, Set<string>>}}
+ *            seenLocations: Map<string, Map<string, string>>, openedOn: string, reopenAfterDays: number}}
  *
- * `seenLocations` holds, per key, the place tokens history rows named. A pair
+ * `seenLocations` holds, per key, the place tokens history rows named and when
+ * each was last seen. A pair
  * from `companyRolePairs` may carry its location as a third item; without one
  * it adds nothing to a key whose cities history already knows (so a new city of
  * a programme the user applied to still gets through), and a key known only
  * from such a pair records ANY_LOCATION and blocks every city.
  */
-export function seedScanSeen({ urls = [], historyRows = [], companyRolePairs = [], historyColumns = HISTORY_COLUMNS } = {}) {
+export function seedScanSeen({ urls = [], historyRows = [], companyRolePairs = [], historyColumns = HISTORY_COLUMNS, today = '', reopenAfterDays = REOPEN_AFTER_DAYS } = {}) {
   const seenUrls = new Set();
   const seenIds = new Set();
   for (const u of urls) {
@@ -535,16 +566,16 @@ export function seedScanSeen({ urls = [], historyRows = [], companyRolePairs = [
     for (const [k, places] of companyRoleLocations) seenLocations.set(k, places);
     for (const id of idToIndex.keys()) seenIds.add(id);
   }
-  for (const [company, role, location] of companyRolePairs) {
+  for (const [company, role, location, date] of companyRolePairs) {
     const key = companyRoleKey(company, role);
     if (key) {
       seenKeys.add(key);
       const places = locationTokens([location].filter(Boolean));
-      if (places.size) recordLocations(seenLocations, key, places);
-      else if (!seenLocations.has(key)) recordLocations(seenLocations, key, [ANY_LOCATION]);
+      if (places.size) recordLocations(seenLocations, key, places, date);
+      else if (!seenLocations.has(key)) recordLocations(seenLocations, key, [ANY_LOCATION], date);
     }
   }
-  return { seenUrls, seenKeys, seenIds, seenLocations };
+  return { seenUrls, seenKeys, seenIds, seenLocations, openedOn: today, reopenAfterDays };
 }
 
 /**
@@ -554,10 +585,10 @@ export function seedScanSeen({ urls = [], historyRows = [], companyRolePairs = [
  *   1. canonical URL already seen     → 'duplicate-url'  (re-seen; bump scan_dates)
  *   2. ATS posting id already seen    → 'duplicate-id'   (same posting, new URL; re-seen)
  *   3. canonical (company, role) seen → 'duplicate-role' (cross-URL/boilerplate dup; skip),
- *      unless the offer names a city no earlier posting of that key named
+ *      unless the offer names a city no earlier posting of that key named, or
+ *      the earlier ones left their board `reopenAfterDays` before `openedOn`
  *      (`seenLocations`, see lib/location-identity.mjs). A key missing from
- *      `seenLocations`, a key seen somewhere unknown, or an offer with no
- *      usable location is always a duplicate, so without `seenLocations` this
+ *      `seenLocations` is always a duplicate, so without `seenLocations` this
  *      is the plain key check.
  *   4. otherwise                     → 'new'            (keep)
  *
@@ -570,10 +601,10 @@ export function seedScanSeen({ urls = [], historyRows = [], companyRolePairs = [
  * (bump scan_dates) versus a pipeline/apps URL it shouldn't touch.
  *
  * @param {{url?:string, company?:string, title?:string, source?:string, externalId?:string, postingId?:string, dedupKey?:string, location?:string, locations?:string[], extraLocations?:string[]}} offer
- * @param {{seenUrls:Set<string>, seenKeys:Set<string>, seenIds?:Set<string>, seenLocations?:Map<string, Set<string>>}} seen
+ * @param {{seenUrls:Set<string>, seenKeys:Set<string>, seenIds?:Set<string>, seenLocations?:Map<string, Map<string, string>>, openedOn?:string, reopenAfterDays?:number}} seen
  * @returns {{decision:'new'|'duplicate-url'|'duplicate-id'|'duplicate-role', canonicalUrl:string, key:string, idKey:string, places:Set<string>}}
  */
-export function classifyScanOffer(offer, { seenUrls, seenKeys, seenIds = new Set(), seenLocations }) {
+export function classifyScanOffer(offer, { seenUrls, seenKeys, seenIds = new Set(), seenLocations, openedOn = '', reopenAfterDays = REOPEN_AFTER_DAYS }) {
   const canonicalUrl = canonicalizeUrl(offer?.url || '');
   const key = companyRoleKey(offer?.company || '', offer?.title || '');
   // `dedupKey` is a provider's own identity key (scripts/providers); otherwise
@@ -587,7 +618,7 @@ export function classifyScanOffer(offer, { seenUrls, seenKeys, seenIds = new Set
   if (idKey && seenIds.has(idKey)) {
     return { decision: 'duplicate-id', canonicalUrl, key, idKey, places };
   }
-  if (key && seenKeys.has(key) && !isNewLocation(seenLocations, key, places)) {
+  if (key && seenKeys.has(key) && !isNewLocation(seenLocations, key, places, { openedOn, reopenAfterDays })) {
     return { decision: 'duplicate-role', canonicalUrl, key, idKey, places };
   }
   return { decision: 'new', canonicalUrl, key, idKey, places };

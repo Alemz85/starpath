@@ -216,7 +216,7 @@ test('parity: the same listings admit the same set through scan.mjs and through 
     postJson: async () => ({}),
   };
   try {
-    const res = await inDir(scanDir, () => runScan({ argv: [], http: client, log: () => {} }));
+    const res = await inDir(scanDir, () => runScan({ argv: [], http: client, log: () => {}, today: '2026-10-20' }));
     assert.deepEqual(requested, ['https://boards-api.greenhouse.io/v1/boards/nimbus-demo/jobs'], 'a blacklisted company is not fetched');
     assert.equal(res.blacklisted, 1);
     const scanned = titlesAdded(scanDir);
@@ -230,7 +230,7 @@ test('parity: the same listings admit the same set through scan.mjs and through 
       writeFileSync(join(mergeDir, 'data/scan-history.jobspy.tsv'), HISTORY_COLUMNS.join('\t') + '\n' + stagingRows.join('\n') + '\n');
       writeFileSync(join(mergeDir, 'data/pipeline.jobspy.md'), LISTINGS.map(([title, company, , url]) => `- [ ] ${url} | ${company} | ${title}`).join('\n') + '\n');
       const lines = [];
-      inDirSync(mergeDir, () => runMerge({ log: (l) => lines.push(l) }));
+      inDirSync(mergeDir, () => runMerge({ log: (l) => lines.push(l), today: '2026-10-20' }));
       const merged = titlesAdded(mergeDir);
       assert.deepEqual(merged, scanned, 'scan and merge admit the same listings');
       assert.match(lines.join('\n'), /admission gate \(.*blacklist/);

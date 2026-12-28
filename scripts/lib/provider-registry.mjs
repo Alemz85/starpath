@@ -156,7 +156,7 @@ export function boardFeedLimits(provider, entry) {
  *          maxPages?:number, sleep?:(ms:number)=>Promise<void>, log?:Function}} deps
  *        `entry` is the portals.yml entry (for its board_timeout_s / board_max_mb).
  */
-export function makeProviderCtx(provider, { http, api, entry, maxPages = DEFAULT_MAX_PAGES, sleep, log = () => {} }) {
+export function makeProviderCtx(provider, { http, api, entry, maxPages = DEFAULT_MAX_PAGES, sleep, log = () => {}, locationAllowed = null }) {
   const withType = (opts) => ({ ...(opts || {}), type: opts?.type || provider.id });
   const board = boardFeedLimits(provider, entry);
   // The board's limits are the floor of what a board call gets; an explicit
@@ -166,6 +166,8 @@ export function makeProviderCtx(provider, { http, api, entry, maxPages = DEFAULT
     api,
     maxPages,
     board,
+    /** The user's location filter, for a board too large to read whole (null = none). */
+    locationAllowed,
     sleep: sleep || ((ms) => new Promise((r) => setTimeout(r, ms))),
     log,
     getJson: (url, opts) => http.getJson(url, withType(opts)),
