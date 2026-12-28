@@ -123,8 +123,9 @@ test('seen stage: a known (company, role) passes only in a city no earlier posti
   assert.equal(a({ url: 'https://boards.example.com/g/d', location: 'aldervale (hybrid)' }).decision, 'duplicate-role', 'same city as history');
   assert.equal(a({ url: 'https://boards.example.com/g/e', location: '' }).decision, 'duplicate-role', 'unknown location');
   assert.equal(a({ url: 'https://boards.example.com/g/f', location: 'Remote' }).decision, 'duplicate-role', 'remote is not a city');
-  assert.equal(g.admit(job({ title: 'Tracked Analyst', url: 'https://boards.example.com/t/b', location: 'Brightwater', externalId: '' })).decision,
-    'duplicate-role', 'a key also on a tracker (no location) blocks every city');
+  assert.equal(g.admit(job({ title: 'Tracked Analyst', url: 'https://boards.example.com/t/b', location: 'Aldervale', externalId: '' })).decision,
+    'duplicate-role', 'the city history knows for a tracked role stays a duplicate');
+  assert.equal(g.admit(job({ title: 'Tracked Analyst', url: 'https://boards.example.com/t/c', location: 'Brightwater', externalId: '' })).ok, true, 'a new city of a role on the tracker');
 });
 
 test('a gate built without seenLocations keeps the plain (company, role) check', () => {

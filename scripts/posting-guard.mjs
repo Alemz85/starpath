@@ -35,6 +35,7 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { analyzePosting, formatVerdictLine, jobPostingText, readablePosting } from './lib/posting-guard.mjs';
 import { extractPostedDate } from './lib/posted-date.mjs';
+import { landedElsewhere, postingPageUrl } from './lib/ats-url.mjs';
 
 const argv = process.argv.slice(2);
 const VALUE_FLAGS = new Set(['--url', '--file', '--today', '--save-text']);
@@ -113,10 +114,15 @@ async function readCapped(res) {
   return new TextDecoder('utf-8').decode(Buffer.concat(chunks));
 }
 
-/** Fetch the raw page, following redirects by hand so every hop is host-checked. */
+/**
+ * Fetch the raw page, following redirects by hand so every hop is host-checked.
+ * A posting URL that ends on some other page (a careers homepage) is unchecked:
+ * that page must never be saved as the job description.
+ */
 async function fetchPage(urlStr) {
   let url;
-  try { url = new URL(urlStr); } catch { throw new Unchecked('invalid URL'); }
+  const pageUrl = postingPageUrl(urlStr);
+  try { url = new URL(pageUrl); } catch { throw new Unchecked('invalid URL'); }
   const signal = AbortSignal.timeout(15_000);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await assertPublic(url);
@@ -133,7 +139,9 @@ async function fetchPage(urlStr) {
     if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Unchecked(`HTTP ${res.status}`); }
     const type = (res.headers.get('content-type') || '').toLowerCase();
     if (type && !/html|xml|text\//.test(type)) { await res.body?.cancel().catch(() => {}); throw new Unchecked('not a web page'); }
-    return readCapped(res);
+    const html = await readCapped(res);
+    if (landedElsewhere(pageUrl, url.href, html)) throw new Unchecked('redirected to a page that is not the posting');
+    return html;
   }
   throw new Unchecked('too many redirects');
 }

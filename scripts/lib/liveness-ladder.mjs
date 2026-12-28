@@ -24,6 +24,14 @@
  * `expired` here: they are collected in `errors` so the caller can apply the
  * unreachable policy (lib/liveness-state.mjs).
  *
+ * Two ATSs say "gone" in their own way, so rung 3 knows their pages:
+ *   Workday   a withdrawn posting answers the per-job API with HTTP 403 and
+ *             errorCode S22 (not 404), and its page, still a 200, says
+ *             `postingAvailable: false`. Both together → expired.
+ *   Ashby     the page carries the posting as JSON (`window.__appData`), listed
+ *             on the board or not → active, with the JD. A real 404 whose data
+ *             says `posting: null` → expired.
+ *
  * Rungs 1 and 2 also return the posting's JD, which is what
  * scripts/fetch-posting.mjs hands to batch workers instead of a WebFetch.
  *
@@ -231,6 +239,57 @@ function perJobMatches(ats, json, id) {
   }
 }
 
+/** Workday's "this posting is not public (any more)": HTTP 403 with errorCode S22. */
+function workdayWithdrawn(err) {
+  return err?.status === 403 && /"errorCode"\s*:\s*"S22"/.test(String(err.body || ''));
+}
+
+/** The JSON object assigned to `window.__appData` in an Ashby page, or null. */
+export function ashbyAppData(html) {
+  const s = String(html ?? '');
+  const start = s.indexOf('{', s.search(/window\.__appData\s*=\s*\{/));
+  if (!/window\.__appData\s*=\s*\{/.test(s) || start === -1) return null;
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) {
+      try { return JSON.parse(s.slice(start, i + 1)); } catch { return null; }
+    }
+  }
+  return null;
+}
+
+/** Judge an Ashby posting page by the data it ships; null when it settles nothing. */
+function judgeAshbyPage(res, id) {
+  const data = ashbyAppData(res.text);
+  if (!data || !('posting' in data)) return null;
+  const p = data.posting;
+  if (res.status === 200 && p && sameId(p.id, id)) {
+    return {
+      result: 'active',
+      reason: 'the Ashby page carries the posting',
+      jd: { title: p.title, location: p.locationName, body: p.descriptionHtml, posted: jobPostingsFromJsonLd(res.text)[0]?.datePosted, deadline: [p.applicationDeadline] },
+    };
+  }
+  if ((res.status === 404 || res.status === 410) && p === null) {
+    return { result: 'expired', reason: `the Ashby page is HTTP ${res.status} with no posting` };
+  }
+  return null;
+}
+
+/** Judge a Workday page whose per-job API already said the posting is withdrawn. */
+function judgeWithdrawnWorkday(res) {
+  return /\bpostingAvailable\s*:\s*false\b/.test(res.text || '')
+    ? { result: 'expired', reason: 'Workday says the posting is no longer available (API and page agree)' }
+    : null;
+}
+
 function boardEntries(boardType, json) {
   if (boardType === 'lever') return Array.isArray(json) ? json : [];
   return Array.isArray(json?.jobs) ? json.jobs : [];
@@ -273,6 +332,7 @@ export async function climbLadder(url, { http, now = new Date(), workdaySites = 
 
   // 1. per-job API
   const siteless = parsed.ats === 'workday' && !parsed.site;
+  let withdrawn = false;
   for (const perJob of perJobUrls) {
     attempted.push('api-job');
     try {
@@ -292,6 +352,7 @@ export async function climbLadder(url, { http, now = new Date(), workdaySites = 
           errors, attempted, ats: parsed.ats,
         };
       }
+      if (parsed.ats === 'workday' && !siteless && workdayWithdrawn(err)) withdrawn = true;
       note('api-job', err);
     }
   }
@@ -318,7 +379,10 @@ export async function climbLadder(url, { http, now = new Date(), workdaySites = 
   attempted.push('html');
   try {
     const res = await http.getText(api.html, { type: parsed.ats });
-    const judged = isSite ? judgeSitePage(parsed.ats, res, parsed.id, { now }) : judgePostingHtml(res, { now });
+    const judged = isSite ? judgeSitePage(parsed.ats, res, parsed.id, { now })
+      : (parsed.ats === 'ashby' && judgeAshbyPage(res, parsed.id))
+        || (withdrawn && judgeWithdrawnWorkday(res))
+        || judgePostingHtml(res, { now });
     if (judged.result) {
       const jd = judged.jd ? jdFromFields({ ...judged.jd, deadlineFields: judged.jd.deadline }) : undefined;
       return { verdict: { result: judged.result, reason: judged.reason, via: 'html', ...(jd ? { jd } : {}) }, errors, attempted, ats: parsed.ats };

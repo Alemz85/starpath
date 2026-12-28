@@ -87,6 +87,25 @@ export function isValidHttpUrl(s: string): boolean {
   }
 }
 
+// SmartRecruiters redirects every careers.smartrecruiters.com posting to the
+// company's careers homepage; jobs.smartrecruiters.com shows the posting. Links
+// stored before the scanner switched hosts still carry the old one.
+const HOST_ALIASES: Record<string, string> = { 'careers.smartrecruiters.com': 'jobs.smartrecruiters.com' }
+
+/** The URL to open in the browser for a stored listing link. */
+export function openableUrl(raw: string): string {
+  try {
+    const u = new URL(raw)
+    const host = HOST_ALIASES[u.hostname.toLowerCase()]
+    // /{Company}/{numeric id}: a posting. A company page keeps its host.
+    if (!host || !/^\/[^/]+\/\d{6,}/.test(u.pathname)) return raw
+    u.hostname = host
+    return u.toString()
+  } catch {
+    return raw
+  }
+}
+
 // Tracking / analytics query params that don't identify a distinct listing.
 // Stripped before dedup comparison so the same posting pasted with different
 // campaign tags doesn't read as a brand-new evaluation. Conservative — only
@@ -107,7 +126,8 @@ export const TRACKING_PARAMS = new Set([
 export function normalizeUrl(raw: string): string {
   try {
     const u = new URL(raw.trim())
-    const host = u.hostname.toLowerCase().replace(/^www\./, '')
+    const bare = u.hostname.toLowerCase().replace(/^www\./, '')
+    const host = HOST_ALIASES[bare] ?? bare
     const path = u.pathname.replace(/\/+$/, '') || '/'
     const params = new URLSearchParams()
     for (const [k, v] of u.searchParams) {

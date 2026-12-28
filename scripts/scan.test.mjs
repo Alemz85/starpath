@@ -230,6 +230,7 @@ test('parsers carry posting id, req id, posted date and (only unambiguous) deadl
   assert.equal(s.deadline, '2026-12-15');
   assert.equal(s.requisitionId, 'REF-5');
   assert.equal(s.externalId, 'sr-1');
+  assert.equal(s.url, 'https://jobs.smartrecruiters.com/Orchard/sr-1', 'careers. redirects every posting to the homepage');
 
   const [w] = parseWorkday(WORKDAY_LIST, 'Contoso Demo', 'https://contoso.wd3.myworkdayjobs.com');
   assert.equal(w.postedDate, null);
@@ -264,6 +265,27 @@ test('multi-city: kept when ANY city is allowed, stored as separate locations; n
     assert.deepEqual(byTitle['Supply Planner'].locations, ['Zenith Bay', 'Aldervale'], 'secondary location makes it eligible');
     assert.deepEqual(byTitle['Logistics Analyst'].locations, ['Zenith Bay', 'Remote']);
     assert.deepEqual(byTitle['Finance Analyst'].locations, ['Aldervale', 'Zenith Bay'], 'Workday detail replaces the "2 Locations" placeholder');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a role in the tracker: a new city still gets in when the city it was scored in is known', async () => {
+  const dir = sandbox('');
+  const titles = async () => {
+    const { rankedOffers } = await inDir(dir, () => runScan({ argv: ['--dry-run'], http: fakeClient(TABLE), log: quiet }));
+    return rankedOffers.map((o) => o.title);
+  };
+  try {
+    writeFileSync(join(dir, 'data/applications.md'), [
+      '| # | Date | Company | Role | Score | Status | PDF | Deadline | Report | Notes |', '|---|---|---|---|---|---|---|---|---|---|',
+      '| 2 | 2026-05-02 | Fabrikam | Buyer | M7 E7 | Applied | ❌ | n/d | — | first row |',
+      '| 1 | 2026-05-01 | Nimbus Robotics | Operations Analyst | M8 E7 | Applied | ❌ | n/d | — | second row |', '',
+    ].join('\n'));
+    assert.ok(!(await titles()).includes('Operations Analyst'), 'city unknown: it may be the same seat');
+    const history = (location) => writeFileSync(join(dir, 'data/score-history.tsv'), `date\tarchetype\tcompany\trole\tlocation\n2026-05-01\tAnalyst\tNimbus Robotics\tOperations Analyst\t${location}\n`);
+    history('Aldervale');
+    assert.ok((await titles()).includes('Operations Analyst'), 'scored in Aldervale, posted in Larkspur and Rosewood');
+    history('Larkspur, Germany');
+    assert.ok(!(await titles()).includes('Operations Analyst'), 'the same city is still a duplicate');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

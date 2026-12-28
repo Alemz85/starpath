@@ -373,6 +373,7 @@ const PORTAL_HOMEPAGE_HOSTS = new Set([
   'jobs.ashbyhq.com',
   'jobs.lever.co',
   'careers.smartrecruiters.com',
+  'jobs.smartrecruiters.com',
 ])
 
 const LISTING_QUERY_KEYS = ['gh_jid', 'gh_src', 'jobid', 'job_id', 'id', 'postingid']

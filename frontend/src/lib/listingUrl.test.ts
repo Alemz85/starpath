@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  guessCompanyFromUrl, isValidHttpUrl, normalizeUrl, prettify, TRACKING_PARAMS,
+  guessCompanyFromUrl, isValidHttpUrl, normalizeUrl, openableUrl, prettify, TRACKING_PARAMS,
 } from '@/lib/listingUrl'
 
 // ─── normalizeUrl — the dedup key ────────────────────────────────────────────
@@ -101,4 +101,12 @@ test('TRACKING_PARAMS covers the utm family and common referral tags', () => {
   for (const p of ['utm_source', 'utm_medium', 'utm_campaign', 'gh_src', 'ref', 'src']) {
     assert.ok(TRACKING_PARAMS.has(p), `${p} should be treated as a tracking param`)
   }
+})
+
+// ─── openableUrl ─────────────────────────────────────────────────────────────
+
+test('openableUrl opens a stored SmartRecruiters posting on the host that shows it', () => {
+  assert.equal(openableUrl('https://careers.smartrecruiters.com/Orchard/744000012345678?x=1'), 'https://jobs.smartrecruiters.com/Orchard/744000012345678?x=1')
+  for (const same of ['https://careers.smartrecruiters.com/Orchard', 'https://jobs.lever.co/acme/123', 'not a url']) assert.equal(openableUrl(same), same)
+  assert.equal(normalizeUrl('https://careers.smartrecruiters.com/Orchard/744000012345678'), normalizeUrl('https://jobs.smartrecruiters.com/Orchard/744000012345678'))
 })

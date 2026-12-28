@@ -17,7 +17,8 @@ export function parseSmartRecruiters(jobs, companyName, brandFilter) {
   }
   return filtered.map((j) => ({
     title: j.name || '',
-    url: `https://careers.smartrecruiters.com/${j.company?.identifier || companyName}/${j.id}`,
+    // Not careers.smartrecruiters.com: it redirects every posting to the company homepage.
+    url: `https://jobs.smartrecruiters.com/${j.company?.identifier || companyName}/${j.id}`,
     company: companyName,
     location: j.location?.city || j.location?.fullLocation || '',
     postedDate: j.releasedDate || j.createdOn || null,
