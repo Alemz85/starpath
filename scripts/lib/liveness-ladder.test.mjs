@@ -280,3 +280,43 @@ test('htmlToText / jobPostingsFromJsonLd / extractJd', () => {
   const jd = extractJd('workday', { jobPostingInfo: { title: 'Finance Analyst', location: 'Aldervale', startDate: '2026-10-07', endDate: '2026-11-20', jobDescription: '<p>Numbers.</p>' } });
   assert.deepEqual([jd.title, jd.postedDate, jd.deadline, jd.description], ['Finance Analyst', '2026-10-07', '2026-11-20', 'Numbers.']);
 });
+
+// ── "gone" as Workday and Ashby say it ──────────────────────────────────────
+
+const WD = 'https://contoso.wd3.myworkdayjobs.com/ext/job/Hub/Finance-Analyst_R-1042';
+const denied = (code) => new HttpError('HTTP 403', { code: 'ESTATUS', status: 403, body: `{"errorCode":"${code}","httpStatus":403,"message":"permission denied"}` });
+const wdPage = (available) => ({ status: 200, headers: {}, text: `<html><script>window.workday = { postingAvailable: ${available}, tenant: "contoso" };</script></html>` });
+
+test('a withdrawn Workday posting (403 S22 + postingAvailable: false) → expired', async () => {
+  const r = await climbLadder(WD, { http: fakeHttp({ 'wday/cxs': denied('S22'), 'contoso.wd3': wdPage(false) }), now: NOW });
+  assert.equal(r.verdict?.result, 'expired');
+  assert.equal(r.verdict.via, 'html');
+});
+
+test('Workday: neither the 403 nor the page flag decides alone', async () => {
+  const verdict = async (api, pageRes, url = WD, extra = {}) => (await climbLadder(url, { http: fakeHttp({ 'wday/cxs': api, 'contoso.wd3': pageRes }), now: NOW, ...extra })).verdict;
+  assert.equal(await verdict(denied('S22'), wdPage(true)), null, 'the page still offers it');
+  assert.equal(await verdict(denied('S99'), wdPage(false)), null, 'another refusal (blocked, not withdrawn)');
+  assert.equal(await verdict(new HttpError('HTTP 403', { status: 403 }), wdPage(false)), null, 'a bare 403');
+  const siteless = 'https://contoso.wd3.myworkdayjobs.com/job/Hub/Finance-Analyst_R-1042';
+  assert.equal(await verdict(denied('S22'), wdPage(false), siteless, { workdaySites: { 'contoso.wd3.myworkdayjobs.com': ['ext'] } }), null, 'a guessed site proves nothing');
+});
+
+const ASHBY_ID = '0a1b2c3d-1111-2222-3333-444455556666';
+const ashbyPage = (status, posting) => ({ status, headers: {}, text: `<html><head><script>window.__appData = ${JSON.stringify({ note: 'a "}" in a string', posting })};\nfetch("x")</script></head><body></body></html>` });
+const ashby = (res) => climbLadder(`https://jobs.ashbyhq.com/lumen-demo/${ASHBY_ID}`, { http: fakeHttp({ 'job-board/lumen-demo': { jobs: [] }, 'jobs.ashbyhq.com': res }), now: NOW });
+
+test('Ashby: a 404 page with no posting → expired; an unlisted posting on its page → active with the JD', async () => {
+  assert.equal((await ashby(ashbyPage(404, null))).verdict?.result, 'expired');
+  const live = await ashby(ashbyPage(200, { id: ASHBY_ID, title: 'Supply Planner', locationName: 'Lyon', descriptionHtml: '<p>Plan {supply}.</p>' }));
+  assert.equal(live.verdict?.result, 'active');
+  assert.equal(live.verdict.jd.title, 'Supply Planner');
+  assert.equal(live.verdict.jd.location, 'Lyon');
+  assert.match(live.verdict.jd.description, /Plan \{supply\}\./);
+});
+
+test('Ashby: a page that settles nothing stays undecided', async () => {
+  assert.equal((await ashby(ashbyPage(200, null))).verdict, null, 'a 200 with no posting');
+  assert.equal((await ashby(ashbyPage(200, { id: 'another', title: 'X' }))).verdict, null, 'another posting');
+  assert.equal((await ashby({ status: 404, headers: {}, text: '<html>not found</html>' })).verdict, null, 'a bare 404');
+});

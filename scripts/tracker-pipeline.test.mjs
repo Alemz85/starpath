@@ -17,7 +17,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { SCOUTING_SCAFFOLD, APPLICATIONS_SCAFFOLD, SCORE_HISTORY_HEADER } from './lib/profile-core.mjs';
-import { parseScoutingRow } from './lib/scouting-core.mjs';
+import { formatScoutingRow, parseScoutingRow, parseScoutingTsv } from './lib/scouting-core.mjs';
 import { parseAppRow } from './lib/tracker-core.mjs';
 import { acquireLockSync } from './lib/dir-lock.mjs';
 
@@ -643,6 +643,16 @@ test('verify-pipeline: two different non-Latin companies with the same role are 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('verify-pipeline: warns when a scored listing is still pending', () => {
+  const root = makeRoot();
+  try {
+    const url = 'https://jobs.example.com/contoso/ops-1';
+    writeFileSync(join(root, 'data/pipeline.md'), `## Pending\n- [ ] ${url} | Contoso | Ops Analyst\n`);
+    writeFileSync(join(root, 'data/score-history.tsv'), `date\tarchetype\tmatch\tease\teligibility\tverdict\tcompany\trole\ttier\turl\n2026-05-01\tAnalyst\t8\t6.5\tgreen\tstretch\tContoso\tOps Analyst\tT2\t${url}\n`);
+    assert.match(run('verify-pipeline.mjs', [], root).out, /1 pending line is already evaluated: run node scripts\/tick-pipeline\.mjs --scored/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('verify-pipeline: accepts listings parked for a browser read, warns on a broken one', () => {
   const root = makeRoot();
   try {
@@ -666,5 +676,16 @@ test('verify-pipeline: accepts listings parked for a browser read, warns on a br
     assert.equal(warned.code, 0, 'warnings, not errors');
     assert.match(warned.out, /parked line does not parse/);
     assert.match(warned.out, /says "JD saved: jds\/contoso-ops-analyst\.md" but that file is missing/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a job title with a pipe in it stays one cell in both trackers', () => {
+  const root = makeRoot();
+  try {
+    addTracker(root, '7-nimbus.tsv', '7', '2026-06-22', 'Nimbus Robotics', 'Data Internship | Sales NL', 'Evaluated', 'M8.5 E7.5', '❌', 'n/d', '[#7](reports/tier-1/N.md)', 'fresh');
+    assert.equal(run('merge-tracker.mjs', [], root).code, 0);
+    assert.match(read(root, 'data/applications.md'), /\| Nimbus Robotics \| Data Internship \/ Sales NL \| M8\.5 E7\.5 \| Evaluated \|/);
+    const row = parseScoutingRow(formatScoutingRow(parseScoutingTsv(['9', '2026-06-22', 'Contoso', 'Data Internship | Sales NL', '5', '7.4', 'T4', 'green', '—', 'n/d', '', 'a | b'].join('\t'))));
+    assert.deepEqual([row.role, row.match, row.tier, row.eligibility, row.notes], ['Data Internship / Sales NL', '5', 'T4', 'green', 'a / b']);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

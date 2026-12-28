@@ -283,11 +283,14 @@ export function parseScoutingRow(line) {
 }
 
 // A literal "|" inside a free-text cell would shift every later column.
-const cellSafe = (v) => String(v ?? '').replace(/\|/g, '/');
+/** Table-cell text: a `|` inside a value (a job title "A | B") would shift every later column. */
+export function cellSafe(v) {
+  return String(v ?? '').replace(/\|/g, '/');
+}
 
 /** Serialize a scouting entry to the canonical 12-column row. */
 export function formatScoutingRow(e) {
-  return `| ${e.num} | ${e.date} | ${e.company} | ${e.role} | ${e.match} | ${e.ease} | ${e.tier} | ${cellSafe(e.eligibility)} | ${e.report} | ${e.deadline || 'n/d'} | ${e.hint} | ${cellSafe(e.notes)} |`;
+  return `| ${e.num} | ${e.date} | ${cellSafe(e.company)} | ${cellSafe(e.role)} | ${e.match} | ${e.ease} | ${e.tier} | ${cellSafe(e.eligibility)} | ${e.report} | ${e.deadline || 'n/d'} | ${e.hint} | ${cellSafe(e.notes)} |`;
 }
 
 /* ───── TSV additions (merge-scouting input) ─────────────────────── */
@@ -352,8 +355,8 @@ export function parseScoutingTsv(content, filename = 'addition', warn = console.
   return {
     num,
     date: parts[1],
-    company: parts[2],
-    role: parts[3],
+    company: cellSafe(parts[2]),
+    role: cellSafe(parts[3]),
     match: matchNum === null ? BLOCKED_CELL : String(matchNum),
     ease: easeNum === null ? BLOCKED_CELL : String(easeNum),
     tier,

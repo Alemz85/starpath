@@ -56,3 +56,16 @@ test('append upgrades a five-column file to the new header and keeps its rows', 
   assert.equal(lines[1], `ES\t30000\t0.215\told calc\t${today}\t`)
   assert.equal(lines[2], `ES\t30000\t0.08\tstipend calc\t${today}\tintern`)
 })
+
+test('a row with an unusable rate is ignored, and append refuses to write one', () => {
+  const head = 'country\tgross_band_eur\teffective_rate\tsource\tlast_updated\temployment_type'
+  const tsv = [head, ...['undefined', 'NaN', '', '27'].map((r) => `FR\t20000\t${r}\tbad\t${today}\temployee`), `FR\t30000\t0\tquoted net\t${today}\temployee`].join('\n') + '\n'
+  const { out, file } = inDir(tsv, `
+    const a = await t.lookup('FR', 20000)
+    const b = await t.lookup('FR', 30000)
+    const refused = []
+    for (const r of [undefined, NaN, 27, '0.27', -0.1]) await t.append({ country: 'FR', gross: 20000, effective_rate: r, source: 'x' }).catch(() => refused.push(1))
+    console.log(JSON.stringify([a, b.effective_rate, refused.length]))`)
+  assert.deepEqual(JSON.parse(out), [null, 0, 5])
+  assert.equal(file, tsv, 'nothing written')
+})

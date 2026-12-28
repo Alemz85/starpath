@@ -626,6 +626,12 @@ merge_tracker() {
   echo "=== Merging tracker additions ==="
   node "$PROJECT_DIR/scripts/merge-tracker.mjs"
   echo ""
+  # Workers may not write data/pipeline.md: close the lines their listings came
+  # from here, or the next run would evaluate them again. Reads batch-state.tsv,
+  # so it also catches up on an earlier run that was interrupted.
+  echo "=== Ticking evaluated listings in data/pipeline.md ==="
+  node "$PROJECT_DIR/scripts/tick-pipeline.mjs" --batch || echo "WARN: could not tick data/pipeline.md (run: node scripts/tick-pipeline.mjs --batch)"
+  echo ""
   echo "=== Verifying pipeline integrity ==="
   node "$PROJECT_DIR/scripts/verify-pipeline.mjs" || echo "⚠️  Verification found issues (see above)"
 }

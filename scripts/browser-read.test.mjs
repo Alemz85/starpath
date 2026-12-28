@@ -115,3 +115,15 @@ test('bad input fails with usage, and leaves no lock behind', () => {
     assert.equal(messages(root).length, 0)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test('park: no second alert when a free-form message already named the posting', async () => {
+  const { postMessage } = await import('./lib/messages-store.mjs')
+  const root = makeRoot()
+  try {
+    postMessage(join(root, 'data/agent-messages.jsonl'), { source: 'scan', kind: 'alert', title: 'One posting to open', body: `Please open ${URL}.` })
+    const r = JSON.parse(run(root, 'park', '--url', URL, '--why', '403', '--json').out)
+    assert.equal(r.posted, false)
+    assert.equal(messages(root).length, 1)
+    assert.match(pipeline(root), /- \[!\] BROWSER READ/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})

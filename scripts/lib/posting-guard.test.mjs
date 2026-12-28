@@ -563,3 +563,19 @@ test('an entity-escaped JSON-LD description is decoded to plain text', () => {
   const ld = JSON.stringify({ '@type': 'JobPosting', title: 'Data Analyst', description: '&lt;p&gt;&lt;em&gt;2+ years of SQL&lt;/em&gt;&lt;/p&gt;' });
   assert.equal(jobPostingText(`<script type="application/ld+json">${ld}</script>`), 'Title: Data Analyst\n2+ years of SQL');
 });
+
+test('CLI --url: a posting that redirects to the careers homepage is unchecked and saves nothing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'posting-guard-'));
+  // A stubbed fetch (no network): the posting answers 302 to the homepage, a long clean page.
+  const stub = `globalThis.fetch = async (u) => String(u).includes('1234567')
+    ? new Response(null, { status: 302, headers: { location: '/careers' } })
+    : new Response('<html><body><h1>Careers at Nimbus Robotics</h1><p>' + 'We build robots. '.repeat(60) + '</p></body></html>', { headers: { 'content-type': 'text/html' } })`;
+  try {
+    const cli = join(ROOT_FOR_CWD, 'scripts/posting-guard.mjs');
+    const run = (url) => JSON.parse(spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(stub)}`, cli, '--url', url, '--save-text', 'jd.txt'], { cwd: dir, encoding: 'utf8' }).stdout);
+    const gone = run('https://93.184.216.34/jobs/1234567');
+    assert.equal(gone.line, 'unchecked — redirected to a page that is not the posting');
+    assert.equal(gone.saved, null);
+    assert.equal(run('https://93.184.216.34/careers').saved, 'jd.txt', 'the same page asked for by its own URL is read');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

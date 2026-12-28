@@ -76,13 +76,18 @@ export const ATS_PAGE_HOSTS = Object.freeze({
 });
 
 export class HttpError extends Error {
-  /** @param {string} message @param {{code?:string,status?:number,retryable?:boolean}} [info] */
+  /**
+   * `body`: the first few KB of an error response, for callers that read the
+   * ATS's own error code (Workday says why it refuses in the 403's JSON).
+   * @param {string} message @param {{code?:string,status?:number,retryable?:boolean,body?:string}} [info]
+   */
   constructor(message, info = {}) {
     super(message);
     this.name = 'HttpError';
     this.code = info.code || 'EHTTP';
     this.status = info.status ?? null;
     this.retryable = Boolean(info.retryable);
+    this.body = info.body || '';
   }
 }
 
@@ -407,7 +412,10 @@ export function createHttp({ request = nodeRequest, lookup = dns.lookup, sleep, 
         }
         if (res.status < 200 || res.status >= 300) {
           retryHint = retryAfterMs(res.headers);
-          throw new HttpError(`HTTP ${res.status}`, { code: 'ESTATUS', status: res.status, retryable: RETRYABLE_STATUS.has(res.status) });
+          throw new HttpError(`HTTP ${res.status}`, {
+            code: 'ESTATUS', status: res.status, retryable: RETRYABLE_STATUS.has(res.status),
+            body: Buffer.from(res.body || '').subarray(0, 4096).toString('utf8'),
+          });
         }
         return res;
       } catch (err) {

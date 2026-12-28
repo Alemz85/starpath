@@ -27,6 +27,14 @@ export const HEADERS = ['country', 'gross_band_eur', 'effective_rate', 'source',
 export const EMPLOYMENT_TYPES = ['intern', 'employee']
 const BAND_STEP_EUR = 5000
 
+/** A usable effective rate: a number from 0 (untaxed) up to, not including, 1. */
+export function isTaxRate(rate) {
+  return typeof rate === 'number' && Number.isFinite(rate) && rate >= 0 && rate < 1
+}
+
+/** The rate in a cache cell, or NaN (an empty cell is not 0). */
+const cellRate = (cell) => (String(cell ?? '').trim() === '' ? NaN : Number(cell))
+
 /** Round annual gross to the nearest €5K. */
 export function roundToBand(gross) {
   return Math.round(gross / BAND_STEP_EUR) * BAND_STEP_EUR
@@ -43,6 +51,7 @@ export function employmentTypeFor({ is_intern, eligibility_facts } = {}) {
 
 /**
  * Find a fresh row for (country, gross-rounded-to-5K, employment type).
+ * A row whose rate is not usable (`undefined`, 27 for 27%) is ignored.
  * Returns null if nothing within `maxAgeDays`. Tax brackets shift slowly so
  * 90 days is a longer TTL than COL data.
  */
@@ -50,7 +59,7 @@ export async function lookup(country, gross, { maxAgeDays = 90, employmentType =
   const band = roundToBand(gross)
   const { rows } = await readTsv(PATH)
   const matches = rows.filter(r => r.country === country && Number(r.gross_band_eur) === band
-    && (r.employment_type ?? '') === employmentType)
+    && (r.employment_type ?? '') === employmentType && isTaxRate(cellRate(r.effective_rate)))
   if (matches.length === 0) return null
   const latest = matches.sort((a, b) => b.last_updated.localeCompare(a.last_updated))[0]
   if (!isFresh(latest.last_updated, maxAgeDays)) return null
@@ -77,6 +86,7 @@ async function upgradeHeader() {
 /** Append a fresh row. */
 export async function append({ country, gross, effective_rate, source, employment_type = 'employee' }) {
   if (!EMPLOYMENT_TYPES.includes(employment_type)) throw new Error(`tax-cache: employment_type must be one of ${EMPLOYMENT_TYPES.join(', ')}`)
+  if (!isTaxRate(effective_rate)) throw new Error(`tax-cache: effective_rate must be a decimal from 0 up to 1 (got ${effective_rate})`)
   await upgradeHeader()
   await appendTsv(PATH, HEADERS, {
     country,

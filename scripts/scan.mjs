@@ -63,7 +63,10 @@ import {
   canonicalizeUrl,
   seedScanSeen,
   postingIdKey,
+  companyRoleKey,
 } from './lib/merge-staging-core.mjs';
+import { parseScoreHistory } from './lib/targeting-core.mjs';
+import { parseAppRow } from './lib/tracker-core.mjs';
 import { http as defaultHttp } from './lib/http.mjs';
 import { splitLocations } from './lib/listing-fields.mjs';
 import { recordLocations } from './lib/location-identity.mjs';
@@ -111,6 +114,7 @@ const PORTALS_PATH = 'user/portals.yml';
 const SCAN_HISTORY_PATH = 'data/scan-history.tsv';
 const PIPELINE_PATH = 'data/pipeline.md';
 const APPLICATIONS_PATH = 'data/applications.md';
+const SCORE_HISTORY_PATH = 'data/score-history.tsv';
 const AUDIT_STATE_PATH = 'data/filter-audit-state.json';
 const BLACKLIST_PATH = 'data/blacklist.md';
 const HEALTH_PATH = 'data/portal-health.tsv';
@@ -239,19 +243,24 @@ function loadSeenUrls() {
  * Collect [company, role] pairs already in applications.md (scan-history's own
  * (company, role) keys are folded in by seedScanSeen via historyRows). Returned
  * as raw tuples; seedScanSeen normalizes + canonicalizes them so a `(m/f/d)` /
- * trailing-location title variant collapses onto the same dedup key.
+ * trailing-location title variant collapses onto the same dedup key. The tracker
+ * has no location column, so the city comes from the role's score-history row
+ * when it has one.
  */
 function loadSeenCompanyRoles() {
   const pairs = [];
+  const locations = new Map();
+  if (existsSync(SCORE_HISTORY_PATH)) {
+    for (const r of parseScoreHistory(readFileSync(SCORE_HISTORY_PATH, 'utf-8'))) {
+      if (r.location) locations.set(companyRoleKey(r.company, r.role), r.location);
+    }
+  }
   if (existsSync(APPLICATIONS_PATH)) {
     const text = readFileSync(APPLICATIONS_PATH, 'utf-8');
-    // Parse markdown table rows: | # | Date | Company | Role | ...
-    for (const match of text.matchAll(/\|[^|]+\|[^|]+\|\s*([^|]+)\s*\|\s*([^|]+)\s*\|/g)) {
-      const company = match[1].trim();
-      const role = match[2].trim();
-      if (company && role && company.toLowerCase() !== 'company') {
-        pairs.push([company, role]);
-      }
+    for (const line of text.split('\n')) {
+      const row = parseAppRow(line);
+      if (!row?.company || !row.role) continue;
+      pairs.push([row.company, row.role, locations.get(companyRoleKey(row.company, row.role)) || '']);
     }
   }
   return pairs;

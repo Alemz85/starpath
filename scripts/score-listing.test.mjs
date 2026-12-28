@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { salarySummary, scoreListing } from './score-listing.mjs'
+import { overrideProblem, salarySummary, scoreListing } from './score-listing.mjs'
 
 test('salarySummary: positive savings, rounded to €10, with the city', () => {
   assert.equal(
@@ -161,4 +161,40 @@ test('scoreListing: a graduate programme inside its own duration range carries n
   assert.equal(perType.eligibility.status, 'green')
   assert.equal(perType.ease.amber_penalty, 0)
   assert.equal(perType.ease.score, Math.round((single.ease.score + 0.5) * 100) / 100)
+})
+
+test('overrideProblem: a wrong key or an unusable number is named; a good override passes', () => {
+  assert.equal(overrideProblem({}), null)
+  assert.equal(overrideProblem({ tax_override: { rate: 0.27 }, col_override: { baseline_eur: 2100 } }), null)
+  assert.equal(overrideProblem({ tax_override: { rate: 0 } }), null, 'untaxed pay is a real case')
+  for (const o of [{ effective_rate: 0.27 }, { rate: 27 }, { rate: '0.27' }, { rate: NaN }, 0.27]) {
+    const p = overrideProblem({ tax_override: o })
+    assert.equal(p?.error, 'tax_override_invalid', JSON.stringify(o))
+    assert.match(p.message, /"rate"/)
+  }
+  assert.equal(overrideProblem({ col_override: { baseline: 2100 } }).error, 'col_override_invalid')
+})
+
+test('CLI: --write-cache with a wrong tax_override key reports the error and caches nothing', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { existsSync, mkdirSync, mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const dir = mkdtempSync(join(tmpdir(), 'score-override-'))
+  try {
+    mkdirSync(join(dir, 'data'))
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('./score-listing.mjs', import.meta.url)), '--salary-only', '--write-cache'], {
+      cwd: dir, encoding: 'utf8',
+      input: JSON.stringify({
+        company: 'Lumen Freight', role_archetype: 'Business Analyst', city: 'Lyon', country: 'FR', comp: { base: 42000 }, comp_source: 'estimate',
+        tax_override: { effective_rate: 0.27, source: 'test' }, col_override: { baseline_eur: 1950, source: 'test' },
+        prior: false, eligibility_facts: { employment: 'permanent', country: 'FR' }, eligibility_profile: {}, scoring_weights: {},
+      }),
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /tax_override_invalid/)
+    assert.doesNotMatch(r.stdout, /NaN/)
+    assert.ok(!existsSync(join(dir, 'data/tax-cache.tsv')) && !existsSync(join(dir, 'data/col-cache.tsv')))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

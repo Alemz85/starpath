@@ -45,6 +45,7 @@ import { withCacheFlag } from '../src/lib/cacheFlag'
 import { load as loadYaml } from 'js-yaml'
 import type { AgentMessage, MessageStatus, MessageStatusResult } from '../src/lib/messages'
 import type { AppMetaEntry, AppMetaPatch, AppMetaUpdateRequest, AppMetaUpdateResult } from '../src/lib/appMeta'
+import { openableUrl } from '../src/lib/listingUrl'
 
 const execAsync = promisify(exec)
 
@@ -625,14 +626,14 @@ function createWindow(): void {
 
   // Intercept navigation — open external links in browser, not in app
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    shell.openExternal(openableUrl(url))
     return { action: 'deny' }
   })
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith('http://localhost') && !url.startsWith('app://')) {
       event.preventDefault()
-      shell.openExternal(url)
+      shell.openExternal(openableUrl(url))
     }
   })
 
@@ -783,7 +784,7 @@ ipcMain.handle('app:select-cv-pdf', async () => {
 
 ipcMain.handle('app:open-external', (_e, url: unknown) => {
   const u = validateString(url, 'url')
-  if (u.startsWith('http://') || u.startsWith('https://')) shell.openExternal(u)
+  if (u.startsWith('http://') || u.startsWith('https://')) shell.openExternal(openableUrl(u))
 })
 
 // Reveal a file in the OS file manager (Finder / Explorer). Path is

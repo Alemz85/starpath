@@ -247,3 +247,8 @@ test('client: raised limits leave the host allowlist and the address guard in pl
   await http.getJson('https://api.lever.co/v0/postings/nimbus-demo', { type: 'lever', timeoutMs: 60_000 });
   assert.equal(typeof calls[0].lookup, 'function');
 });
+
+test('client: an error response keeps the start of its body, so a caller can read the ATS error code', async () => {
+  const client = createHttp({ request: async () => ({ status: 403, headers: {}, body: Buffer.from(`{"errorCode":"S22"}${' '.repeat(9000)}`) }) });
+  await assert.rejects(client.getJson('https://api.lever.co/v0/postings/x'), (e) => e.status === 403 && e.body.startsWith('{"errorCode":"S22"}') && e.body.length === 4096);
+});

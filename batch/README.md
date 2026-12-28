@@ -63,7 +63,7 @@ batch/
 2. For each pending offer, it assigns a report number and launches a `claude -p --output-format json` worker with `batch-prompt.md` appended to the system prompt **verbatim** — per-listing values (URL, JD file, report number, date, id) travel in the user message, so the system prompt stays byte-identical across workers and the API prompt cache serves every spawn after the first (token-cost lever 4). When the installed CLI supports it, the runner also passes `--exclude-dynamic-system-prompt-sections` so git-status churn from workers writing files doesn't break the cached prefix mid-batch.
 3. Each worker scores the listing (judgment dims → `scripts/score-listing.mjs` for the math), writes a report to `reports/tier-{N}/{Company} - {Role}.md`, appends a `data/score-history.tsv` row, and drops a scouting TSV in `scouting-additions/`.
 4. The runner parses each worker's final result event (`scripts/parse-batch-result.mjs`) for the score and token usage, appending one accounting row per spawn to `logs/usage.tsv`.
-5. After all workers finish, the runner calls `scripts/merge-scouting.mjs` (and `merge-tracker.mjs` for any application-flow TSVs), then `scripts/verify-pipeline.mjs`.
+5. After all workers finish, the runner calls `scripts/merge-scouting.mjs` (and `merge-tracker.mjs` for any application-flow TSVs), `scripts/tick-pipeline.mjs --batch` (ticks the finished listings in `data/pipeline.md`, which workers may not write), then `scripts/verify-pipeline.mjs`.
 
 ## Token accounting
 

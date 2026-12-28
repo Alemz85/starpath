@@ -6,11 +6,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   PARKED_HEADING, cell, closeInPipeline, jdSavedPath, malformedParkedLines, messageKey, parkInPipeline, parkMessage,
+  flaggedBefore, isUnreadablePostingsPost, listingKey, messageUrls, scanAlertVerdict,
   parkedEntries, parseParkedLine, requeueInPipeline, savedJdEntries, savedJdFor, suggestedJdPath, urlId, checkJdPath,
 } from './browser-read-core.mjs'
 import { parsePendingEntries } from './triage-core.mjs'
 import { countPendingPipelineLines } from './profile-core.mjs'
 import { countPending } from './scheduled-run-core.mjs'
+import { gateFromPortals } from './admission-gate.mjs'
 
 const URL_A = 'https://careers.nimbus-robotics.example/jobs/strategy-analyst-4417?utm_source=board'
 const URL_B = 'https://jobs.example.com/contoso/ops-analyst-12'
@@ -168,4 +170,59 @@ test('the message is one keyed alert with the link, the reason and what to do', 
   assert.ok(m.body.includes(`requeue --url '${URL_B}' --jd-file jds/contoso-ops-analyst.md`))
   assert.equal(suggestedJdPath({ company: 'Contoso', role: 'Ops Analyst' }), 'jds/contoso-ops-analyst.md')
   assert.equal(parkMessage({ url: URL_B, company: 'C', role: 'R', why: 'x', source: 'scan' }).source, 'scan')
+})
+
+// ── one alert per unreadable posting ────────────────────────────────────────
+
+const ID = '0a1b2c3d-1111-4222-8333-444455556666'
+const FORMS = [
+  `https://www.nimbus.example/careers/position/${ID}/`,
+  `https://www.nimbus.example/en-XX/careers/position/graduate-programme-2027-${ID}/`,
+  `https://nimbus.example/careers/position/${ID.toUpperCase()}?utm_source=x`,
+]
+const gate = gateFromPortals({ title_filter: { positive: ['Graduate', 'Analyst'], negative: ['Senior'] }, location_allowlist: ['Lyon'] })
+const listing = (o = {}) => ({ url: FORMS[0], company: 'Nimbus Robotics', role: 'Graduate Programme 2027: Data Analyst', ...o })
+const alertMsg = (o) => ({ id: 'm-1', kind: 'alert', status: 'dismissed', links: [], body: '', ...o })
+
+test('listingKey: one posting under several locales and slugs is one listing', () => {
+  assert.equal(new Set(FORMS.map(listingKey)).size, 1)
+  assert.notEqual(listingKey(FORMS[0]), listingKey(FORMS[0].replace('nimbus', 'contoso')))
+  assert.equal(listingKey(URL_A), listingKey(URL_A.replace('?utm_source=board', '')))
+})
+
+test('messageUrls: links and URLs in the text, markdown punctuation left out', () => {
+  assert.deepEqual(messageUrls({ links: [{ kind: 'url', target: URL_B }], body: `See [this](${FORMS[0]}), (${URL_A}).` }), [URL_B, FORMS[0], URL_A])
+})
+
+test('scan alert: a posting already named by any alert is never repeated', () => {
+  assert.deepEqual(scanAlertVerdict(listing(), { gate }), { alert: true })
+  for (const status of ['open', 'dismissed', 'resolved']) {
+    const messages = [alertMsg({ status, body: `Two postings need a browser: ${FORMS[1]} and another.` })]
+    assert.match(scanAlertVerdict(listing(), { gate, messages }).reason, /already flagged in m-1/, status)
+  }
+  assert.equal(scanAlertVerdict(listing(), { gate, messages: [alertMsg({ kind: 'fyi', body: FORMS[1] })] }).alert, true, 'only alerts count')
+  assert.equal(flaggedBefore([alertMsg({ status: 'resolved', body: FORMS[1] })], FORMS[0], ['open', 'dismissed']), null)
+})
+
+test('scan alert: not for a known posting, nor one the filters would drop', () => {
+  assert.match(scanAlertVerdict(listing(), { gate, knownUrls: [FORMS[2]] }).reason, /already in the pipeline or evaluated/)
+  assert.match(scanAlertVerdict(listing({ role: 'Senior Data Analyst' }), { gate }).reason, /title filter/)
+  assert.match(scanAlertVerdict(listing({ location: 'Aldervale' }), { gate }).reason, /location filter/)
+  assert.equal(scanAlertVerdict(listing({ location: 'Lyon, France' }), { gate }).alert, true)
+})
+
+test('isUnreadablePostingsPost: hand-written "needs a browser" posts, not other scan alerts', () => {
+  const body = `See ${FORMS[0]}`
+  for (const title of ['Scan: 2 Nimbus postings need a browser read', 'Two postings could not be verified', "Couldn't read a Nimbus posting"]) {
+    assert.equal(isUnreadablePostingsPost({ title, body }), true, title)
+  }
+  assert.equal(isUnreadablePostingsPost({ title: 'Nimbus board needs a look', body }), false)
+  assert.equal(isUnreadablePostingsPost({ title: 'Scan stopped: web search denied, browser read unaffected', body: 'no link' }), false)
+})
+
+test('parkMessage: a scan find has no pipeline line, so its command names the listing', () => {
+  const m = parkMessage({ url: URL_B, company: "Lumen's Freight", role: 'Ops | Analyst', why: 'HTTP 403', source: 'scan', queued: false })
+  assert.match(m.body, /it is not in the pipeline\. You get this alert once per posting\./)
+  assert.ok(m.body.includes(" --company 'Lumen’s Freight' --role 'Ops / Analyst'`"), m.body)
+  assert.doesNotMatch(parkMessage({ url: URL_B, company: 'Contoso', role: 'Ops', why: 'x' }).body, /--company/)
 })

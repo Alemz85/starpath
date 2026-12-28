@@ -100,7 +100,10 @@ export function workdayIdentityPath(hostname, pathname) {
  *    (`/job/…`) are ONE identity (see workdayIdentityPath)
  */
 // Old hosts that only redirect to the current one: one posting, one identity.
-const HOST_ALIASES = { 'careers.factorialhr.com': 'careers.factorial.com' };
+const HOST_ALIASES = {
+  'careers.factorialhr.com': 'careers.factorial.com',
+  'careers.smartrecruiters.com': 'jobs.smartrecruiters.com',
+};
 
 export function canonicalizeUrl(raw) {
   if (!raw) return raw;
@@ -502,14 +505,16 @@ export function mergeHistory(existingRows, stagingLines, today, { columns = HIST
  * @param {object} [opts]
  * @param {Iterable<string>} [opts.urls] raw URLs already seen anywhere
  * @param {string[]} [opts.historyRows] raw scan-history.tsv data lines (no header)
- * @param {Iterable<[string,string]>} [opts.companyRolePairs] extra `[company, role]`
+ * @param {Iterable<[string,string,string?]>} [opts.companyRolePairs] extra `[company, role, location?]`
  *        tuples (e.g. parsed from applications.md)
  * @returns {{seenUrls: Set<string>, seenKeys: Set<string>, seenIds: Set<string>,
  *            seenLocations: Map<string, Set<string>>}}
  *
  * `seenLocations` holds, per key, the place tokens history rows named. A pair
- * from `companyRolePairs` carries no location, so its key records ANY_LOCATION
- * and keeps blocking every city.
+ * from `companyRolePairs` may carry its location as a third item; without one
+ * it adds nothing to a key whose cities history already knows (so a new city of
+ * a programme the user applied to still gets through), and a key known only
+ * from such a pair records ANY_LOCATION and blocks every city.
  */
 export function seedScanSeen({ urls = [], historyRows = [], companyRolePairs = [], historyColumns = HISTORY_COLUMNS } = {}) {
   const seenUrls = new Set();
@@ -530,11 +535,13 @@ export function seedScanSeen({ urls = [], historyRows = [], companyRolePairs = [
     for (const [k, places] of companyRoleLocations) seenLocations.set(k, places);
     for (const id of idToIndex.keys()) seenIds.add(id);
   }
-  for (const [company, role] of companyRolePairs) {
+  for (const [company, role, location] of companyRolePairs) {
     const key = companyRoleKey(company, role);
     if (key) {
       seenKeys.add(key);
-      recordLocations(seenLocations, key, [ANY_LOCATION]);
+      const places = locationTokens([location].filter(Boolean));
+      if (places.size) recordLocations(seenLocations, key, places);
+      else if (!seenLocations.has(key)) recordLocations(seenLocations, key, [ANY_LOCATION]);
     }
   }
   return { seenUrls, seenKeys, seenIds, seenLocations };

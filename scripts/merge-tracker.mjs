@@ -48,6 +48,7 @@ import {
   parseAppRow,
   parseTsvAddition,
 } from './lib/tracker-core.mjs';
+import { cellSafe } from './lib/scouting-core.mjs';
 import { acquireLockSync, lockPathFor } from './lib/dir-lock.mjs';
 import { writeFileAtomic } from './lib/write-file-atomic.mjs';
 import { isReserved, pickEntryNum, releaseNum } from './lib/report-nums.mjs';
@@ -168,7 +169,7 @@ for (const file of tsvFiles) {
       console.log(`🔄 Update: #${duplicate.num} ${addition.company} — ${addition.role} ${change}`);
       const lineIdx = appLines.indexOf(duplicate.raw);
       if (lineIdx >= 0) {
-        const updatedLine = `| ${duplicate.num} | ${addition.date} | ${addition.company} | ${addition.role} | ${addition.score} | ${duplicate.status} | ${duplicate.pdf} | ${addition.deadline || duplicate.deadline || 'n/d'} | ${addition.report} | Re-eval ${addition.date} ${change}. ${addition.notes} |`;
+        const updatedLine = `| ${duplicate.num} | ${addition.date} | ${cellSafe(addition.company)} | ${cellSafe(addition.role)} | ${addition.score} | ${duplicate.status} | ${duplicate.pdf} | ${addition.deadline || duplicate.deadline || 'n/d'} | ${addition.report} | Re-eval ${addition.date} ${change}. ${addition.notes} |`;
         appLines[lineIdx] = updatedLine;
         Object.assign(duplicate, parseAppRow(updatedLine) ?? {}, { raw: updatedLine }); // later additions see the new row
         ids.setIdentity(duplicate, additionIdentity);
@@ -185,7 +186,7 @@ for (const file of tsvFiles) {
     takenNums.add(entryNum);
     if (entryNum > maxNum) maxNum = entryNum;
 
-    const newLine = `| ${entryNum} | ${addition.date} | ${addition.company} | ${addition.role} | ${addition.score} | ${addition.status} | ${addition.pdf} | ${addition.deadline || 'n/d'} | ${addition.report} | ${addition.notes} |`;
+    const newLine = `| ${entryNum} | ${addition.date} | ${cellSafe(addition.company)} | ${cellSafe(addition.role)} | ${addition.score} | ${addition.status} | ${addition.pdf} | ${addition.deadline || 'n/d'} | ${addition.report} | ${addition.notes} |`;
     newLines.push(newLine);
     added++;
     console.log(`➕ Add #${entryNum}: ${addition.company} — ${addition.role} (${addition.score})`);

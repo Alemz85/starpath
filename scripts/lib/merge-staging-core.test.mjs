@@ -711,9 +711,15 @@ test('classifyScanOffer: multi-city overlap is a duplicate; the history `locatio
   assert.equal(classifyScanOffer(offer('https://b.example/n', 'Nice', { locations: ['Nice'] }), seen).decision, 'new');
 });
 
+test('classifyScanOffer: a role in the tracker blocks the cities it is known in, not a new one', () => {
+  const applied = ['Nimbus Robotics', 'Graduate Programme'];
+  for (const seen of [seedFrom([city('https://b.example/lyon', 'Lyon')], [applied]), seedFrom([], [[...applied, 'Lyon, France']])]) {
+    assert.equal(classifyScanOffer(offer('https://b.example/porto', 'Porto'), seen).decision, 'new');
+    assert.equal(classifyScanOffer(offer('https://b.example/lyon-2', 'Lyon'), seen).decision, 'duplicate-role');
+  }
+});
+
 test('classifyScanOffer: a key seen only from a tracker (no location) blocks every city', () => {
-  const seen = seedFrom([city('https://b.example/lyon', 'Lyon')], [['Nimbus Robotics', 'Graduate Programme']]);
-  assert.equal(classifyScanOffer(offer('https://b.example/porto', 'Porto'), seen).decision, 'duplicate-role');
   const trackerOnly = seedFrom([], [['Nimbus Robotics', 'Graduate Programme']]);
   assert.equal(classifyScanOffer(offer('https://b.example/porto', 'Porto'), trackerOnly).decision, 'duplicate-role');
 });
@@ -757,4 +763,8 @@ test('filterPipelineLines: a line whose history row was just appended passes the
   );
   assert.deepEqual(r.toAppend, [line('https://b.example/porto'), line('https://b.example/nice')]);
   assert.equal(r.droppedDuplicateRole, 1);
+});
+
+test('canonicalizeUrl: a SmartRecruiters posting is one identity on both hosts, so the host switch re-adds nothing', () => {
+  assert.equal(canonicalizeUrl('https://careers.smartrecruiters.com/Orchard/744000012345678'), canonicalizeUrl('https://jobs.smartrecruiters.com/Orchard/744000012345678?src=board'));
 });
