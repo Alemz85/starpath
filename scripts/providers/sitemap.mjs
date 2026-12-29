@@ -31,7 +31,8 @@ function splitCity(text, { cities = [], locationAllowed = null } = {}) {
     const city = cities.find((c) => fold(text).startsWith(`${fold(c)} `));
     return city ? { location: city, title: text.slice(city.length).trim() } : null;
   }
-  const n = [2, 1].find((k) => parts.length > k && locationAllowed?.(parts.slice(0, k).join(' ')));
+  // One word first: a loose place filter would also accept "Porto Senior" and take the word off the title.
+  const n = [1, 2].find((k) => parts.length > k && locationAllowed?.(parts.slice(0, k).join(' ')));
   return n ? { location: parts.slice(0, n).join(' '), title: parts.slice(n).join(' ') } : null;
 }
 

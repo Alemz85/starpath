@@ -25,9 +25,9 @@ const PREP_MODE = 'modes/interview-prep.md'
 
 // Liveness → chip tone. Liveness is process state, so it may carry the
 // semantic hues (live = green, going stale = amber, closed = muted).
-const LIVENESS_CHIP: Record<'active' | 'stale' | 'closed', { tone: ChipTone; label: string }> = {
+// A listing no recent scan saw gets no chip: it is a filter, not a status.
+const LIVENESS_CHIP: Partial<Record<'active' | 'stale' | 'closed', { tone: ChipTone; label: string }>> = {
   active: { tone: 'success', label: 'Active' },
-  stale:  { tone: 'warning', label: 'Not seen in recent scans' },
   closed: { tone: 'muted',   label: 'Closed' },
 }
 

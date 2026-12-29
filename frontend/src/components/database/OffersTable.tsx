@@ -20,7 +20,7 @@ import { CompanyLink } from '@/components/shared/CompanyLink'
 import { Button, Chip, ScoreBar, ScoreNumber, StatusChip, Tip, openOnControlClick, useContextMenu, type ChipTone, type ContextMenuItemInput } from '@/components/ui'
 import { formatLocation, variantLabel } from '@/lib/entityId'
 import { formatAge, formatDay } from '@/lib/utils'
-import { livenessKey } from '@/lib/scanHistory'
+import type { Liveness } from '@/lib/scanHistory'
 import { useDataStore } from '@/store/data'
 import { useWriteGate } from '@/store/dataRoot'
 import { applicationOfListing, normalizeReportPath, reportKey, reportLinkTarget } from '@/lib/reportMatch'
@@ -98,10 +98,9 @@ const FOCUS_MID   = 'group-focus-visible:shadow-[inset_0_1px_0_0_theme(colors.ac
 const FOCUS_FIRST = 'group-focus-visible:shadow-[inset_1px_0_0_0_theme(colors.accent),inset_0_1px_0_0_theme(colors.accent),inset_0_-1px_0_0_theme(colors.accent)]'
 const FOCUS_LAST  = 'group-focus-visible:shadow-[inset_-1px_0_0_0_theme(colors.accent),inset_0_1px_0_0_theme(colors.accent),inset_0_-1px_0_0_theme(colors.accent)]'
 
-// Liveness → chip tone (process state, so semantic hues are allowed).
-const LIVENESS_CHIP: Record<'active' | 'stale' | 'closed', { tone: ChipTone; label: string }> = {
+// Liveness → chip. A listing no recent scan saw gets none (it is a filter, not a status).
+const LIVENESS_CHIP: Partial<Record<Liveness, { tone: ChipTone; label: string }>> = {
   active: { tone: 'success', label: 'Active' },
-  stale:  { tone: 'warning', label: 'Not seen lately' },
   closed: { tone: 'muted',   label: 'Closed' },
 }
 
@@ -315,7 +314,7 @@ function BreakdownRow({
                         className="w-[120px] shrink-0 justify-end text-right"
                       />
                       <span className="w-[60px] shrink-0 flex justify-end">
-                        <Chip tone={live.tone}>{live.label}</Chip>
+                        {live && <Chip tone={live.tone}>{live.label}</Chip>}
                       </span>
                     </button>
                   )
@@ -534,9 +533,7 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
       cell: info => {
         const status = statusOf(info.row.original)
         if (status) return <StatusChip status={status} />
-        if (isHiddenRow(info.row.original)) return <Chip tone="muted" pill>Hidden</Chip>
-        const live = info.row.original.livenessState
-        return live && live !== 'active' ? <Chip tone={LIVENESS_CHIP[live].tone} pill>{LIVENESS_CHIP[live].label}</Chip> : null
+        return isHiddenRow(info.row.original) ? <Chip tone="muted" pill>Hidden</Chip> : null
       },
     }),
     col.accessor(sortScore, {

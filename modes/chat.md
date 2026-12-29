@@ -211,6 +211,8 @@ tracked one needs a fresher score/deadline:
 
 `company` and `role` required; everything else optional. If the listing is already tracked,
 Confirm refreshes that row instead of adding a second one.
+A second posting of the same role in another city is its own application: name it
+`"role": "Data Analyst (Lyon)"`.
 
 **Change the status of a tracked listing:**
 
