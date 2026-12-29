@@ -4,16 +4,16 @@ Lee y muestra `data/applications.md`.
 
 **Formato del tracker:**
 ```markdown
-| # | Fecha | Empresa | Rol | Score | Estado | PDF | Report |
+| # | Date | Company | Role | Score | Status | PDF | Deadline | Report | Notes |
 ```
 
-Estados posibles: `Evaluada` → `Aplicado` → `Respondido` → `Contacto` → `Entrevista` → `Oferta` / `Rechazada` / `Descartada` / `NO APLICAR`
+Estados posibles (fuente: `templates/states.yml`): `Evaluated` → `Applied` → `Responded` → `Interview` → `Offer` / `Rejected` / `Discarded` / `SKIP`
 
-- `Aplicado` = el candidato envió su candidatura
-- `Respondido` = Un recruiter/empresa contactó y el candidato respondió (inbound)
-- `Contacto` = El candidato contactó proactivamente a alguien de la empresa (outbound, ej: LinkedIn power move)
+- `Applied` = el candidato envió su candidatura
+- `Responded` = la empresa respondió
+- El contacto proactivo con alguien de la empresa (outbound) no es un estado: se registra en `data/outreach.md` (`/career-ops contacto`)
 
-Si el usuario pide actualizar un estado, editar la fila correspondiente.
+Si el usuario pide actualizar un estado, no editar la fila a mano: `node scripts/set-status.mjs <num> <Status> --date YYYY-MM-DD` (`--stage "…"` si se sabe en qué fase; la fecha es cuándo ocurrió). Para corregir solo la fecha o la fase de un estado que ya está bien: `node scripts/set-status.mjs amend <num> <Status> --date YYYY-MM-DD --stage "…"`. Las notas de una fila existente sí se pueden editar.
 
 Mostrar también estadísticas:
 - Total de aplicaciones

@@ -3,7 +3,10 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import {
+  BUNDLE_STEPS,
   COMPACT_EVAL_BUNDLE,
   claudeEvalArgs,
   pickPromptFile,
@@ -57,7 +60,7 @@ test('claudeEvalArgs omits --model when none is given', () => {
 // ─── Prompt builders ─────────────────────────────────────────────────────────
 
 const ALL_PROMPTS = () => [
-  ['scoreOnly', scoreOnlyEvalPrompt('https://x.example/job/1', '2026-07-01')],
+  ['scoreOnly', scoreOnlyEvalPrompt('https://x.example/job/1', { today: '2026-07-01' })],
   ['inbox', inboxEvalPrompt('https://x.example/job/1', '2026-07-01')],
   ['filterAll', filterAllPrompt('2026-07-01')],
   ['top5', top5ReportsPrompt('2026-07-01')],
@@ -94,7 +97,7 @@ test('every eval prompt claims its row numbers instead of reading the tracker ma
 
 test('score-only paths skip the report step; top5 writes exactly the deep-report exception', () => {
   for (const [name, p] of [ALL_PROMPTS()[0], ALL_PROMPTS()[1], ALL_PROMPTS()[2]]) {
-    assert.ok(p.includes('NO report file'), `${name} skips Step 5`)
+    assert.ok(p.includes('NO report file'), `${name} skips the report step`)
   }
   const top5 = top5ReportsPrompt('2026-07-01')
   assert.ok(top5.includes('5 highest-Priority survivors'))
@@ -113,7 +116,7 @@ test('gated prompts carry the relevance gate with the corrected borderline rule'
 
 test('single-URL prompts embed the URL', () => {
   const url = 'https://boards.example.com/acme/analyst-42'
-  assert.ok(scoreOnlyEvalPrompt(url, '2026-07-01').includes(url))
+  assert.ok(scoreOnlyEvalPrompt(url, { today: '2026-07-01' }).includes(url))
   assert.ok(inboxEvalPrompt(url, '2026-07-01').includes(url))
 })
 
@@ -147,7 +150,7 @@ test('the whole-pipeline prompts park an unreadable posting for a browser read, 
     assert.ok(p.includes('single `node scripts/append-score-rows.mjs --input` call'), 'one append for the whole run')
     assert.ok(p.includes('ONE ' + '`batch/scouting-additions/<batch id>.tsv`'), 'one scouting file for the whole run')
   }
-  assert.ok(!scoreOnlyEvalPrompt('https://x.example/1', '2026-07-01').includes('NOT EVALUATED'), 'a single pasted URL is always tried')
+  assert.ok(!scoreOnlyEvalPrompt('https://x.example/1', { today: '2026-07-01' }).includes('NOT EVALUATED'), 'a single pasted URL is always tried')
   assert.ok(inboxEvalPrompt('https://x.example/1', '2026-07-01').includes('browser-read.mjs park'), 'inbox Evaluate parks instead of marking it done')
 })
 
@@ -164,4 +167,29 @@ test('the relevance gate tells a red listing the profile scores through to get i
   const p = filterAllPrompt('2026-07-01')
   assert.ok(p.includes('when the gate says `scored: true`'))
   assert.ok(!p.includes('as Blocked, with its reason and no Match/Ease'), 'the old unconditional wording is gone')
+})
+
+const BUNDLE = readFileSync(fileURLToPath(new URL('../../../batch/batch-prompt.md', import.meta.url)), 'utf8')
+
+test('prompts name bundle steps by title, never by number, and each title exists in the bundle', () => {
+  for (const [name, p] of ALL_PROMPTS()) assert.ok(!/\bStep \d/.test(p), `${name} names no step number`)
+  assert.match(BUNDLE, new RegExp(`^### Step \\d+ — ${BUNDLE_STEPS.report}$`, 'm'))
+  assert.match(BUNDLE, new RegExp(`^### Step \\d+ — ${BUNDLE_STEPS.writes}\\b`, 'm'))
+  assert.match(BUNDLE, new RegExp(`\\*\\*${BUNDLE_STEPS.duplicate}\\.\\*\\*`))
+  assert.ok(ALL_PROMPTS()[0][1].includes('score-listing.mjs computation'), 'score-only still computes the score')
+})
+
+test('the triage prompts skip only real duplicates: same posting in 6 months, same role and city in 30 days', () => {
+  for (const p of [inboxEvalPrompt('https://x.example/j', '2026-07-01'), filterAllPrompt('2026-07-01'), top5ReportsPrompt('2026-07-01')]) {
+    assert.ok(p.includes('the same posting scored less than 6 months ago'))
+    assert.ok(p.includes('same company + role + city scored less than 30 days ago'))
+    assert.ok(!p.includes('dedup against data/dedup-index.tsv'))
+  }
+})
+
+test('a requested re-evaluation says so in the words the bundle looks for; a new listing does not', () => {
+  const asked = scoreOnlyEvalPrompt('https://x.example/1', { today: '2026-07-01', reevaluate: true })
+  assert.match(asked, /Notes: Re-evaluation requested/)
+  assert.match(BUNDLE, /when this job's notes ask for a re-evaluation, score it anyway/)
+  assert.ok(!/re-evaluation/i.test(scoreOnlyEvalPrompt('https://x.example/1', { today: '2026-07-01' })))
 })

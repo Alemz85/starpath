@@ -3,7 +3,8 @@
 /**
  * scan.mjs — Zero-token portal scanner
  *
- * Fetches Greenhouse, Ashby, Lever, Workday and SmartRecruiters APIs directly,
+ * Reads Greenhouse, Ashby, Lever, Workday, SmartRecruiters and a few career
+ * sites (Amazon, Google, Deel boards, public sitemaps) directly,
  * applies title filters from user/portals.yml, deduplicates against existing
  * history, ranks the survivors by relevance (best first), and appends them to
  * pipeline.md + scan-history.tsv.
@@ -52,6 +53,8 @@
  */
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+import { lockPathFor, withLockSync } from './lib/dir-lock.mjs';
+import { writeFileAtomic } from './lib/write-file-atomic.mjs';
 import { pathToFileURL } from 'url';
 import yaml from 'js-yaml';
 import {
@@ -64,12 +67,16 @@ import {
   seedScanSeen,
   postingIdKey,
   companyRoleKey,
+  lastSeenOn,
+  rowLocationTokens,
+  appendScanDate,
 } from './lib/merge-staging-core.mjs';
 import { parseScoreHistory } from './lib/targeting-core.mjs';
 import { parseAppRow } from './lib/tracker-core.mjs';
+import { todayLocal } from './lib/status-ledger.mjs';
 import { http as defaultHttp } from './lib/http.mjs';
 import { splitLocations } from './lib/listing-fields.mjs';
-import { recordLocations } from './lib/location-identity.mjs';
+import { ANY_LOCATION, daysBetween, recordLocations } from './lib/location-identity.mjs';
 import {
   HISTORY_COLUMNS,
   parseHistoryFile,
@@ -164,7 +171,50 @@ function loadHistory() {
  */
 function saveHistory(columns, rows) {
   const content = upgradeColumns(columns).join('\t') + '\n' + rows.join('\n') + (rows.length > 0 ? '\n' : '');
-  writeFileSync(SCAN_HISTORY_PATH, content, 'utf-8');
+  writeFileAtomic(SCAN_HISTORY_PATH, content);
+}
+
+/**
+ * Save what this scan learned. The scan ran for minutes on the copy it read at
+ * the start, and a liveness check, a JobSpy merge or a web-search row may have
+ * changed the file since: re-read it under the lock and apply only this scan's
+ * own changes to it.
+ */
+function recordScan(scanned, { offers, reseen, stillOpen, date }) {
+  withLockSync(lockPathFor(SCAN_HISTORY_PATH), () => {
+    const now = loadHistory();
+    now.columns = upgradeColumns(now.columns);
+    const rowNow = (idx) => now.urlToIndex.get(canonicalizeUrl(scanned.rows[idx].split('\t')[0]));
+    const mine = new Map();
+    for (const [idx, job] of reseen) {
+      const at = rowNow(idx);
+      if (at !== undefined) mine.set(at, job);
+    }
+    for (const idx of stillOpen) {
+      const at = rowNow(idx);
+      if (at !== undefined && !mine.has(at)) now.rows[at] = appendScanDate(now.rows[at], date);
+    }
+    updateScanDates(now.rows, now.columns, mine, date);
+    addToHistory(now, offers.filter((o) => !now.urlToIndex.has(canonicalizeUrl(o.url))), date);
+    saveHistory(now.columns, now.rows);
+  }, { label: 'scan' });
+}
+
+// A posting that kept its id and URL but was off its board this long is a new
+// round of the same programme. Much longer than for a new id: a board too large
+// to read whole drops postings from view for weeks.
+const SAME_POSTING_REOPEN_DAYS = 120;
+
+/**
+ * Does a posting the history already knows go back to the inbox? Yes when it
+ * was written off as dead (and never scored) but is on its board again, or when
+ * it returns after months away. Never while it is still waiting in Pending.
+ */
+export function isReopened(row, columns, { date, scoredUrls, pendingUrls }) {
+  const url = canonicalizeUrl(getCell(row, columns, 'url'));
+  if (pendingUrls.has(url)) return false;
+  const dead = ['expired', 'skipped_expired'].includes(getCell(row, columns, 'status'));
+  return (dead && !scoredUrls.has(url)) || daysBetween(lastSeenOn(row, columns), date) >= SAME_POSTING_REOPEN_DAYS;
 }
 
 /**
@@ -202,7 +252,7 @@ function updateScanDates(rows, columns, reseen, date) {
     }
     // The posting is on its board again: a row an earlier liveness check (or the
     // unreachable policy) declared dead is live, so revive it.
-    if (getCell(row, columns, 'status') === 'expired') {
+    if (['expired', 'skipped_expired'].includes(getCell(row, columns, 'status'))) {
       Object.assign(patch, { status: 'added', expired_reason: '', fetch_attempts: '', first_unreachable: '', last_error: '' });
     }
     rows[idx] = Object.keys(patch).length ? setCells(row, columns, patch) : row;
@@ -217,10 +267,10 @@ function updateScanDates(rows, columns, reseen, date) {
 function loadSeenUrls() {
   const seen = new Set();
 
-  // pipeline.md — extract URLs from checkbox lines
+  // pipeline.md — extract URLs from checkbox lines (`- [x] #204 | <url> | …` too)
   if (existsSync(PIPELINE_PATH)) {
     const text = readFileSync(PIPELINE_PATH, 'utf-8');
-    for (const match of text.matchAll(/- \[[ x]\] (https?:\/\/\S+)/g)) {
+    for (const match of text.matchAll(/^- \[[ x]\] (?:[^|\n]* \| )?(https?:\/\/\S+)/gm)) {
       seen.add(match[1]);
     }
     // Listings parked for a browser read (scripts/browser-read.mjs) left
@@ -247,20 +297,18 @@ function loadSeenUrls() {
  * has no location column, so the city comes from the role's score-history row
  * when it has one.
  */
-function loadSeenCompanyRoles() {
+function loadSeenCompanyRoles(scores) {
   const pairs = [];
   const locations = new Map();
-  if (existsSync(SCORE_HISTORY_PATH)) {
-    for (const r of parseScoreHistory(readFileSync(SCORE_HISTORY_PATH, 'utf-8'))) {
-      if (r.location) locations.set(companyRoleKey(r.company, r.role), r.location);
-    }
+  for (const r of scores) {
+    if (r.location) locations.set(companyRoleKey(r.company, r.role), r.location);
   }
   if (existsSync(APPLICATIONS_PATH)) {
     const text = readFileSync(APPLICATIONS_PATH, 'utf-8');
     for (const line of text.split('\n')) {
       const row = parseAppRow(line);
       if (!row?.company || !row.role) continue;
-      pairs.push([row.company, row.role, locations.get(companyRoleKey(row.company, row.role)) || '']);
+      pairs.push([row.company, row.role, locations.get(companyRoleKey(row.company, row.role)) || '', row.date]);
     }
   }
   return pairs;
@@ -283,8 +331,11 @@ function pipelineLine(o) {
 
 function appendToPipeline(offers) {
   if (offers.length === 0) return;
+  withLockSync(lockPathFor(PIPELINE_PATH), () => appendPending(offers), { label: 'scan' });
+}
 
-  let text = readFileSync(PIPELINE_PATH, 'utf-8');
+function appendPending(offers) {
+  let text = existsSync(PIPELINE_PATH) ? readFileSync(PIPELINE_PATH, 'utf-8') : '# Pipeline — Pending Evaluations\n';
 
   // Find "## Pending" section and append after it
   const marker = '## Pending';
@@ -305,7 +356,7 @@ function appendToPipeline(offers) {
     text = text.slice(0, insertAt) + block + text.slice(insertAt);
   }
 
-  writeFileSync(PIPELINE_PATH, text, 'utf-8');
+  writeFileAtomic(PIPELINE_PATH, text);
 }
 
 /** Append new offer rows to the in-memory history rows array. */
@@ -323,7 +374,36 @@ function addToHistory(history, offers, date) {
   history.columns = columns;
 }
 
+/** URLs still waiting for an evaluation: unticked lines, and listings parked for a browser read. */
+function loadPendingUrls() {
+  const text = existsSync(PIPELINE_PATH) ? readFileSync(PIPELINE_PATH, 'utf-8') : '';
+  const urls = [...text.matchAll(/^- \[ \] (?:[^|\n]* \| )?(https?:\/\/\S+)/gm)].map((m) => m[1]);
+  return new Set([...urls, ...parkedEntries(text).map((p) => p.url)].map(canonicalizeUrl));
+}
+
 // ── Main ────────────────────────────────────────────────────────────
+
+const USAGE = `Usage: node scripts/scan.mjs [--dry-run] [--company <name>]
+
+  (no flags)          scan every enabled company with a job-board API, and add
+                      new postings to data/pipeline.md and data/scan-history.tsv
+  --dry-run           same requests, writes nothing
+  --company <name>    only companies whose name contains <name>
+  --help              this text`;
+
+/** Refuse anything unknown: a mistyped flag must not start a real scan. */
+export function parseScanArgs(argv) {
+  const fail = (msg) => { throw Object.assign(new Error(msg), { code: 'EUSAGE' }); };
+  const out = { dryRun: false, company: null };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--dry-run') out.dryRun = true;
+    else if (argv[i] === '--company') {
+      out.company = argv[++i];
+      if (!out.company || out.company.startsWith('--')) fail('--company needs a name');
+    } else fail(`unknown argument "${argv[i]}"`);
+  }
+  return out;
+}
 
 /**
  * Run one scan. Exported so tests can drive it with a fake HTTP client in a
@@ -348,10 +428,8 @@ export async function runScan({
   maxPages = DEFAULT_MAX_PAGES,
   today,
 } = {}) {
-  const args = argv;
-  const dryRun = args.includes('--dry-run');
-  const companyFlag = args.indexOf('--company');
-  const filterCompany = companyFlag !== -1 ? args[companyFlag + 1]?.toLowerCase() : null;
+  const { dryRun, company } = parseScanArgs(argv);
+  const filterCompany = company?.toLowerCase() ?? null;
 
   // Audit stats are always tracked (zero cost — just memory counters)
   const auditStats = { negativeHits: {}, noPositiveMatch: 0 };
@@ -371,7 +449,7 @@ export async function runScan({
   // Ensure required directories exist (fresh setup) — never on a dry run.
   if (!dryRun) mkdirSync('data', { recursive: true });
 
-  const date = today || new Date().toISOString().slice(0, 10);
+  const date = today || todayLocal();
   const config = parseYaml(readFileSync(PORTALS_PATH, 'utf-8'));
   const companies = config.tracked_companies || [];
 
@@ -390,11 +468,14 @@ export async function runScan({
   //    role already in scan-history, collapses onto the existing entry instead
   //    of re-entering the pipeline.
   const history = loadHistory();
+  const scores = existsSync(SCORE_HISTORY_PATH) ? parseScoreHistory(readFileSync(SCORE_HISTORY_PATH, 'utf-8')) : [];
+  const known = { date, scoredUrls: new Set(scores.map((r) => canonicalizeUrl(r.url || ''))), pendingUrls: loadPendingUrls() };
   const seen = seedScanSeen({
+    today: date,                                // a role gone from its board for a month may open again
     urls: loadSeenUrls(),                       // pipeline.md + applications.md URLs
     historyRows: history.rows,                  // scan-history URLs + (company, role) keys + posting ids
     historyColumns: history.columns,
-    companyRolePairs: loadSeenCompanyRoles(),   // applications.md (company, role) pairs
+    companyRolePairs: loadSeenCompanyRoles(scores), // applications.md (company, role) pairs
   });
   // A provider that normalises its identity key does so for history rows too.
   for (const { hit } of claimed) {
@@ -405,6 +486,23 @@ export async function runScan({
       if (id) seen.seenIds.add(jobDedupKey(hit.provider, { externalId: id }, `${hit.provider.id}-api`));
     }
   }
+
+  // A role re-posted under a new id is still the same open job: keep the row we
+  // know it by fresh, or it would count as gone and come back as "new" in a month.
+  const markStillOpen = ({ key, places }) => {
+    const rows = (roleRows.get(key) || []).filter((idx) => {
+      const seenAt = rowLocationTokens(history.rows[idx], history.columns);
+      return places.size === 0 || seenAt.size === 0 || [...places].some((p) => seenAt.has(p));
+    });
+    const last = (idx) => lastSeenOn(history.rows[idx], history.columns);
+    if (rows.length) stillOpen.add(rows.reduce((a, b) => (last(b) > last(a) ? b : a)));
+  };
+  const roleRows = new Map();
+  history.rows.forEach((row, idx) => {
+    if (getCell(row, history.columns, 'status').startsWith('skipped_')) return;
+    const key = companyRoleKey(getCell(row, history.columns, 'company'), getCell(row, history.columns, 'title'));
+    if (key) roleRows.set(key, [...(roleRows.get(key) || []), idx]);
+  });
 
   // The ONE admission gate: blacklist → title → language → location → seen-set.
   const blacklistText = existsSync(BLACKLIST_PATH) ? readFileSync(BLACKLIST_PATH, 'utf-8') : '';
@@ -444,6 +542,8 @@ export async function runScan({
   let totalDupes = 0;
   let totalReseen = 0;
   const newOffers = [];
+  const reopened = [];          // postings the history knew, back in the inbox
+  const stillOpen = new Set();  // history rows whose role is on the board under another posting
   const reseen = new Map();     // history row index → fresh posting (scan_dates bump + back-fill)
   const batchByKey = new Map(); // (company, role) key → [{ offer, places }] kept this run (for location union)
   const errors = [];
@@ -453,7 +553,7 @@ export async function runScan({
     const startedAt = Date.now();
     log(`→ ${company.name} (${provider.id})`);
     let kept = 0;
-    const ctx = makeProviderCtx(provider, { http: client, api, entry: company, maxPages, sleep, log });
+    const ctx = makeProviderCtx(provider, { http: client, api, entry: company, maxPages, sleep, log, locationAllowed: gate.locationAllowed });
     const source = `${provider.id}-api`;
     /** Normalise a provider's posting and stamp its source and identity key. */
     const prep = (raw) => {
@@ -472,6 +572,7 @@ export async function runScan({
       // Known postings are final here (re-seen → scan_dates bump + back-fill);
       // the rest are candidates.
       const candidates = [];
+      const unsure = [];
       for (const job of jobs) {
         const s = gate.screen(job);
         if (!s.ok) {
@@ -482,7 +583,7 @@ export async function runScan({
         }
         // Canonical dedup: exact (canonical) URL first, then the ATS posting id,
         // then normalized (company, role).
-        const { decision, canonicalUrl, idKey } = gate.classify(job);
+        const { decision, canonicalUrl, idKey, key: roleKey, places } = gate.classify(job);
         if (decision === 'duplicate-url' || decision === 'duplicate-id') {
           totalDupes++;
           // Bump scan_dates only when the posting is a known scan-history row
@@ -491,11 +592,20 @@ export async function runScan({
           if (idx !== undefined) {
             reseen.set(idx, job);
             totalReseen++;
+            if (isReopened(history.rows[idx], history.columns, known) && gate.locate(job).ok) {
+              known.pendingUrls.add(canonicalizeUrl(getCell(history.rows[idx], history.columns, 'url')));
+              reopened.push(job);
+              kept++;
+            }
           }
           continue;
         }
         if (decision === 'duplicate-role') {
-          totalDupes++;
+          // "2 Locations" may be a new city of a known programme: the detail
+          // request tells, so the verdict waits for it.
+          const blockers = gate.seen.seenLocations.get(roleKey);
+          if (provider.enrich && places.size === 0 && blockers && !blockers.has(ANY_LOCATION)) unsure.push(job);
+          else { totalDupes++; markStillOpen({ key: roleKey, places }); }
           continue;
         }
         candidates.push(job);
@@ -504,7 +614,7 @@ export async function runScan({
       // A provider may need a costly per-posting detail call for the real date /
       // location / id (Workday); it only ever runs on the survivors above.
       const enriched = typeof provider.enrich === 'function'
-        ? (await provider.enrich(candidates, ctx)).map(prep).filter(Boolean)
+        ? (await provider.enrich([...candidates, ...unsure], ctx)).map(prep).filter(Boolean)
         : candidates;
 
       // Phase 2 — location gate, then claim the dedup keys (intra-scan dupes
@@ -517,6 +627,7 @@ export async function runScan({
         const c = gate.classify(job);
         if (c.decision !== 'new') {
           totalDupes++;
+          if (c.decision === 'duplicate-role' && !batchByKey.has(c.key)) markStillOpen(c);
           // The same role listed again in this very run, overlapping a city we
           // kept (or with no usable location): fold its extra cities into that
           // offer instead of dropping them. A new city of the role is its own
@@ -530,7 +641,7 @@ export async function runScan({
               target.offer.locations = splitLocations([...target.offer.locations, ...job.locations], { knownPlaces: gate.knownPlaces });
               for (const p of c.places) target.places.add(p);
               // What the kept offer now says is what history will say next run.
-              if (job.locations.length) recordLocations(gate.seen.seenLocations, c.key, c.places);
+              if (job.locations.length) recordLocations(gate.seen.seenLocations, c.key, c.places, date);
             }
           }
           continue;
@@ -570,22 +681,17 @@ export async function runScan({
   // from a long-open repost instead of treating the whole batch as equally new.
   // Weights and the seniority_boost list both come from user/portals.yml (no
   // hardcoded user data). See scan-core.mjs › rankOffers / scoreRelevance.
-  const rankedOffers = rankOffers(newOffers, config.title_filter || {}, {
+  const newUrls = new Set(newOffers.map((o) => o.url));
+  const rankedOffers = rankOffers([...newOffers, ...reopened], config.title_filter || {}, {
     now: date,
     locationAllowlist: config.location_allowlist,
   });
 
   // 5. Write results (ranked order — best matches first in pipeline + history)
   if (!dryRun) {
-    if (rankedOffers.length > 0) {
-      appendToPipeline(rankedOffers);
-      addToHistory(history, rankedOffers, date);
-    }
-    if (reseen.size > 0) {
-      updateScanDates(history.rows, history.columns, reseen, date);
-    }
-    if (newOffers.length > 0 || reseen.size > 0) {
-      saveHistory(history.columns, history.rows);
+    appendToPipeline(rankedOffers);
+    if (newOffers.length > 0 || reseen.size > 0 || stillOpen.size > 0) {
+      recordScan(history, { offers: rankedOffers.filter((o) => newUrls.has(o.url)), reseen, stillOpen, date });
     }
     if (serializeHealth(health) !== healthBefore) {
       writeFileSync(HEALTH_PATH, serializeHealth(health), 'utf-8');
@@ -616,6 +722,7 @@ export async function runScan({
   log(`Filtered by location:  ${totalLocationFiltered} removed`);
   log(`Duplicates:            ${totalDupes} skipped (${totalReseen} still open → scan_dates updated)`);
   log(`New offers added:      ${newOffers.length}`);
+  if (reopened.length > 0) log(`Reopened:              ${reopened.length} known postings back on their board, returned to the inbox`);
 
   if (skippedBoards.length > 0) {
     log(`Dead boards skipped:   ${skippedBoards.length} (${skippedBoards.map(b => `${b.company} until ${b.until}`).join(', ')})`);
@@ -717,8 +824,12 @@ export function filterHealth({ totalFound, totalBlacklisted = 0, totalLangFilter
 
 // CLI entry (skipped when imported by tests).
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) {
+    console.log(USAGE);
+    process.exit(0);
+  }
   runScan().catch(err => {
-    console.error('Fatal:', err.message);
-    process.exit(1);
+    console.error(err.code === 'EUSAGE' ? `${err.message}\n\n${USAGE}` : `Fatal: ${err.message}`);
+    process.exit(err.code === 'EUSAGE' ? 2 : 1);
   });
 }

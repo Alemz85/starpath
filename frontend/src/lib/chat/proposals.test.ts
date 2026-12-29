@@ -143,10 +143,10 @@ test('apply rejects a malformed score (incl. the retired X.X/10 form) but accept
   assert.equal(ok.ok && (ok.proposal as ApplyProposal).ease, 9.5)
 })
 
-test('apply normalizes the score into the canonical M8.0 E7.0 form', () => {
+test('apply normalizes the score into the canonical M8 E7 form', () => {
   const r = validateProposal('starpath:apply', { company: 'A', role: 'B', score: 'w8  e7' })
   assert.equal(r.ok, true)
-  assert.equal(r.ok && (r.proposal as ApplyProposal).score, 'M8.0 E7.0')
+  assert.equal(r.ok && (r.proposal as ApplyProposal).score, 'M8 E7')
 })
 
 test('deadline accepts YYYY-MM-DD, Rolling and n/d and rejects the rest', () => {

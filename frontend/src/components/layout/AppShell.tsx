@@ -24,6 +24,7 @@ import { CompanyView } from '@/components/company/CompanyView'
 import { MessagesView } from '@/components/messages/MessagesView'
 import { AddListingModal } from '@/components/scouting/AddListingModal'
 import { AuthBanner } from '@/components/shared/AuthBanner'
+import { DataErrorBanner } from '@/components/shared/DataErrorBanner'
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 import { useAppStore } from '@/store/app'
 import { isViewEnabled, resolveView } from '@/lib/features'
@@ -84,6 +85,7 @@ export function AppShell() {
             shows even if the active view itself crashes. It floats in the
             clearance above the title row (main is its positioning parent). */}
         <AuthBanner />
+        <DataErrorBanner />
         {/* key={view} remounts a fresh boundary per tab, so a crash in one
             view clears the moment the user navigates to another. The boundary
             is transparent when healthy — it returns its children directly, so

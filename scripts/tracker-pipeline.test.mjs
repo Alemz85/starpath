@@ -349,6 +349,10 @@ test('merge-tracker: the same title in another city (different posting URL) gets
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+// Rows #1 and #2 of the two tests below are one posting, scored twice.
+const samePosting = (root) => historyFile(root, ['2026-06-01', '2026-06-10'].map((date) => (
+  { date, company: 'Nimbus Robotics', role: 'Strategy Analyst Intern', tier: 'T2', verdict: 'solid', url: NIMBUS_URL(1), location: 'Lyon' })));
+
 test('dedup-tracker: keeps the highest-Priority duplicate and the most advanced status', () => {
   const root = makeRoot();
   try {
@@ -357,6 +361,7 @@ test('dedup-tracker: keeps the highest-Priority duplicate and the most advanced 
       '| 2 | 2026-06-10 | Nimbus Robotics | Strategy Analyst Intern | M8.5 E7.5 | Evaluated | ❌ | n/d | [#2](reports/tier-1/N.md) |  |',
       '| 3 | 2026-06-10 | Contoso Labs | Ops Analyst | 7.4/10 | Evaluated | ❌ | n/d | [#3](reports/tier-2/C.md) |  |',
     );
+    samePosting(root);
     const { code, out } = run('dedup-tracker.mjs', [], root);
     assert.equal(code, 0, out);
     const apps = appRows(root);
@@ -445,8 +450,8 @@ test('parse-batch-result: prints Priority + verdict; a blocked listing prints "-
   const root = makeRoot();
   try {
     const ev = (resultText) => JSON.stringify({ type: 'result', is_error: false, duration_ms: 10, num_turns: 2, total_cost_usd: 0.1, usage: { input_tokens: 1, output_tokens: 2 }, result: resultText });
-    writeFileSync(join(root, 'ok.log'), ev('```json\n{"match": 8.25, "ease": 5.6, "eligibility": "amber", "verdict": "stretch", "tier": "T2", "score": 6.8}\n```'));
-    writeFileSync(join(root, 'blocked.log'), ev('```json\n{"match": null, "ease": null, "eligibility": "red", "verdict": "blocked", "tier": "T4", "score": null}\n```'));
+    writeFileSync(join(root, 'ok.log'), ev('```json\n{"status": "completed", "match": 8.25, "ease": 5.6, "eligibility": "amber", "verdict": "stretch", "tier": "T2", "score": 6.8}\n```'));
+    writeFileSync(join(root, 'blocked.log'), ev('```json\n{"status": "completed", "match": null, "ease": null, "eligibility": "red", "verdict": "blocked", "tier": "T4", "score": null}\n```'));
     const ok = spawnSync('node', [join(SCRIPTS, 'parse-batch-result.mjs'), join(root, 'ok.log')], { encoding: 'utf-8' }).stdout.trim().split('\t');
     assert.equal(ok.length, 13);
     assert.equal(ok[0], 'completed');
@@ -592,6 +597,7 @@ test('dedup-tracker: a promoted status is logged; applications.md stays a link',
       '| 2 | 2026-06-10 | Nimbus Robotics | Strategy Analyst Intern | M8.5 E7.5 | Evaluated | ❌ | n/d | [#2](reports/tier-1/N.md) |  |',
     );
     linkProfile(root);
+    samePosting(root);
     const { code, out } = run('dedup-tracker.mjs', [], root);
     assert.equal(code, 0, out);
     assert.ok(lstatSync(join(root, 'data/applications.md')).isSymbolicLink());
@@ -687,5 +693,217 @@ test('a job title with a pipe in it stays one cell in both trackers', () => {
     assert.match(read(root, 'data/applications.md'), /\| Nimbus Robotics \| Data Internship \/ Sales NL \| M8\.5 E7\.5 \| Evaluated \|/);
     const row = parseScoutingRow(formatScoutingRow(parseScoutingTsv(['9', '2026-06-22', 'Contoso', 'Data Internship | Sales NL', '5', '7.4', 'T4', 'green', '—', 'n/d', '', 'a | b'].join('\t'))));
     assert.deepEqual([row.role, row.match, row.tier, row.eligibility, row.notes], ['Data Internship / Sales NL', '5', 'T4', 'green', 'a / b']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+/* ───── lines the merge refuses, repeated numbers, lost evaluations ── */
+
+const tsvsIn = (root, rel) => (existsSync(join(root, rel)) ? readdirSync(join(root, rel)).filter((f) => f.endsWith('.tsv')).sort() : []);
+
+test('merge-scouting: a refused line goes to rejected/ with its reason, the good lines merge once, exit 0', () => {
+  const root = makeRoot();
+  const dir = 'batch/scouting-additions';
+  try {
+    const bad = ['4', '2026-06-20', 'Tailspin Toys', 'Buyer', '7', '7', 'T2', 'yellow: x', '—', 'n/d', '', ''];
+    writeFileSync(join(root, dir, 'run-a.tsv'), [tsv(...GO), tsv(...bad), tsv(...STRETCH)].join('\n') + '\n');
+    addScouting(root, 'run-b.tsv', ...BLOCKED);
+    mkdirSync(join(root, dir, 'rejected'));
+    writeFileSync(join(root, dir, 'rejected/run-a.tsv'), 'an earlier refused line\n');
+
+    const { code, out } = run('merge-scouting.mjs', [], root);
+    assert.equal(code, 0, out);
+    assert.match(out, /1 addition line was NOT merged:\n\s+run-a\.tsv line 2: .*eligibility "yellow: x"/);
+    assert.equal(scoutingRows(root).length, 3);
+    assert.deepEqual(tsvsIn(root, dir), []);
+    assert.deepEqual(tsvsIn(root, `${dir}/merged`), ['run-a.tsv', 'run-b.tsv']);
+    assert.deepEqual(tsvsIn(root, `${dir}/rejected`), ['run-a-2.tsv', 'run-a.tsv'], 'an earlier rejected file survives');
+    assert.equal(read(root, `${dir}/rejected/run-a-2.tsv`), tsv(...bad) + '\n', 'only the refused line');
+
+    const before = read(root, 'data/scouting.md');
+    assert.equal(run('merge-scouting.mjs', [], root).code, 0);
+    assert.equal(read(root, 'data/scouting.md'), before, 'a re-run merges nothing twice');
+    assert.match(run('verify-pipeline.mjs', [], root).out, /2 files in scouting-additions\/rejected\//);
+
+    // Fixed and moved back: that line alone is added, the others are untouched.
+    writeFileSync(join(root, dir, 'run-a.tsv'), read(root, `${dir}/rejected/run-a-2.tsv`).replace('yellow: x', 'green'));
+    assert.equal(run('merge-scouting.mjs', [], root).code, 0);
+    assert.equal(scoutingRows(root).length, 4);
+    assert.ok(!/Re-eval/.test(read(root, 'data/scouting.md')));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('merge-tracker: a refused line goes to rejected/, the others merge, exit 0', () => {
+  const root = makeRoot();
+  const dir = 'batch/tracker-additions';
+  try {
+    const row = (num, company, score) => tsv(num, '2026-06-22', company, 'Analyst', 'Evaluated', score, '❌', 'n/d', '—', 'x');
+    writeFileSync(join(root, dir, 'run.tsv'), [row('1', 'Nimbus Robotics', 'M8 E7'), row('2', 'Contoso Labs', '—'), row('3', 'Fabrikam Energy', 'M7 E7')].join('\n'));
+    const { code, out } = run('merge-tracker.mjs', [], root);
+    assert.equal(code, 0, out);
+    assert.match(out, /run\.tsv line 2: .*unparseable score/);
+    assert.deepEqual(appRows(root).map((r) => r.company).sort(), ['Fabrikam Energy', 'Nimbus Robotics']);
+    assert.deepEqual(tsvsIn(root, dir), []);
+    assert.equal(read(root, `${dir}/rejected/run.tsv`), row('2', 'Contoso Labs', '—') + '\n');
+    assert.match(run('verify-pipeline.mjs', [], root).out, /1 file in tracker-additions\/rejected\//);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+const daysAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+const historyFile = (root, rows) => {
+  const cols = SCORE_HISTORY_HEADER.split('\t');
+  writeFileSync(join(root, 'data/score-history.tsv'), [SCORE_HISTORY_HEADER, ...rows.map((r) => cols.map((c) => r[c] ?? '').join('\t'))].join('\n') + '\n');
+};
+const NIMBUS_URL = (id) => `https://jobs.lever.co/nimbus/aaaa1111-0000-0000-0000-00000000000${id}`;
+
+test('verify-pipeline: warns for a recent evaluation with no tracker row, by posting rather than by title', () => {
+  const root = makeRoot();
+  try {
+    const day = daysAgo(3);
+    const row = { date: day, company: 'Nimbus Robotics', role: 'Data Analyst', tier: 'T2', verdict: 'solid', eligibility: 'green', match: '7', ease: '7' };
+    historyFile(root, [
+      { ...row, url: NIMBUS_URL(1), location: 'Lyon' },
+      { ...row, date: daysAgo(2), url: NIMBUS_URL(2), location: 'Porto' },
+      { ...row, date: daysAgo(90), company: 'Contoso Labs', url: 'https://jobs.lever.co/contoso/bbbb1111-0000-0000-0000-000000000009' },
+      { ...row, company: 'Fabrikam Energy', url: '' },
+    ]);
+    writeFileSync(join(root, 'data/scouting.md'), SCOUTING_SCAFFOLD + `| 1 | ${day} | Nimbus Robotics | Data Analyst | 7 | 7 | T2 | green | — | n/d | MONITOR |  |\n`);
+    const { out } = run('verify-pipeline.mjs', [], root);
+    const lost = out.split('\n').filter((l) => /has no row in scouting\.md/.test(l));
+    assert.equal(lost.length, 1, out);
+    assert.ok(lost[0].includes(NIMBUS_URL(2)), 'the Porto posting is the lost one');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('verify-pipeline: warns for a number used twice in either tracker', () => {
+  const root = makeRoot();
+  try {
+    writeFileSync(join(root, 'data/scouting.md'), SCOUTING_SCAFFOLD +
+      '| 4 | 2026-06-20 | Nimbus Robotics | Buyer | 7 | 7 | T2 | green | — | n/d | MONITOR |  |\n' +
+      '| 4 | 2026-06-21 | Contoso Labs | Planner | 7 | 7 | T2 | green | — | n/d | MONITOR |  |\n');
+    appsWith(root,
+      '| 2 | 2026-06-01 | Nimbus Robotics | Buyer | M7 E7 | Applied | ❌ | n/d | — |  |',
+      '| 2 | 2026-06-02 | Contoso Labs | Planner | M7 E7 | Applied | ❌ | n/d | — |  |');
+    const { out } = run('verify-pipeline.mjs', [], root);
+    assert.match(out, /scouting\.md #4 is used by 2 rows/);
+    assert.match(out, /applications\.md #2 is used by 2 rows/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+/* ───── same title, two cities: the application of one stays its own ── */
+
+test('merge-scouting: re-scoring one city\'s posting leaves another city\'s application alone', () => {
+  for (const known of ['report', 'history', 'promoted']) {
+    const root = makeRoot();
+    try {
+      const rpt = (city, id, date) => writeFileSync(join(root, `reports/tier-1/Nimbus ${city}.md`), `# Nimbus\n\n**Date:** ${date}\n**URL:** ${NIMBUS_URL(id)}\n**Location:** ${city}\n`);
+      const base = { company: 'Nimbus Robotics', role: 'Graduate Analyst', tier: 'T1', verdict: 'go', eligibility: 'green', match: '8', ease: '7' };
+      rpt('Lyon', 1, '2031-06-01');
+      rpt('Porto', 2, '2031-06-05');
+      historyFile(root, [
+        { ...base, date: '2031-06-01', url: NIMBUS_URL(1), location: 'Lyon' },
+        { ...base, date: '2031-06-05', url: NIMBUS_URL(2), location: 'Porto' },
+        { ...base, date: '2031-06-20', url: NIMBUS_URL(2), location: 'Porto' },
+      ]);
+      const hint = known === 'promoted' ? 'PROMOTED-9' : 'READY';
+      writeFileSync(join(root, 'data/scouting.md'), SCOUTING_SCAFFOLD +
+        `| 1 | 2031-06-01 | Nimbus Robotics | Graduate Analyst | 8.5 | 7.33 | T1 | green | [1](reports/tier-1/Nimbus%20Lyon.md) | n/d | ${hint} |  |\n` +
+        '| 2 | 2031-06-05 | Nimbus Robotics | Graduate Analyst | 8 | 7 | T1 | green | [2](reports/tier-1/Nimbus%20Porto.md) | n/d | READY |  |\n');
+      // "report": the application row carries the evaluation's own date; otherwise the day it was applied to.
+      appsWith(root, `| 9 | ${known === 'report' ? '2031-06-01' : '2031-06-10'} | Nimbus Robotics | Graduate Analyst | M8.5 E7.33 | Applied | ❌ | n/d | [1](reports/tier-1/Nimbus%20Lyon.md) | applied |`);
+      const before = read(root, 'data/applications.md');
+      rpt('Porto', 2, '2031-06-20');
+      addScouting(root, 'p.tsv', '2', '2031-06-20', 'Nimbus Robotics', 'Graduate Analyst', '6', '5', 'T4', 'green', '[2](reports/tier-1/Nimbus%20Porto.md)', 'n/d', '', 'porto again');
+      const { code, out } = run('merge-scouting.mjs', [], root);
+      assert.equal(code, 0, out);
+      assert.equal(read(root, 'data/applications.md'), before, `${known}: the Lyon application is untouched`);
+      const rows = scoutingRows(root);
+      assert.equal(rows.find((r) => r.num === 2).match, '6');
+      assert.ok(!/PROMOTED/.test(rows.find((r) => r.num === 2).hint), known);
+      assert.match(out, /applications\.md #9 .* not refreshed/);
+
+      if (known === 'history') continue;
+      // The applied-to posting itself does refresh its application.
+      rpt('Lyon', 1, '2031-06-21');
+      historyFile(root, [
+        { ...base, date: '2031-06-01', url: NIMBUS_URL(1), location: 'Lyon' },
+        { ...base, date: '2031-06-21', url: NIMBUS_URL(1), location: 'Lyon' },
+        { ...base, date: '2031-06-20', url: NIMBUS_URL(2), location: 'Porto' },
+      ]);
+      addScouting(root, 'l.tsv', '1', '2031-06-21', 'Nimbus Robotics', 'Graduate Analyst', '9', '8', 'T1', 'green', '[1](reports/tier-1/Nimbus%20Lyon.md)', 'n/d', '', 'lyon again');
+      assert.equal(run('merge-scouting.mjs', [], root).code, 0);
+      assert.equal(appRows(root)[0].score, 'M9 E8', known);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+test('every cell is table-safe: a pipe in the deadline, report or hint shifts nothing, and the report link still opens', () => {
+  const root = makeRoot();
+  try {
+    writeFileSync(join(root, 'reports/tier-1/Nimbus | Data.md'), '# r\n');
+    const link = '[7](reports/tier-1/Nimbus | Data.md)';
+    addTracker(root, '7.tsv', '7', '2026-06-22', 'Nimbus Robotics', 'Data Analyst', 'Evaluated', 'M8.5 E7.5', '❌', '2026-07-15 | rolling', link, 'a | b');
+    addScouting(root, '7.tsv', '7', '2026-06-22', 'Nimbus Robotics', 'Data Analyst', '8.5', '7.5', 'T1', 'green', link, '2026-07-15 | rolling', 'ask | wait', 'a | b');
+    assert.equal(run('merge-tracker.mjs', [], root).code, 0);
+    assert.equal(run('merge-scouting.mjs', [], root).code, 0);
+    const [app] = appRows(root);
+    const [row] = scoutingRows(root);
+    for (const r of [app, row]) {
+      assert.equal(r.deadline, '2026-07-15 / rolling');
+      assert.equal(r.report, '[7](reports/tier-1/Nimbus %7C Data.md)');
+    }
+    assert.equal(app.notes, 'a / b');
+    assert.deepEqual([row.notes, /^PROMOTED-7$|^ask \/ wait$/.test(row.hint)], ['a / b', true]);
+    assert.match(run('verify-pipeline.mjs', [], root).out, /All scouting report links valid/);
+    const split = formatScoutingRow({ ...row, role: 'Data\nAnalyst', notes: 'one\ttwo\r\nthree' });
+    assert.equal(split.split('\n').length, 1);
+    assert.equal(parseScoutingRow(split).notes, 'one two three');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('merge-tracker: an update keeps the application\'s company and role text, so its log and context still match', () => {
+  const root = makeRoot();
+  try {
+    appsWith(root, '| 1 | 2026-06-01 | Nimbus Robotics | Strategy & Ops Analyst | M7 E6 | Applied | ✅ | 2026-07-31 | — | orig |');
+    const cli = (script, ...args) => run(script, args, root);
+    assert.equal(cli('app-meta.mjs', 'set-referral', '1', '--by', 'Jordan P.').code, 0);
+    addTracker(root, '9.tsv', '9', '2026-06-22', 'NIMBUS Robotics', 'Strategy - Ops Analyst (m/f/d)', 'Evaluated', 'M8.5 E7.5', '❌', 'n/d', '—', 'again');
+    const { code, out } = run('merge-tracker.mjs', [], root);
+    assert.equal(code, 0, out);
+    const [app, ...rest] = appRows(root);
+    assert.equal(rest.length, 0);
+    assert.deepEqual([app.company, app.role, app.score, app.status], ['Nimbus Robotics', 'Strategy & Ops Analyst', 'M8.5 E7.5', 'Applied']);
+    assert.equal(app.deadline, '2026-07-31', 'a re-evaluation that states no deadline keeps the known one');
+    assert.match(cli('app-meta.mjs', 'show', '1').out, /Referral: Jordan P\./);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('dedup-tracker: another posting or city is never removed; unknown identity is reported, not removed', () => {
+  const root = makeRoot();
+  try {
+    const row = { tier: 'T1', verdict: 'go', eligibility: 'green', company: 'Nimbus Robotics', role: 'Graduate Analyst' };
+    historyFile(root, [
+      { ...row, date: '2026-06-01', url: NIMBUS_URL(1), location: 'Lyon' },
+      { ...row, date: '2026-06-02', role: 'Graduate Analyst, Porto', url: NIMBUS_URL(2), location: 'Porto' },
+      { ...row, date: '2026-06-03', company: 'Contoso Labs', location: 'Lyon' },
+      { ...row, date: '2026-06-04', company: 'Contoso Labs', location: 'Porto' },
+      { ...row, date: '2026-06-05', company: 'Contoso Labs', location: 'Lyon, France' },
+    ]);
+    appsWith(root,
+      '| 1 | 2026-06-01 | Nimbus Robotics | Graduate Analyst | M8 E7 | Applied | ❌ | n/d | — | Lyon |',
+      '| 2 | 2026-06-02 | Nimbus Robotics | Graduate Analyst, Porto | M7 E7 | Interview | ❌ | n/d | — | Porto |',
+      '| 3 | 2026-06-03 | Contoso Labs | Graduate Analyst | M8 E7 | Applied | ❌ | n/d | — | Lyon |',
+      '| 4 | 2026-06-04 | Contoso Labs | Graduate Analyst | M7 E7 | Applied | ❌ | n/d | — | Porto |',
+      '| 5 | 2026-06-05 | Contoso Labs | Graduate Analyst | M6 E6 | Evaluated | ❌ | n/d | — | Lyon again |',
+      '| 6 | 2026-06-01 | Fabrikam Energy | Graduate Analyst | M8 E7 | Applied | ❌ | n/d | [6](reports/tier-1/F.md) | |',
+      '| 6 | 2026-06-02 | Fabrikam Energy | Graduate Analyst | M7 E7 | Evaluated | ❌ | n/d | [6](reports/tier-1/F.md) | |',
+    );
+    writeFileSync(join(root, 'reports/tier-1/F.md'), '# F\n\n**URL:** https://jobs.lever.co/fabrikam/cccc1111-0000-0000-0000-000000000001\n');
+    const { code, out } = run('dedup-tracker.mjs', [], root);
+    assert.equal(code, 0, out);
+    assert.deepEqual(appRows(root).map((a) => a.notes || a.date), ['Lyon', 'Porto', 'Lyon', 'Porto', '2026-06-01', '2026-06-02'], out);
+    assert.match(out, /Kept apart: #1 and #2/);
+    assert.match(out, /Kept apart: #3 and #4/);
+    assert.match(out, /Remove #5/);
+    assert.match(out, /Possible duplicate, not removed: #6 and #6/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

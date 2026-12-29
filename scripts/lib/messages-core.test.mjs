@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import {
   buildPost, buildUpdate, closedMessages, duplicateOf, findMessage, foldMessages, inferLinkKind, makeId,
   normalizeLink, openCount, openMessages, parseRecords, planUpdate, postFromSuggestion, renderList, serializeRecord,
+  unescapeBreaks,
 } from './messages-core.mjs'
 
 const T0 = new Date('2026-07-10T09:00:00Z')
@@ -147,4 +148,15 @@ test('postFromSuggestion: an outcome suggestion becomes a keyed calibrate post',
   const p = buildPost(input, { id: 'm-1', now: T0 })
   assert.deepEqual(p.links, [{ kind: 'file', target: 'user/profile.yml' }])
   assert.equal(postFromSuggestion({ id: 'x', kind: 'weird', title: 't' }).kind, 'suggestion')
+})
+
+test('a body whose line breaks arrived as backslash-n gets real ones, on post and on read', () => {
+  assert.equal(unescapeBreaks('Done.\\n\\n- one\\n- two'), 'Done.\n\n- one\n- two')
+  assert.equal(unescapeBreaks('first\\n\\nthen this'), 'first\n\nthen this')
+  assert.equal(unescapeBreaks('see C:\\new\\notes'), 'see C:\\new\\notes')
+  assert.equal(unescapeBreaks('real\nbreak, literal \\n- kept'), 'real\nbreak, literal \\n- kept')
+  const now = new Date('2031-03-01T10:00:00Z')
+  const post = buildPost({ title: 'T', body: 'A.\\nB.' }, { id: 'm-20310301-aaaaaaaa', now })
+  assert.equal(post.body, 'A.\nB.')
+  assert.equal(foldMessages([{ ...post, body: 'A.\\nB.' }])[0].body, 'A.\nB.')
 })

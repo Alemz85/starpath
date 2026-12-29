@@ -35,7 +35,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { companyKey, parseScoutingRow, formatScoutingRow, verdictFromCells, VERDICT_TIERS } from './lib/scouting-core.mjs';
-import { formatScoreCell } from './lib/tracker-core.mjs';
+import { formatAppRow, formatScoreCell } from './lib/tracker-core.mjs';
 import { lockPathFor, withLockSync } from './lib/dir-lock.mjs';
 import { writeFileAtomic } from './lib/write-file-atomic.mjs';
 import { appendLedger, ledgerPathFor } from './lib/status-ledger.mjs';
@@ -126,11 +126,14 @@ function promote() {
   const newAppNum = maxAppNum + 1;
   const today = new Date().toISOString().slice(0, 10);
   const scoreCell = formatScoreCell(scoutingRow.matchNum, scoutingRow.easeNum);
-  const promotionNote = `Promoted from scouting #${targetNum} (${scoutingRow.tier}, ${scoutingRow.eligibility}). ${scoutingRow.notes}`.trim().replace(/\|/g, '/');
+  const promotionNote = `Promoted from scouting #${targetNum} (${scoutingRow.tier}, ${scoutingRow.eligibility}). ${scoutingRow.notes}`;
 
   // applications.md is 10-column: # date company role score status pdf deadline report notes
   // (matches what merge-tracker writes). Carry the posting's deadline forward.
-  const newAppLine = `| ${newAppNum} | ${today} | ${scoutingRow.company} | ${scoutingRow.role} | ${scoreCell} | Evaluated | ❌ | ${scoutingRow.deadline || 'n/d'} | ${scoutingRow.report} | ${promotionNote} |`;
+  const newAppLine = formatAppRow({
+    num: newAppNum, date: today, company: scoutingRow.company, role: scoutingRow.role, score: scoreCell, status: 'Evaluated',
+    pdf: '❌', deadline: scoutingRow.deadline, report: scoutingRow.report, notes: promotionNote,
+  });
 
   console.log(`\n➕ New applications.md entry #${newAppNum}:`);
   console.log(`   ${newAppLine}`);

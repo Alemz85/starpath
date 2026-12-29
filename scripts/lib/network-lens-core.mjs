@@ -31,7 +31,7 @@
  */
 
 import { parseNetwork, parsePipeline, matchNetworkToPipeline } from './network-core.mjs';
-import { companyThreads, annotatePaths, recommendPlay } from './outreach-plan-core.mjs';
+import { companyThreads, annotatePaths, isUntouched, recommendPlay } from './outreach-plan-core.mjs';
 import { parseLog, collapse } from '../outreach-cadence.mjs';
 import { classifyAll } from '../outreach-core.mjs';
 
@@ -109,6 +109,8 @@ function slimLead(c) {
  *   - applicationsRaw  {string|null} data/applications.md content
  *   - scoutingRaw      {string|null} data/scouting.md content
  *   - outreachRaw      {string|null} data/outreach.md content
+ *   - discardedRaw     {string|null} data/discarded.tsv content (optional)
+ *   - historyRaw       {string|null} data/score-history.tsv content (optional)
  *   - today            {string}      YYYY-MM-DD — REQUIRED for honest cadence
  *                      verdicts (a null today makes every dated thread read as
  *                      "no valid date"); injected so this stays clock-free.
@@ -120,10 +122,12 @@ export function buildNetworkOverview({
   applicationsRaw = null,
   scoutingRaw = null,
   outreachRaw = null,
+  discardedRaw = null,
+  historyRaw = null,
   today = null,
 } = {}) {
   const contacts = parseNetwork(networkRaw ?? '');
-  const pipeline = parsePipeline(applicationsRaw ?? '', scoutingRaw ?? '');
+  const pipeline = parsePipeline(applicationsRaw ?? '', scoutingRaw ?? '', { discarded: discardedRaw ?? '', history: historyRaw ?? '' });
   const collapsed = collapse(parseLog(outreachRaw ?? ''));
 
   const { matches, gaps, orphanContacts } = matchNetworkToPipeline(contacts, pipeline, today);
@@ -148,7 +152,7 @@ export function buildNetworkOverview({
       paths: annotated.map(slimPath),
       counts: {
         paths: annotated.length,
-        untouched: annotated.filter((p) => !p.thread).length,
+        untouched: annotated.filter(isUntouched).length,
       },
     };
   });

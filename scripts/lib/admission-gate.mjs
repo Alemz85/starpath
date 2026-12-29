@@ -18,7 +18,8 @@
  *   location    kept when ANY of the job's locations is allowed
  *   seen        canonical URL → ATS posting id → normalized (company, role),
  *               where a (company, role) already seen still passes in a city no
- *               earlier posting of it named (lib/location-identity.mjs)
+ *               earlier posting of it named, or once the earlier one has been
+ *               gone for a month (lib/location-identity.mjs)
  *
  * `admit()` runs the whole chain in that order; `prefilter()` is everything but
  * the seen-set (the JobSpy merge runs its own dedup after it). scan.mjs uses the same stage
@@ -109,7 +110,7 @@ export function blacklistReason(blacklist, { company, url }) {
  * @param {(location:string)=>boolean} [opts.locationFilter] true = keep
  * @param {string[]} [opts.knownPlaces] names the location splitter may treat as separate places
  * @param {ReturnType<typeof parseBlacklist>} [opts.blacklist]
- * @param {{seenUrls:Set<string>, seenKeys:Set<string>, seenIds?:Set<string>, seenLocations?:Map<string, Set<string>>}} [opts.seen]
+ * @param {{seenUrls:Set<string>, seenKeys:Set<string>, seenIds?:Set<string>, seenLocations?:Map<string, Map<string, string>>, openedOn?:string, reopenAfterDays?:number}} [opts.seen]
  */
 export function createAdmissionGate({
   titleFilter = () => true,
@@ -127,6 +128,8 @@ export function createAdmissionGate({
     seenKeys: seen.seenKeys,
     seenIds: seen.seenIds || new Set(),
     seenLocations: seen.seenLocations || new Map(),
+    openedOn: seen.openedOn || '',
+    reopenAfterDays: seen.reopenAfterDays,
   };
   const stats = { blacklist: 0, title: 0, language: 0, location: 0, duplicate: 0, admitted: 0 };
 
@@ -181,7 +184,7 @@ export function createAdmissionGate({
     if (c.idKey) seenSets.seenIds.add(c.idKey);
     if (c.key) {
       seenSets.seenKeys.add(c.key);
-      recordLocations(seenSets.seenLocations, c.key, c.places);
+      recordLocations(seenSets.seenLocations, c.key, c.places, seenSets.openedOn);
     }
   }
 
@@ -211,6 +214,8 @@ export function createAdmissionGate({
     admit,
     /** Is this company blacklisted outright? (lets a scan skip the board request) */
     knownPlaces,
+    /** Does the user's location list allow this one place? */
+    locationAllowed: locationFilter,
     blocksCompany: (company) => Boolean(blacklistReason(blacklist, { company, url: '' })),
     seen: seenSets,
     stats,

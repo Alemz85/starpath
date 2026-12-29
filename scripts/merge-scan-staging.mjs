@@ -39,7 +39,7 @@
  */
 
 import {
-  readFileSync, writeFileSync, existsSync, mkdirSync, renameSync,
+  readFileSync, existsSync, mkdirSync, renameSync,
 } from 'fs';
 import { join } from 'path';
 import { pathToFileURL } from 'url';
@@ -52,6 +52,9 @@ import {
 import { parseHistoryFile, upgradeColumns, fillLocations } from './lib/scan-history.mjs';
 import { DEFAULT_LOCATION_ALLOWLIST } from './scan-core.mjs';
 import { gateFromPortals } from './lib/admission-gate.mjs';
+import { lockPathFor, withLockSync } from './lib/dir-lock.mjs';
+import { todayLocal } from './lib/status-ledger.mjs';
+import { writeFileAtomic } from './lib/write-file-atomic.mjs';
 
 // ── Paths ───────────────────────────────────────────────────────────────
 
@@ -77,7 +80,7 @@ function loadHistory() {
 /** Header upgraded in place: known columns the file lacked are appended. */
 function saveHistory(columns, rows) {
   const content = upgradeColumns(columns).join('\t') + '\n' + rows.join('\n') + (rows.length > 0 ? '\n' : '');
-  writeFileSync(SCAN_HISTORY_PATH, content, 'utf-8');
+  writeFileAtomic(SCAN_HISTORY_PATH, content);
 }
 
 /** Normalized (company, role) keys already in scan-history — pipeline dedup seed. */
@@ -91,7 +94,7 @@ function urlsInPipeline() {
   if (!existsSync(PIPELINE_PATH)) return new Set();
   const text = readFileSync(PIPELINE_PATH, 'utf-8');
   const seen = new Set();
-  for (const m of text.matchAll(/- \[[ x]\] (https?:\/\/\S+)/g)) {
+  for (const m of text.matchAll(/^- \[[ x]\] (?:[^|\n]* \| )?(https?:\/\/\S+)/gm)) {
     seen.add(m[1]);
   }
   return seen;
@@ -128,7 +131,7 @@ function appendToPipelineMd(lines) {
     const block = '\n' + lines.join('\n') + '\n';
     text = text.slice(0, insertAt) + block + text.slice(insertAt);
   }
-  writeFileSync(PIPELINE_PATH, text, 'utf-8');
+  writeFileAtomic(PIPELINE_PATH, text);
 }
 
 // ── Archive ────────────────────────────────────────────────────────────
@@ -163,7 +166,7 @@ function loadPrefilter(log) {
   return (job) => gate.prefilter(job);
 }
 
-export function runMerge({ log = console.log } = {}) {
+export function runMerge({ log = console.log, today = todayLocal() } = {}) {
   const stagingHistoryExists = existsSync(STAGING_HISTORY_PATH);
   const stagingPipelineExists = existsSync(STAGING_PIPELINE_PATH);
 
@@ -181,9 +184,14 @@ export function runMerge({ log = console.log } = {}) {
   }
 
   const prefilter = loadPrefilter(log);
+  // One lock order everywhere: scan-history, then the pipeline.
+  return withLockSync(lockPathFor(SCAN_HISTORY_PATH), () => withLockSync(lockPathFor(PIPELINE_PATH),
+    () => mergeStaging({ log, today, prefilter, stagingHistoryExists, stagingPipelineExists }),
+    { label: 'jobspy-merge' }), { label: 'jobspy-merge' });
+}
 
+function mergeStaging({ log, today, prefilter, stagingHistoryExists, stagingPipelineExists }) {
   // 1. Merge scan-history (URL dedup → (company, role) dedup → append)
-  const today = new Date().toISOString().slice(0, 10);
   const existing = loadHistory();
   const columns = upgradeColumns(existing.columns);
   const existingRows = existing.rows;

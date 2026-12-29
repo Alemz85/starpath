@@ -17,8 +17,9 @@ import { ENGAGED_STATUSES } from '@/types'
 import { canonicalizeArchetype } from './archetype'
 import { parseCities, entityId, locationFacetValues, variantGroupKey } from './entityId'
 import { matchesTokenQuery, type TokenFilters } from './databaseQuery'
-import { livenessKey, type Liveness } from './scanHistory'
+import { livenessKey, livenessUrlKey, type Liveness } from './scanHistory'
 import { isBlocked, isScored, priorityOf, verdictOf } from './scoreBands'
+import type { ListingMarks } from './listingMarks'
 
 export interface DbFilters {
   companies: Set<string>
@@ -104,12 +105,15 @@ export interface DbGlobalContext {
 export interface DbFilterContext extends DbGlobalContext {
   untappedOnly: boolean
   actedKeys: Set<string>
+  /** Rows the user hid (present only with "Show hidden"): they never lead a
+   *  group that still has a visible variant. */
+  isHidden?: (e: ScoreEntry) => boolean
 }
 
-// Liveness of a single row, defaulting to 'active' when the listing was never
+// Liveness of a single row: its posting URL's, else its title's, defaulting to 'active' when the listing was never
 // seen in a scan — identical to the view's `livenessOf`.
 export function livenessOf(e: ScoreEntry, liveness: Record<string, Liveness>): Liveness {
-  return liveness[livenessKey(e.company, e.role)] ?? 'active'
+  return liveness[livenessUrlKey(e.url)] ?? liveness[livenessKey(e.company, e.role)] ?? 'active'
 }
 
 // Dedupe score-history → one entity per (company, role, city); latest
@@ -125,6 +129,33 @@ export function dedupeEntities(scoreHistory: ScoreEntry[]): ScoreEntry[] {
     if (!prev || r.date.localeCompare(prev.date) >= 0) m.set(id, r)
   }
   return [...m.values()]
+}
+
+/**
+ * The Database's rows once the user's marks are applied: discarded postings
+ * never show, hidden ones only with `showHidden`. A mark covers a posting, not
+ * a title (lib/listingMarks), and one entity holds every posting of a title in
+ * one city, so visible and hidden rows are deduped apart: a hidden posting can
+ * never stand in front of a newer one the user hasn't marked.
+ */
+export function markedRows(
+  scoreHistory: ScoreEntry[],
+  marks: { discarded: ListingMarks; hidden: ListingMarks },
+  showHidden: boolean,
+): { rows: ScoreEntry[]; entities: ScoreEntry[]; hiddenCount: number } {
+  const visible: ScoreEntry[] = []
+  const hidden: ScoreEntry[] = []
+  for (const r of scoreHistory) {
+    if (marks.discarded.covers(r)) continue
+    (marks.hidden.covers(r) ? hidden : visible).push(r)
+  }
+  const hiddenCount = new Set(hidden.map(r => livenessKey(r.company, r.role))).size
+  if (!showHidden) return { rows: visible, entities: dedupeEntities(visible), hiddenCount }
+  return {
+    rows: [...visible, ...hidden],
+    entities: [...dedupeEntities(visible), ...dedupeEntities(hidden)],
+    hiddenCount,
+  }
 }
 
 // Facet option lists, built from raw score-history (pre-dedupe — the option
@@ -162,7 +193,7 @@ export function buildActedKeys(applications: ApplicationEntry[]): Set<string> {
 // GROUP level — a group is visible if ANY sibling's state is in the filter set
 // — so a role with one closed and one active city still shows.
 export function filterAndGroupEntities(entities: ScoreEntry[], ctx: DbFilterContext): ScoreEntry[] {
-  const { filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, liveness } = ctx
+  const { filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, liveness, isHidden } = ctx
   const lvOf = (e: ScoreEntry) => livenessOf(e, liveness)
 
   let rows: ScoreEntry[] = entities
@@ -205,10 +236,12 @@ export function filterAndGroupEntities(entities: ScoreEntry[], ctx: DbFilterCont
 
     // Primary = best active sibling (highest Priority). If no active
     // siblings, fall back to most recent historical.
-    const active = members.filter(m => lvOf(m) === 'active')
+    const shown = isHidden ? members.filter(m => !isHidden(m)) : members
+    const leads = shown.length > 0 ? shown : members
+    const active = leads.filter(m => lvOf(m) === 'active')
     const primary = active.length > 0
       ? [...active].sort((a, b) => prio(b) - prio(a))[0]
-      : [...members].sort((a, b) => b.date.localeCompare(a.date))[0]
+      : [...leads].sort((a, b) => b.date.localeCompare(a.date))[0]
 
     const others = members.filter(m => m !== primary)
     grouped.push({

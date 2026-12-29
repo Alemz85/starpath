@@ -82,6 +82,17 @@ export function normalizeLink(link) {
   return label ? { kind, target, label } : { kind, target }
 }
 
+/**
+ * A message body with real line breaks. Shells pass "a\\n\\nb" through as
+ * backslash + n; when a body has no real line break, those are what its author
+ * meant (a path like C:\\new is left alone: a letter follows in lower case).
+ */
+export function unescapeBreaks(text) {
+  const t = str(text).replace(/\r\n?/g, '\n')
+  if (t.includes('\n')) return t
+  return t.replace(/(?:\\r)?(?:\\n){2,}|\\n(?=[\s\-*#>\d"'“([A-Z]|$)/g, (m) => '\n'.repeat(m.split('\\n').length - 1))
+}
+
 /* ───── Building records ─────────────────────────────────────────── */
 
 /**
@@ -97,7 +108,7 @@ export function buildPost(input, { id, now }) {
   const title = str(i.title).replace(/\s+/g, ' ').trim()
   if (!title) throw fail('EBADMSG', 'a message needs a title')
   if (title.length > MAX_TITLE) throw fail('EBADMSG', `title is longer than ${MAX_TITLE} characters`)
-  const body = str(i.body).replace(/\r\n?/g, '\n').trim()
+  const body = unescapeBreaks(i.body).trim()
   if (body.length > MAX_BODY) throw fail('EBADMSG', `body is longer than ${MAX_BODY} characters`)
   const rawLinks = Array.isArray(i.links) ? i.links : (i.links ? [i.links] : [])
   const links = rawLinks.map(normalizeLink).filter(Boolean).slice(0, MAX_LINKS)
@@ -176,7 +187,7 @@ export function foldMessages(records) {
         source: SOURCES.includes(r.source) ? r.source : 'session',
         kind: KINDS.includes(r.kind) ? r.kind : 'fyi',
         title: r.title,
-        body: str(r.body),
+        body: unescapeBreaks(r.body),
         links: (Array.isArray(r.links) ? r.links : []).map(normalizeLink).filter(Boolean),
         ...(r.key ? { key: String(r.key) } : {}),
         status: 'open',

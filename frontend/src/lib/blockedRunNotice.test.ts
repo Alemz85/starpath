@@ -9,6 +9,7 @@ test('a blocked run the agent did not report gets one keyed alert', () => {
   const argv = blockedRunNotice({
     id: 'spawn-1',
     label: 'Full scan',
+    startedAt: 1000,
     args: scanArgs,
     output: ['→ node scripts/scan.mjs', `${PERMISSION_BLOCKED_PREFIX} Bash: node scripts/check-liveness.mjs --no-browser https://example.com/x`],
   })
@@ -17,13 +18,13 @@ test('a blocked run the agent did not report gets one keyed alert', () => {
   assert.deepEqual(argv.slice(1, 7), ['post', '--source', 'scan', '--kind', 'alert', '--title'])
   assert.equal(argv[7], 'Full scan was blocked by its permissions')
   assert.match(argv[9], /check-liveness/)
-  assert.deepEqual(argv.slice(-2), ['--key', 'blocked:spawn-1'])
+  assert.deepEqual(argv.slice(-2), ['--key', 'blocked:1000:spawn-1'])
 })
 
 test('no alert when the run was not blocked, or the agent already posted', () => {
-  assert.equal(blockedRunNotice({ id: 'a', label: 'Full scan', args: scanArgs, output: ['done'] }), null)
+  assert.equal(blockedRunNotice({ id: 'a', label: 'Full scan', startedAt: 5, args: scanArgs, output: ['done'] }), null)
   assert.equal(blockedRunNotice({
-    id: 'b', label: 'Full scan', args: scanArgs,
+    id: 'b', label: 'Full scan', startedAt: 5, args: scanArgs,
     output: ['→ node scripts/messages.mjs post --source scan --kind alert --title "x"', `${PERMISSION_BLOCKED_PREFIX} Bash: rm x`],
   }), null)
 })
@@ -46,6 +47,13 @@ test('a run that recovered and finished posts no alert; one that stopped still d
   const stream = (extra: object) => humanizeJsonlChunk('', JSON.stringify({
     type: 'result', subtype: 'success', is_error: false, permission_denials: [denial], ...extra,
   }) + '\n').lines
-  assert.equal(blockedRunNotice({ id: 'r', label: 'Full scan', args: scanArgs, output: stream({}) }), null)
-  assert.ok(blockedRunNotice({ id: 's', label: 'Full scan', args: scanArgs, output: stream({ is_error: true }) }))
+  assert.equal(blockedRunNotice({ id: 'r', label: 'Full scan', startedAt: 5, args: scanArgs, output: stream({}) }), null)
+  assert.ok(blockedRunNotice({ id: 's', label: 'Full scan', startedAt: 5, args: scanArgs, output: stream({ is_error: true }) }))
+})
+
+test('two runs under one spawn id get two keys', () => {
+  const run = { id: 'cmd-full-scan', label: 'Full scan', args: scanArgs, output: [`${PERMISSION_BLOCKED_PREFIX} Bash: x`] }
+  const key = (startedAt: number) => blockedRunNotice({ ...run, startedAt })!.at(-1)
+  assert.notEqual(key(1), key(2))
+  assert.equal(key(1), key(1))
 })

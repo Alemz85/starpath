@@ -33,9 +33,9 @@ Do NOT proceed with stale dedup data.
 
 **Lookup:**
 
-Compute the listing's entity_id (see `frontend/src/lib/entityId.ts`) and look it up in `data/dedup-index.tsv` (which stores `entity_id` plus the legacy `(company_normalized, role_normalized)` columns for fuzzy fallback). For the full set of states that a hit can land in (DUPE / REPOST / CROSS-PORTAL ALIAS / 6+ months STALE), see `modes/pipeline.md` § Step 2b — the same logic applies to single-listing scouting evaluations.
+The index holds company, role and last date, nothing else. A hit in it is only the cue to compare the `url`, `location` and `date` of the matching rows in `data/score-history.tsv`. The listing is a duplicate only when those rows hold **the same posting** (same URL or posting id) scored less than 6 months ago, or **the same company + role + city** scored less than 30 days ago. Another city, or the same role and city last scored more than 30 days ago under another URL, is evaluated. Steps and how to mark a duplicate: `modes/pipeline.md` § Step 2b.
 
-In short: when an entity_id match hits with `last_seen_date < 6 months`, do not generate a duplicate report. The pipeline mode determines whether to refresh the URL (REPOST), record an alias, or skip silently. **6+ months old hits surface in `## Needs re-evaluation` and require explicit user opt-in** An explicit re-evaluation request (from the user, or in a batch job's notes) bypasses the dedup skip at any age; the re-score then anchors on the previous scores (`modes/_shared.md` § Re-score anchoring). — auto-rescoring would burn tokens on entities the user may no longer care about.
+A duplicate gets no new score and no new report. An explicit re-evaluation request (from the user, or in a batch job's notes) always scores, at any age; the re-score then anchors on the previous scores (`modes/_shared.md` § Re-score anchoring).
 
 ## The Scoring Model
 
@@ -248,6 +248,8 @@ The tables anchor the numbers. Each prose section earns its place by saying some
 ## Multi-city role deduplication
 
 When the pipeline feeds you **multi-city postings of the same role** (same JD copy, different cities — e.g., a fintech posting one Analytics Engineer role separately for two capitals), **generate a single "master" report at the highest-priority city and a one-line city-comparison delta for each additional city.** Do NOT produce two separate full reports.
+
+This is for variants that arrive in the same run. A city that appears later, after the role was scored elsewhere, is a listing of its own (§ Pre-eval Dedup).
 
 **Detection:** same company + same role title + identical responsibilities/requirements section in the JD + different `office` / `location` field. City and Salary Adj for City are normally the only dimensions that vary between the variants.
 

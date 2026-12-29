@@ -20,7 +20,7 @@
 import { readFile, writeFile } from 'fs/promises'
 import { existsSync } from 'fs'
 import { resolve } from 'path'
-import { readTsv, appendTsv, isFresh, todayIso } from './cache-tsv.mjs'
+import { readTsv, appendTsv, isFresh, todayIso, latestRow } from './cache-tsv.mjs'
 
 const PATH    = 'data/tax-cache.tsv'
 export const HEADERS = ['country', 'gross_band_eur', 'effective_rate', 'source', 'last_updated', 'employment_type']
@@ -61,7 +61,7 @@ export async function lookup(country, gross, { maxAgeDays = 90, employmentType =
   const matches = rows.filter(r => r.country === country && Number(r.gross_band_eur) === band
     && (r.employment_type ?? '') === employmentType && isTaxRate(cellRate(r.effective_rate)))
   if (matches.length === 0) return null
-  const latest = matches.sort((a, b) => b.last_updated.localeCompare(a.last_updated))[0]
+  const latest = latestRow(matches)
   if (!isFresh(latest.last_updated, maxAgeDays)) return null
   return {
     country:         latest.country,
@@ -83,10 +83,38 @@ async function upgradeHeader() {
   await writeFile(path, lines.join('\n') + '\n')
 }
 
-/** Append a fresh row. */
+/**
+ * Income tax rises with pay, so a rate below a fresh lower band's, or above a
+ * fresh higher band's, for the same country and type means one of the two is
+ * wrong. Throws, naming the row it clashes with, so the source gets checked.
+ * A rate of 0 (untaxed, or pay quoted net) says nothing about the brackets.
+ */
+function assertRisesWithPay(rows, { country, band, rate, employmentType, maxAgeDays }) {
+  if (rate === 0) return
+  const bands = new Map()
+  for (const r of rows) {
+    if (r.country !== country || (r.employment_type ?? '') !== employmentType || !isTaxRate(cellRate(r.effective_rate))) continue
+    const b = Number(r.gross_band_eur)
+    if (Number.isFinite(b) && b !== band) bands.set(b, [...(bands.get(b) ?? []), r])
+  }
+  for (const [b, list] of bands) {
+    const row = latestRow(list)
+    if (!isFresh(row.last_updated, maxAgeDays)) continue
+    const other = cellRate(row.effective_rate)
+    if (other === 0) continue
+    if (b < band ? rate >= other : rate <= other) continue
+    throw new Error(`tax-cache: ${country} ${employmentType} rate ${rate} at €${band} is ${b < band ? 'below' : 'above'} the cached ${other} at €${b} `
+      + `(${row.source}, ${row.last_updated}); a ${b < band ? 'higher' : 'lower'} gross cannot be taxed ${b < band ? 'less' : 'more'}. `
+      + 'Not saved. Check the source again with a tax calculator for this exact gross; if the cached row is the wrong one, save its corrected rate first. If both sources hold up, run without --write-cache')
+  }
+}
+
+/** Append a fresh row. Refuses a rate that contradicts a neighbouring fresh band (assertRisesWithPay). */
 export async function append({ country, gross, effective_rate, source, employment_type = 'employee' }) {
   if (!EMPLOYMENT_TYPES.includes(employment_type)) throw new Error(`tax-cache: employment_type must be one of ${EMPLOYMENT_TYPES.join(', ')}`)
   if (!isTaxRate(effective_rate)) throw new Error(`tax-cache: effective_rate must be a decimal from 0 up to 1 (got ${effective_rate})`)
+  const { rows } = await readTsv(PATH)
+  assertRisesWithPay(rows, { country, band: roundToBand(gross), rate: effective_rate, employmentType: employment_type, maxAgeDays: 90 })
   await upgradeHeader()
   await appendTsv(PATH, HEADERS, {
     country,

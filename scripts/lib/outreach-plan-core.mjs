@@ -64,8 +64,9 @@ export function companyThreads(collapsedContacts, companyName, todayStr) {
 /**
  * Annotate each referral path (from network-core's pathsForCompany) with its
  * outreach-thread state when the same person already has a logged thread —
- * matched by normalized name. `thread: null` means the path is untouched
- * (no message ever sent), which is exactly what makes it actionable. Pure.
+ * matched by normalized name. A path with no thread and no recent contact in
+ * the roster (`recentContact`, network-core) is untouched, which is exactly
+ * what makes it actionable. Pure.
  */
 export function annotatePaths(paths, threads) {
   const byName = new Map();
@@ -85,6 +86,11 @@ export function annotatePaths(paths, threads) {
         : null,
     };
   });
+}
+
+/** No message logged, and not spoken with lately either. */
+export function isUntouched(path) {
+  return !path.thread && !path.recentContact;
 }
 
 /* ───── the decision: which play to run ──────────────────────────────────────── */
@@ -133,6 +139,7 @@ function targetFromThread(t) {
  *                            and a recruiter thread can coexist) but is flagged
  *                            as a caution so the user coordinates the asks.
  *   4. waiting thread      — everything known is in flight and on track: wait.
+ *                            So does a contact spoken with in the last 30 days.
  *   5. cold-search         — nobody mapped, or everyone mapped is exhausted.
  *
  * Cold threads never become targets again — they surface as cautions ("don't
@@ -165,7 +172,7 @@ export function recommendPlay({ paths = [], threads = [] } = {}) {
 
   // 2. Due nudges, most valuable first (classifyAll already sorted by priority).
   const nudge = threads.find((t) => t.action === 'nudge');
-  const untouched = paths.filter((p) => !p.thread);
+  const untouched = paths.filter(isUntouched);
   if (nudge) {
     if (untouched.length) {
       cautions.push(
@@ -185,8 +192,12 @@ export function recommendPlay({ paths = [], threads = [] } = {}) {
   // 3. Untouched warm paths — the referral asset. Paths arrive ranked warmest
   //    first (network-core folds strength × degree × recency × leverage).
   const waiting = threads.filter((t) => t.action === 'waiting');
+  const inTouch = paths.find((p) => !p.thread && p.recentContact);
   if (untouched.length) {
     const best = untouched[0];
+    if (inTouch) {
+      cautions.push(`You were in touch with ${inTouch.name} here recently (${inTouch.lastContact}) — go through them first, or tell them before you ask someone else.`);
+    }
     if (waiting.length) {
       cautions.push(
         `Active thread with ${waiting[0].contact} is on track (next nudge ${waiting[0].nextNudge ?? 'n/d'}) — ` +
@@ -221,6 +232,17 @@ export function recommendPlay({ paths = [], threads = [] } = {}) {
       target: targetFromThread(t),
       channel: null,
       reason: `Thread with ${t.contact} is on track — next nudge ${t.nextNudge ?? 'n/d'}. Another touch now would pester.`,
+      cautions,
+    };
+  }
+
+  // 4b. In touch outside the outreach log (a call, a coffee): keep it going.
+  if (inTouch) {
+    return {
+      play: 'wait',
+      target: targetFromPath(inTouch),
+      channel: null,
+      reason: `You were in touch with ${inTouch.name} recently (${inTouch.lastContact}). Keep that conversation going; don't open with a first message.`,
       cautions,
     };
   }
@@ -346,7 +368,7 @@ export function assemblePlan({
     },
     counts: {
       paths: annotated.length,
-      untouchedPaths: annotated.filter((p) => !p.thread).length,
+      untouchedPaths: annotated.filter(isUntouched).length,
       threads: threads.length,
       dueNudges: threads.filter((t) => t.action === 'nudge').length,
     },
@@ -386,7 +408,9 @@ export function renderPlan(plan) {
   if (plan.paths.length) {
     L.push(`── Referral paths (${plan.counts.untouchedPaths} untouched of ${plan.paths.length}) ──`);
     for (const p of plan.paths) {
-      const tag = p.thread ? `  [thread: ${THREAD_ICON[p.thread.action] || p.thread.action}]` : '';
+      const tag = p.thread
+        ? `  [thread: ${THREAD_ICON[p.thread.action] || p.thread.action}]`
+        : p.recentContact ? `  [in touch ${p.lastContact}]` : '';
       L.push(`  • [${(p.warmth ?? 0).toFixed(1)}] ${pathLabel(p)}${tag}`);
     }
     L.push('');

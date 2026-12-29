@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   getScoreBand, ALL_BANDS, BAND_DETAILS, nextBandUp,
   filterReportRows, sortReportRows, corpusBands, bandCounts, groupReportRows, reportCity,
-  buildScoreIndex, matchScore,
+  buildScoreIndex, evaluationsOf, latestEntryFor, matchScore,
   fixabilityScore, isNearMiss,
   reportRowFixability, reportEngineLever,
   type ScoreBand, type ReportRowLike, type FixabilityRow,
@@ -276,4 +276,29 @@ test('groupReportRows by city files a report under its listing\'s first city, un
     ['No location', ['A']],
   ])
   assert.equal(reportCity(at('E', '')), null)
+})
+
+// ─── One title in two cities ─────────────────────────────────────────────────
+
+const LYON_POST = makeScoreEntry({ company: 'Nimbus Robotics', role: 'Data Graduate', location: 'Lyon, France', url: 'https://jobs.nimbus.test/1', date: '2031-03-01', match: 8, ease: 7, verdict: 'go' })
+const PORTO_POST = makeBlockedEntry('x', { company: 'Nimbus Robotics', role: 'Data Graduate', location: 'Porto, Portugal', url: 'https://jobs.nimbus.test/2', date: '2031-03-04' })
+
+test('matchScore: the report\'s posting URL picks its own city; a shared name alone picks none', () => {
+  const idx = buildScoreIndex([LYON_POST, PORTO_POST])
+  const r = { company: 'Nimbus Robotics', role: 'Data Graduate' }
+  assert.equal(matchScore(idx, { ...r, url: `${LYON_POST.url}/` }), LYON_POST)
+  assert.equal(matchScore(idx, { ...r, url: PORTO_POST.url }), PORTO_POST)
+  assert.equal(matchScore(idx, r), null)
+  assert.equal(matchScore(buildScoreIndex([LYON_POST]), { ...r, url: 'https://nimbus.test/moved' }), LYON_POST)
+})
+
+test('evaluationsOf / latestEntryFor keep two cities apart', () => {
+  const again = { ...LYON_POST, date: '2031-04-01', match: 8.4 }
+  const history = [LYON_POST, PORTO_POST, again]
+  assert.deepEqual(evaluationsOf(history, LYON_POST).map(e => e.date), ['2031-03-01', '2031-04-01'])
+  assert.deepEqual(evaluationsOf(history, PORTO_POST), [PORTO_POST])
+  const r = { company: 'nimbus robotics', role: 'data graduate' }
+  assert.equal(latestEntryFor(history, { ...r, url: PORTO_POST.url }), PORTO_POST)
+  assert.equal(latestEntryFor(history, r), again)
+  assert.equal(latestEntryFor(history, { company: 'Contoso', role: 'x' }), null)
 })

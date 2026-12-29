@@ -7,6 +7,9 @@
 // assert the exact threshold behaviour. The store calls them with the default
 // (real clock) and owns only the file I/O.
 
+import { postingKey } from './listingUrl'
+import { localToday } from './today'
+
 export type Liveness = 'active' | 'stale' | 'closed'
 
 const DAY_MS = 1000 * 60 * 60 * 24
@@ -24,16 +27,25 @@ export const STALE_WITHIN_DAYS = 90
 // one function so the format can never drift between call sites. (It used to
 // be hand-inlined in ~9 places; a single edit to the format would silently
 // have broken every lookup that didn't get updated in lock-step.)
+// A `|` in a title reads as `/`: the markdown trackers can't hold a pipe and
+// write it that way, the TSVs keep it.
 export function livenessKey(company: string, role: string): string {
-  return `${company.trim().toLowerCase()}|${role.trim().toLowerCase()}`
+  const part = (s: string) => s.trim().toLowerCase().replace(/\|/g, '/')
+  return `${part(company)}|${part(role)}`
 }
 
 // data/discarded.tsv and data/hidden.tsv are parsed by lib/listingMarks.
 
-// Score-history entries don't have URLs but they do have company+role and a
-// `source` (often the URL). scan-history.tsv has the canonical URL → date list.
-// We can't perfectly join them, but we can map company+role → most-recent
-// scan_dates entry and derive liveness from the recency.
+/** A posting's key in the liveness map; '' when the URL is no web address. */
+export function livenessUrlKey(url: string | null | undefined): string {
+  const posting = postingKey(url)
+  return posting && `url|${posting}`
+}
+
+// scan-history.tsv has the posting URL → scan dates; liveness is how recent the
+// last one is. The map holds two keys per row: the posting URL, which readers
+// try first (two cities of one title are two postings), and company|role for
+// listings evaluated under another URL. Read it through `livenessOf`.
 //
 // `now` is injectable for deterministic tests; defaults to the real clock.
 export function deriveLiveness(
@@ -48,6 +60,7 @@ export function deriveLiveness(
   const titleIdx   = header.indexOf('title')
   const datesIdx   = header.indexOf('scan_dates')
   const statusIdx  = header.indexOf('status')
+  const urlIdx     = header.indexOf('url')
   if (companyIdx < 0 || titleIdx < 0 || datesIdx < 0) return {}
 
   const out: Record<string, Liveness> = {}
@@ -73,10 +86,10 @@ export function deriveLiveness(
       daysAgo < ACTIVE_WITHIN_DAYS ? 'active' :
       daysAgo < STALE_WITHIN_DAYS  ? 'stale' : 'closed'
 
-    const key = livenessKey(company, title)
-    // Keep the freshest verdict if the same company+role appears in multiple rows.
-    const cur = out[key]
-    if (!cur || rank(liveness) > rank(cur)) out[key] = liveness
+    // Keep the freshest verdict if the same key appears in multiple rows.
+    for (const key of [livenessKey(company, title), livenessUrlKey(row[urlIdx])]) {
+      if (key && (!out[key] || rank(liveness) > rank(out[key]))) out[key] = liveness
+    }
   }
   return out
 }
@@ -99,7 +112,7 @@ export function countScansThisMonth(raw: string | null, now: Date = new Date()):
   const datesIdx = header.indexOf('scan_dates')
   if (datesIdx === -1) return 0
 
-  const monthPrefix = now.toISOString().slice(0, 7)  // "YYYY-MM"
+  const monthPrefix = localToday(now).slice(0, 7)  // "YYYY-MM"
   const seen = new Set<string>()
   for (let i = 1; i < lines.length; i++) {
     const row = lines[i].split('\t')

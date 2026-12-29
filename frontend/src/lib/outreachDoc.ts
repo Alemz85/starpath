@@ -24,6 +24,7 @@
 // parser and the same cadence math.
 
 import { parseOutreachLog, classifyOutreachLog, type OutreachTouch, type OutreachCadenceEntry } from './outreachLog'
+import { localToday } from './today'
 
 // Canonical column order — keep in lock-step with the schema documented in
 // scripts/outreach-cadence.mjs and the parser in outreachLog.ts.
@@ -183,7 +184,7 @@ export function appendOutreachTouch(raw: string | null, args: LogTouchArgs): str
     .reduce((m, r) => Math.max(m, r.touch), 0)
   const touch = priorTouches + 1
 
-  const date = args.date?.trim() || new Date().toISOString().slice(0, 10)
+  const date = args.date?.trim() || localToday()
   const newRow = joinRow([
     String(num),
     date,

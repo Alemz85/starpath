@@ -36,8 +36,12 @@ import {
   BUCKET_LABELS,
   verdictStars,
 } from './lib/whats-new-core.mjs'
+import { listingDecisions } from './lib/listing-decisions.mjs'
+import { todayLocal } from './lib/status-ledger.mjs'
+import { dataRootFor } from './lib/data-root.mjs'
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+// Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
+const ROOT = dataRootFor(dirname(dirname(fileURLToPath(import.meta.url))))
 const SCAN_FILE = join(ROOT, 'data/scan-history.tsv')
 const SCORE_FILE = join(ROOT, 'data/score-history.tsv')
 
@@ -71,7 +75,15 @@ if (scanRows.length === 0) {
   process.exit(0)
 }
 
-const digest = buildDigest(scanRows, scoreRows, { since, days, includeNoise })
+const data = (name) => read(join(ROOT, 'data', name))
+const digest = buildDigest(scanRows, scoreRows, {
+  since,
+  days,
+  includeNoise,
+  asOf: todayLocal(),
+  pipelineMd: data('pipeline.md'),
+  decide: listingDecisions({ applications: data('applications.md'), discarded: data('discarded.tsv'), history: read(SCORE_FILE) }),
+})
 
 if (asJson) {
   process.stdout.write(JSON.stringify(digest, null, 2) + '\n')

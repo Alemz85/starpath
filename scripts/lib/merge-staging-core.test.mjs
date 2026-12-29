@@ -748,7 +748,7 @@ test('mergeHistory: a new city of a role already on disk is appended; the same c
   const r = mergeHistory([city('https://b.example/lyon', 'Lyon')], [
     city('https://b.example/lyon-2', 'Lyon (Hybrid)'),
     city('https://b.example/porto', 'Porto'),
-  ], '2026-05-01', { columns: HISTORY_COLUMNS });
+  ], '2026-04-10', { columns: HISTORY_COLUMNS });
   assert.equal(r.appended, 1);
   assert.equal(r.droppedDuplicateRole, 1);
   assert.equal(r.rows.at(-1).split('\t')[0], 'https://b.example/porto');
@@ -767,4 +767,37 @@ test('filterPipelineLines: a line whose history row was just appended passes the
 
 test('canonicalizeUrl: a SmartRecruiters posting is one identity on both hosts, so the host switch re-adds nothing', () => {
   assert.equal(canonicalizeUrl('https://careers.smartrecruiters.com/Orchard/744000012345678'), canonicalizeUrl('https://jobs.smartrecruiters.com/Orchard/744000012345678?src=board'));
+});
+
+test('canonicalizeRole: a clause that says which job it is stays in the key', () => {
+  const differ = [
+    ['Graduate Programme - Finance', 'Graduate Programme - Marketing'],
+    ['Commercial Graduate - Italian Market', 'Commercial Graduate - German Market'],
+    ['Pre-Sales Intern', 'Pre-Sales Analyst'],
+    ['E-commerce Intern', 'E-mobility Intern'],
+    ['Business Analyst', 'Business Analyst (Internship)'],
+    ['Business Analyst', 'Business Analyst - Internship'],
+    ['Summer Internship (2031)', 'Summer Internship (2032)'],
+    ['Sales Path - Italy', 'Sales Path - France'],
+  ];
+  for (const [a, b] of differ) assert.notEqual(canonicalizeRole(a), canonicalizeRole(b), `${a} / ${b}`);
+  for (const t of ['Data Analyst - Remote', 'Data Analyst | Dublin', 'Data Analyst - Full-time', 'Data Analyst (JR0099)', 'Data Analyst – Milan, Italy', 'Data Analyst - Lisbon / Madrid (m/f/d)']) {
+    assert.equal(canonicalizeRole(t), 'data analyst', t);
+  }
+});
+
+test('a yearly programme with a new posting id is admitted once last year\'s is gone', () => {
+  const last = city('https://b.example/2031', 'Lyon', { scan_dates: '2031-10-01|2031-11-05', posting_id: '7' });
+  const seen = (today) => seedScanSeen({ historyRows: [last], historyColumns: HISTORY_COLUMNS, today });
+  const next = offer('https://b.example/2032', 'Lyon', { source: 'greenhouse-api', externalId: '8' });
+  assert.equal(classifyScanOffer(next, seen('2031-11-20')).decision, 'duplicate-role');
+  assert.equal(classifyScanOffer(next, seen('2032-02-01')).decision, 'new');
+  assert.equal(classifyScanOffer({ ...next, externalId: '7' }, seen('2032-02-01')).decision, 'duplicate-id');
+});
+
+test('a skipped web-search hit keeps its URL but blocks no live posting of that role', () => {
+  const dead = city('https://b.example/dead', '', { status: 'skipped_expired', portal: 'websearch-l3' });
+  const seen = seedScanSeen({ historyRows: [dead], historyColumns: HISTORY_COLUMNS, today: '2026-04-02' });
+  assert.equal(classifyScanOffer(offer('https://b.example/live', 'Lyon'), seen).decision, 'new');
+  assert.equal(classifyScanOffer(offer('https://b.example/dead', 'Lyon'), seen).decision, 'duplicate-url');
 });

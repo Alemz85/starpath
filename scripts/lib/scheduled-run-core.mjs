@@ -112,12 +112,13 @@ export function countPending(root, read = (p) => readFileSync(p, 'utf8')) {
 }
 
 /**
- * Evaluation outcomes from batch-runner.sh output lines. The runner prints
- * "✅ Completed" whenever the worker exited cleanly, even if it wrote nothing
- * (its priority is then "-"), so a clean exit without a priority or a
- * "blocked" verdict is counted apart as `evalNoResult`.
+ * Evaluation outcomes from batch-runner.sh output lines. A worker can report
+ * completion without a priority or a "blocked" verdict (the runner prints
+ * "priority: -"); that is counted apart as `evalNoResult`. `loginExpired` is
+ * set when the runner stopped because Claude is signed out.
  */
 export function tallyBatchLine(line, tally) {
+  if (line.includes('🔑 Claude login expired')) { tally.loginExpired = true; return }
   if (line.includes('❌ Failed')) { tally.evalFailed++; return }
   if (!line.includes('✅ Completed')) return
   if (/blocked by eligibility/.test(line) || /priority:\s*\d/.test(line)) tally.evalCompleted++
@@ -279,6 +280,16 @@ export async function runScheduled({
     }
     summary.pendingAfter = countPending(root)
     let status = finalStatus(run.stages, summary)
+    // A run whose evaluations all failed did not do its job: it must not hold
+    // the next one off for a week.
+    if (tally.loginExpired) {
+      summary.loginExpired = true
+      status = 'failed'
+      run.error = 'the Claude login expired'
+    } else if (status !== 'failed' && tally.evalFailed > 0 && tally.evalCompleted === 0) {
+      status = 'failed'
+      run.error = `no evaluation finished (${tally.evalFailed} failed)`
+    }
     if (status !== 'failed' && noEval) status = 'partial'
     if (stopped) { status = 'interrupted'; run.error = run.error ?? 'stopped before it finished' }
     run = { ...run, status, finishedAt: iso(now()), summary }

@@ -21,6 +21,8 @@ import { useSpawnsStore } from '@/store/spawns'
 import { useWriteGate } from '@/store/dataRoot'
 import { claudeEvalArgsResolved, refreshCvSummary, scoreOnlyEvalPrompt, sweepBatchWork } from '@/lib/evalSpawn'
 import { ipc } from '@/lib/ipc'
+import { ADD_LISTING_SPAWN_PREFIX, addListingSpawnId } from '@/lib/listingSpawn'
+import { addToInbox, type InboxOutcome } from '@/lib/pipelineInbox'
 import { MatchEase } from '@/components/shared/MatchEase'
 import { blockedReason, isBlocked } from '@/lib/scoreBands'
 import { Button } from '@/components/ui'
@@ -28,8 +30,6 @@ import { formatDay } from '@/lib/utils'
 import { useDialogFocus } from '@/components/ui/use-dialog-focus'
 import { guessCompanyFromUrl, isValidHttpUrl, normalizeUrl } from '@/lib/listingUrl'
 import type { ScoreEntry, PipelineUrl } from '@/types'
-
-const ADD_LISTING_SPAWN_ID = 'add-listing-evaluate'
 
 // Score-only evaluation prompt — lives in lib/evalSpawn.scoreOnlyEvalPrompt.
 // It rides the compact eval bundle (batch/batch-prompt.md via claudeEvalArgs)
@@ -49,6 +49,7 @@ const ADD_LISTING_SPAWN_ID = 'add-listing-evaluate'
 //  valid-queued    URL is valid and already in the inbox but not scored
 //  submitting      Primary or secondary action in progress
 //  inbox-done      "Add to inbox" succeeded — brief confirmation
+//  inbox-known     Nothing was added: the URL is on the inbox list already
 //  inbox-error     "Add to inbox" failed
 //
 type ModalState =
@@ -59,6 +60,7 @@ type ModalState =
   | 'valid-queued'
   | 'submitting'
   | 'inbox-done'
+  | 'inbox-known'
   | 'inbox-error'
 
 // URL/company helpers (`guessCompanyFromUrl`, `isValidHttpUrl`, `normalizeUrl`)
@@ -76,12 +78,18 @@ export function AddListingModal() {
   const startSpawn = useSpawnsStore(s => s.start)
   const clearSpawn = useSpawnsStore(s => s.clear)
   const spawns = useSpawnsStore(s => s.spawns)
-  const evaluateSpawn = spawns[ADD_LISTING_SPAWN_ID]
+  // Finished evaluations of any pasted listing, as one string an effect can watch.
+  const evaluated = Object.values(spawns)
+    .filter(s => s.id.startsWith(ADD_LISTING_SPAWN_PREFIX) && s.status === 'done')
+    .map(s => s.runId)
+    .join('|')
   // Demo mode: both actions write data/pipeline.md (and Evaluate spawns).
   const { canWrite, readOnlyTitle } = useWriteGate()
 
   const [url, setUrl] = useState('')
   const [modalState, setModalState] = useState<ModalState>('idle')
+  // What an 'inbox-known' URL's existing line says: still open, or ticked off.
+  const [knownState, setKnownState] = useState<InboxOutcome>('pending')
   // Which button is working, so only that one shows the spinner.
   const [submitKind, setSubmitKind] = useState<'evaluate' | 'inbox' | null>(null)
   const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null)
@@ -99,8 +107,8 @@ export function AddListingModal() {
   // scouting.md / score-history.tsv row shows up in the Database
   // without a manual reload.
   useEffect(() => {
-    if (evaluateSpawn?.status === 'done') void refresh()
-  }, [evaluateSpawn?.status, refresh])
+    if (evaluated) void refresh()
+  }, [evaluated, refresh])
 
   // Open lifecycle — clear stale state and offer the clipboard. Focus (into
   // the field, back to the opener on close) is DialogFocus's job below.
@@ -148,12 +156,14 @@ export function AddListingModal() {
   const normUrl = valid ? normalizeUrl(trimmedUrl) : null
   const duplicate = normUrl ? scoredByUrl.get(normUrl) ?? null : null
   const alreadyQueued = normUrl && !duplicate ? queuedByUrl.get(normUrl) ?? null : null
+  // This listing's own evaluation, if one is going; other listings' don't matter.
+  const evaluating = valid && spawns[addListingSpawnId(trimmedUrl)]?.status === 'running'
 
   // Derive modal state from current input value + system state.
   // This runs after every url change — intentionally kept pure so it's
   // easy to test and the state machine is the single source of truth.
   useEffect(() => {
-    if (modalState === 'submitting' || modalState === 'inbox-done' || modalState === 'inbox-error') {
+    if (modalState === 'submitting' || modalState === 'inbox-done' || modalState === 'inbox-known' || modalState === 'inbox-error') {
       return // mid-flight or terminal — don't overwrite
     }
     if (!url) {
@@ -205,21 +215,23 @@ export function AddListingModal() {
   // ─── Primary action: evaluate ─────────────────────────────────────────────
   const handleEvaluate = async () => {
     if (!valid || !repoPath || isSubmitting || !canWrite) return
+    // One run per listing: a second listing starts beside the first.
+    const spawnId = addListingSpawnId(trimmedUrl)
+    if (useSpawnsStore.getState().spawns[spawnId]?.status === 'running') return
     setSubmitKind('evaluate')
     setModalState('submitting')
     try {
       await appendToPipeline(trimmedUrl)
-      if (evaluateSpawn) clearSpawn(ADD_LISTING_SPAWN_ID)
+      clearSpawn(spawnId)
       // Refresh the CV-summary artifact the compact bundle reads (mtime-gated,
       // ms-fast; the bundle falls back to user/cv.md if it's missing).
       await refreshCvSummary()
       void sweepBatchWork()
-      startSpawn(
-        ADD_LISTING_SPAWN_ID,
-        `Evaluate ${guessedCompany ?? 'URL'}`,
-        'claude',
-        await claudeEvalArgsResolved(scoreOnlyEvalPrompt(trimmedUrl), 'sonnet'),
-      )
+      // A retry builds these again: today's date, a batch id of its own, and
+      // whether the listing has been scored by then.
+      const buildArgs = () => claudeEvalArgsResolved(
+        scoreOnlyEvalPrompt(trimmedUrl, { reevaluate: isScored(trimmedUrl) }), 'sonnet')
+      startSpawn(spawnId, `Evaluate ${guessedCompany ?? 'URL'}`, 'claude', await buildArgs(), buildArgs)
       // Close immediately — user can watch progress in Activity.
       handleClose()
     } catch (err) {
@@ -234,7 +246,13 @@ export function AddListingModal() {
     setSubmitKind('inbox')
     setModalState('submitting')
     try {
-      await appendToPipeline(trimmedUrl)
+      const outcome = await appendToPipeline(trimmedUrl)
+      if (outcome !== 'added') {
+        setKnownState(outcome)
+        setModalState('inbox-known')
+        void refresh()
+        return
+      }
       setModalState('inbox-done')
       void refresh()
       // Brief success confirmation, then close.
@@ -301,6 +319,8 @@ export function AddListingModal() {
             Added to the inbox
           </span>
         )
+      case 'inbox-known':
+        return <span className="text-text-3" role="status">Nothing added</span>
       case 'inbox-error':
         return (
           <span className="text-danger flex items-center gap-1" role="alert" aria-atomic>
@@ -398,7 +418,11 @@ export function AddListingModal() {
                   autoComplete="off"
                   spellCheck={false}
                   value={url}
-                  onChange={e => setUrl(e.target.value)}
+                  onChange={e => {
+                    setUrl(e.target.value)
+                    // Another URL: the last answer was about the old one.
+                    if (modalState === 'inbox-known' || modalState === 'inbox-error') setModalState('typing')
+                  }}
                   onPaste={e => {
                     // On paste, dismiss the clipboard suggestion (the pasted
                     // value is about to become the input value).
@@ -418,7 +442,7 @@ export function AddListingModal() {
                 {url && !isSubmitting && (
                   <button
                     type="button"
-                    onClick={() => { setUrl(''); inputRef.current?.focus() }}
+                    onClick={() => { setUrl(''); setModalState('idle'); inputRef.current?.focus() }}
                     className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 inline-flex items-center justify-center rounded text-text-4 hover:text-text-2 hover:bg-bg-elevated transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                     aria-label="Clear URL"
                     tabIndex={0}
@@ -499,6 +523,24 @@ export function AddListingModal() {
               </div>
             )}
 
+            {/* Nothing added: the inbox list already has this URL */}
+            {modalState === 'inbox-known' && (
+              <div
+                role="status"
+                className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg border border-accent/25 bg-accent/[0.06] text-label text-text-2"
+              >
+                <Inbox size={13} className="text-accent-text shrink-0 mt-0.5" aria-hidden />
+                <div>
+                  <span className="text-text-1 font-medium">
+                    {knownState === 'done' ? 'Already processed, so not added again.' : 'Already waiting in the inbox.'}
+                  </span>{' '}
+                  <span className="text-text-3">
+                    <span className="font-medium text-text-2">{evaluateLabel}</span> scores it now.
+                  </span>
+                </div>
+              </div>
+            )}
+
             {/* Error state */}
             {modalState === 'inbox-error' && (
               <div
@@ -540,10 +582,12 @@ export function AddListingModal() {
             <Button
               tone="primary"
               onClick={handleEvaluate}
-              disabled={!valid || !canWrite}
+              disabled={!valid || !canWrite || evaluating}
               title={readOnlyTitle ?? (
                 !valid
                   ? 'Paste a valid URL first'
+                  : evaluating
+                  ? 'This listing is being evaluated; follow it in Activity'
                   : 'Score this URL into the Database now (Claude tokens). No prose report — trigger one later from the Database.'
               )}
               loading={isSubmitting && submitKind === 'evaluate'}
@@ -569,54 +613,16 @@ function DialogFocus({ dialogRef, inputRef, onEscape }: {
   return null
 }
 
-// ─── Pipeline append helper ─────────────────────────────────────────────
-// data/pipeline.md is a markdown checklist under a `## Pending` header.
-// We append the new URL as a fresh `- [ ] {url}` line at the end of the
-// Pending section. If the file doesn't exist yet (fresh repo), seed it
-// with the canonical template so the Pending section is in the right
-// shape for downstream parsers.
+/** Has this posting been scored before? Then evaluating it is a re-evaluation. */
+function isScored(url: string): boolean {
+  const key = normalizeUrl(url)
+  return useDataStore.getState().scoreHistory.some(r => !!r.url && normalizeUrl(r.url) === key)
+}
 
-async function appendToPipeline(url: string): Promise<{ added: boolean }> {
+/** Queue the URL in data/pipeline.md (lib/pipelineInbox), unless it is there. */
+async function appendToPipeline(url: string): Promise<InboxOutcome> {
   const path = 'data/pipeline.md'
-  const current = (await ipc.readFile(path)) ?? ''
-  let next: string
-
-  // Dedup against existing checklist lines using the same normalization the
-  // modal uses for its warnings — a URL pasted with a different tracking tag
-  // or a trailing slash must not create a second inbox entry. We match the
-  // first non-space token after a `- [ ]` / `- [x]` checkbox (the URL).
-  if (current.trim()) {
-    const target = normalizeUrl(url)
-    const exists = [...current.matchAll(/-\s*\[[ xX]\]\s*(\S+)/g)]
-      .some(m => normalizeUrl(m[1]) === target)
-    if (exists) return { added: false }
-  }
-
-  if (!current.trim()) {
-    next = [
-      '# Pipeline — Pending Evaluations',
-      '',
-      '<!-- URLs to process. Format: - [ ] {url} | {company} | {title} -->',
-      '',
-      '## Pending',
-      '',
-      `- [ ] ${url}`,
-      '',
-    ].join('\n')
-  } else if (/^##\s+Pending\s*$/m.test(current)) {
-    // Insert right under the `## Pending` heading so the new entry shows
-    // up at the TOP of the section (most-recent-first reads more
-    // naturally for a user-curated paste).
-    next = current.replace(
-      /^(##\s+Pending\s*\n)/m,
-      `$1\n- [ ] ${url}\n`,
-    )
-  } else {
-    // No Pending section yet — append one at the end so the format
-    // catches up to canonical without clobbering whatever the file has.
-    next = current.trimEnd() + `\n\n## Pending\n\n- [ ] ${url}\n`
-  }
-
-  await ipc.writeFile(path, next)
-  return { added: true }
+  const { next, outcome } = addToInbox((await ipc.readFile(path)) ?? '', url)
+  if (outcome === 'added') await ipc.writeFile(path, next)
+  return outcome
 }

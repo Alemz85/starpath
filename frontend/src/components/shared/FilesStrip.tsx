@@ -81,8 +81,8 @@ export function FilesStrip({ company, role, size = 'md', className }: FilesStrip
     let alive = true
     ipc.listDir('output').then(async (raw) => {
       const files = Array.isArray(raw) ? raw : []
-      const cvFile = findCvFile(company, files)
-      const sidecar = findCvSidecar(company, files)
+      const cvFile = findCvFile(company, files, role)
+      const sidecar = findCvSidecar(company, files, role)
       const text = sidecar ? await ipc.readFile(`output/${sidecar}`) : null
       if (!alive) return
       let cvFound = !!cvFile
@@ -101,7 +101,7 @@ export function FilesStrip({ company, role, size = 'md', className }: FilesStrip
       setAts(readinessFromInputs(cvFound, text))
     }).catch(() => { if (alive) { setCvPath(null); setAts(null) } })
     return () => { alive = false }
-  }, [company, legacyCvPath])
+  }, [company, role, legacyCvPath])
 
   const open = (relPath: string) => {
     if (!repoPath) return

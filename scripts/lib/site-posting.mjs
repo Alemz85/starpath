@@ -28,7 +28,7 @@ export function amazonHit(json, id) {
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 
 /** "September 23, 2026" → "2026-09-23" (a local-time Date parse would shift the day). */
-function longDateToIso(s) {
+export function longDateToIso(s) {
   const m = /^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})$/.exec(String(s ?? '').trim());
   const mi = m ? MONTHS.indexOf(m[1].toLowerCase()) : -1;
   return mi < 0 ? s : `${m[3]}-${String(mi + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`;

@@ -9,9 +9,11 @@
 // (`dateCue`) and the posting date Trends buckets by. Keep it free of
 // zustand/ipc/React (Electron main imports its types).
 
+import { isKnownDeadline } from '@/lib/applicationsDoc'
+import { postingKey, trackerRowUrl } from '@/lib/reportMatch'
 import { livenessKey } from '@/lib/scanHistory'
 import { parseDeadline } from '@/lib/utils'
-import type { ApplicationEntry, ScoreEntry } from '@/types'
+import type { ApplicationEntry, ReportFile, ScoreEntry, ScoutingEntry } from '@/types'
 
 /** One listing's dates from scan-history (ISO days, null when absent). */
 export interface ListingDates {
@@ -31,36 +33,49 @@ export interface ListingDatesQuery {
 /** key → dates; listings scan-history doesn't know are absent. */
 export type ListingDatesMap = Record<string, ListingDates>
 
-/** The store's key for a listing: the same company|role key as liveness. */
-export const listingDateKey = (company: string, role: string): string => livenessKey(company, role)
+/** The store's key for a listing: its posting URL, else company|role (the same
+ *  key as liveness). Two cities of one title have their own dates. */
+export const listingDateKey = (company: string, role: string, url?: string | null): string => {
+  const posting = postingKey(url)
+  return posting ? `url|${posting}` : livenessKey(company, role)
+}
 
-/** One query per distinct listing among the applications and the evaluated
- *  listings, carrying the newest known URL (score-history has it; an
- *  application row only links its report). */
+/** One query per posting among the applications and the evaluated listings,
+ *  plus one per company + role (its newest URL) for rows that know no URL. Main
+ *  falls back from URL to company + role, so a title with several postings asks
+ *  by URL alone: a miss must not answer with another city's dates. */
 export function buildListingDateQueries(
-  applications: Pick<ApplicationEntry, 'company' | 'role'>[],
+  applications: (Pick<ApplicationEntry, 'company' | 'role'> & { url?: string })[],
   scoreHistory: Pick<ScoreEntry, 'company' | 'role' | 'url' | 'date'>[],
 ): ListingDatesQuery[] {
-  const byKey = new Map<string, ListingDatesQuery & { urlDate: string }>()
+  const byName = new Map<string, { company: string; role: string; url: string; urlDate: string; urls: Map<string, string> }>()
   const add = (company: string, role: string, url: string, date: string) => {
     if (!company || !role) return
-    const key = listingDateKey(company, role)
-    const seen = byKey.get(key)
-    const goodUrl = /^https?:\/\//i.test(url ?? '') ? url : ''
-    if (!seen) {
-      byKey.set(key, { key, company, role, url: goodUrl || undefined, urlDate: goodUrl ? date : '' })
-      return
-    }
-    if (goodUrl && (date ?? '') >= seen.urlDate) { seen.url = goodUrl; seen.urlDate = date ?? '' }
+    const key = livenessKey(company, role)
+    const t = byName.get(key) ?? { company, role, url: '', urlDate: '', urls: new Map<string, string>() }
+    byName.set(key, t)
+    const posting = postingKey(url)
+    if (!posting) return
+    if (!t.urls.has(posting)) t.urls.set(posting, url)
+    if ((date ?? '') >= t.urlDate) { t.url = url; t.urlDate = date ?? '' }
   }
   for (const r of scoreHistory) add(r.company, r.role, r.url, r.date)
-  for (const a of applications) add(a.company, a.role, '', '')
-  return [...byKey.values()].map(({ urlDate: _u, ...q }) => q)
+  for (const a of applications) add(a.company, a.role, a.url ?? '', '')
+
+  const out: ListingDatesQuery[] = []
+  for (const [key, { company, role, url, urls }] of byName) {
+    out.push({ key, company, role, url: url || undefined })
+    const only = urls.size === 1
+    for (const u of urls.values()) {
+      out.push({ key: listingDateKey(company, role, u), url: u, company: only ? company : '', role: only ? role : '' })
+    }
+  }
+  return out
 }
 
 /** The posting date scan-history has for a listing, or null. */
-export function postedDateOf(map: ListingDatesMap, company: string, role: string): string | null {
-  return map[listingDateKey(company, role)]?.postedDate ?? null
+export function postedDateOf(map: ListingDatesMap, company: string, role: string, url?: string | null): string | null {
+  return map[listingDateKey(company, role, url)]?.postedDate ?? null
 }
 
 // ─── Card date cue ───────────────────────────────────────────────────────────
@@ -153,4 +168,32 @@ export function dateCue(
     title: `${KIND_TITLE[kind]} ${longDate(date)} · ${longSpan(days)}${note}`,
     soon: kind === 'deadline' && days >= 0 && days <= 7,
   }
+}
+
+// ─── The deadline an application starts with ─────────────────────────────────
+
+/**
+ * The deadline on file for a posting, for its new application row: its
+ * scouting row's, else the scan's. Undefined when neither knows one. A
+ * scouting row holds no URL, so with several rows of one title only the ones
+ * scored like this posting (and whose report isn't another posting's) count.
+ */
+export function knownDeadline(
+  listing: { company: string; role: string; url?: string; match: number | null; ease: number | null },
+  scouting: Pick<ScoutingEntry, 'company' | 'role' | 'num' | 'match' | 'ease' | 'deadline' | 'report'>[],
+  reports: Pick<ReportFile, 'path' | 'url'>[],
+  dates: ListingDatesMap,
+): string | undefined {
+  const key = livenessKey(listing.company, listing.role)
+  const url = postingKey(listing.url)
+  let rows = scouting.filter(s => {
+    if (livenessKey(s.company, s.role) !== key) return false
+    const rowUrl = postingKey(trackerRowUrl(s, reports))
+    return !url || !rowUrl || rowUrl === url
+  })
+  if (rows.length > 1) rows = rows.filter(s => s.match === listing.match && s.ease === listing.ease)
+  const newest = [...rows].sort((a, b) => b.num - a.num)[0]
+  if (isKnownDeadline(newest?.deadline)) return newest.deadline.trim()
+  const scan = dates[listingDateKey(listing.company, listing.role, listing.url)]?.deadline
+  return isKnownDeadline(scan) ? scan : undefined
 }

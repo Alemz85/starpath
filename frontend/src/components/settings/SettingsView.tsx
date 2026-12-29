@@ -19,6 +19,11 @@ import { UsageSection } from '@/components/settings/UsageSection'
 import { FeatureToggle } from '@/components/settings/FeatureToggle'
 import { PathText } from '@/components/settings/PathText'
 import { ipc } from '@/lib/ipc'
+import {
+  addCompany, applyListEdit, applyPortalsEdits, readPortalsForm, readYamlList, renderDreamCompany,
+  DREAM_COMPANIES, PREFERRED_CITIES, PRIMARY_ROLES,
+  type CompanyEntry, type PortalsForm,
+} from '@/lib/settingsYaml'
 import { slugValidationHint, formatProfileCounts, profileInitial, describeProfileFailure } from '@/lib/profiles'
 import { FolderOpen, Check, RefreshCw, Sparkles, X, Plus, ChevronRight, Search, Trash2, Star, Eye } from 'lucide-react'
 import { Button, Chip, PageHeader, Segmented, Switch, type SegmentedOption } from '@/components/ui'
@@ -81,103 +86,28 @@ function getSuggestions(selected: string[]): string[] {
 // ─── YAML helpers ─────────────────────────────────────────────────────────────
 
 // Identity / compensation extract+patch helpers live in ProfileEditPanel
-// (mounted below as the Identity sub-tab). The helpers here are role-list
-// and portals-keyword block parsers used by the Roles / Portals sub-tabs.
+// (mounted below as the Identity sub-tab). The list edits behind the Roles and
+// Portals sub-tabs live in lib/settingsYaml. Every save re-reads the file right
+// before it patches: other sections, the scanner and Claude runs write it too.
 
-const extractPrimaryRoles = (yaml: string): string[] => {
-  const block = yaml.match(/primary:\s*([\s\S]*?)(?=\n  \w|\n#|$)/)?.[1] ?? ''
-  return [...block.matchAll(/^\s*-\s*["']?([^"'\n]+)["']?/gm)]
-    .map(m => m[1].trim())
-    .filter(Boolean)
+async function patchFile(path: string, patch: (onDisk: string) => string): Promise<string> {
+  const onDisk = await ipc.readFile(path)
+  // A file we can't read is not an empty one: writing now would wipe it.
+  if (onDisk == null) throw new Error('the file could not be read')
+  const next = patch(onDisk)
+  if (next !== onDisk) await ipc.writeFile(path, next)
+  return next
 }
 
-const extractPortalKeywords = (yaml: string, type: 'positive' | 'negative'): string[] => {
-  const section = yaml.match(/title_filter:\s*([\s\S]*?)(?=\n\S|\n#|$)/)?.[1] ?? ''
-  const block = section.match(new RegExp(`${type}:([\\s\\S]*?)(?=\\n\\s{2}\\w|\\n#|$)`))?.[1] ?? ''
-  return [...block.matchAll(/^\s*-\s*["']?([^"'\n]+)["']?/gm)]
-    .map(m => m[1].trim())
-    .filter(Boolean)
+const saveFailure = (path: string, e: unknown): string =>
+  `Couldn’t save ${path}${e instanceof Error && e.message ? ` (${e.message})` : ''}. Try again.`
+
+function SaveError({ message }: { message: string | null }) {
+  return message ? <p role="alert" className="mt-3 text-label text-danger">{message}</p> : null
 }
+
 
 // ─── Portals-specific YAML helpers ───────────────────────────────────────────
-
-interface CompanyEntry {
-  name: string
-  enabled: boolean
-  notes: string
-  careers_url: string
-  /** Detected scan method — `api` if the entry has an `api:` URL,
-   *  `websearch` when `scan_method: websearch` is present, `unknown`
-   *  otherwise (block has neither, e.g. probe still running). */
-  scan_method: 'api' | 'websearch' | 'unknown'
-}
-
-function parseCompanies(yaml: string): CompanyEntry[] {
-  const section = yaml.split('tracked_companies:')[1] ?? ''
-  return section
-    .split('\n  - name: ')
-    .slice(1)
-    .map(block => {
-      const name = block.split('\n')[0].trim()
-      if (!name) return null
-      const enabled = !block.includes('enabled: false')
-      const notes = block.match(/notes:\s*["']?([^"'\n]+?)["']?\s*$/m)?.[1]?.trim() ?? ''
-      const careers_url = block.match(/careers_url:\s*(\S+)/)?.[1]?.trim() ?? ''
-      const has_api = /\n\s+api:\s*\S/.test(block)
-      const is_ws  = /scan_method:\s*websearch/.test(block)
-      const scan_method: CompanyEntry['scan_method'] =
-        has_api ? 'api' : is_ws ? 'websearch' : 'unknown'
-      return { name, enabled, notes, careers_url, scan_method }
-    })
-    .filter((c): c is CompanyEntry => c !== null && c.name.length > 0)
-}
-
-function setCompanyEnabled(yaml: string, companyName: string, enabled: boolean): string {
-  const lines = yaml.split('\n')
-  let inTarget = false
-  return lines.map(line => {
-    const trimmed = line.trimStart()
-    if (trimmed === `- name: ${companyName}`) inTarget = true
-    else if (inTarget && trimmed.startsWith('- name:')) inTarget = false
-    if (inTarget && /^\s+enabled:/.test(line)) {
-      return line.replace(/enabled:\s*(true|false)/, `enabled: ${enabled}`)
-    }
-    return line
-  }).join('\n')
-}
-
-function removeCompany(yaml: string, companyName: string): string {
-  const lines = yaml.split('\n')
-  let skip = false
-  const result: string[] = []
-  for (const line of lines) {
-    const trimmed = line.trimStart()
-    if (trimmed === `- name: ${companyName}`) { skip = true; continue }
-    if (skip && trimmed.startsWith('- name:')) skip = false
-    if (!skip) result.push(line)
-  }
-  return result.join('\n')
-}
-
-function addCompany(yaml: string, name: string, url: string): string {
-  const domain = url.replace(/^https?:\/\//, '').split('/')[0]
-  const block = [
-    '',
-    `  - name: ${name}`,
-    `    careers_url: ${url}`,
-    `    scan_method: websearch`,
-    `    scan_query: 'site:${domain} {{roles_default}}'`,
-    `    notes: ""`,
-    `    enabled: true`,
-  ].join('\n')
-  // Append before the first non-tracked_companies top-level section after it
-  const idx = yaml.lastIndexOf('\n  - name:')
-  if (idx === -1) return yaml + block
-  // Find end of last company block (next blank line at root or new top-level key)
-  const after = yaml.indexOf('\n\n', idx)
-  if (after === -1) return yaml + block
-  return yaml.slice(0, after) + block + yaml.slice(after)
-}
 
 // Spawn prompt for the "add company" flow. The user adds a name + careers
 // URL through the UI; this prompt instructs Claude to probe the common
@@ -231,21 +161,6 @@ function buildCompanyProbePrompt(name: string, careersUrl: string): string {
     '',
     'Edit the existing placeholder block in user/portals.yml — find the line `- name: ' + name + '` and replace just that block. Do not regenerate the whole file. Do not modify other companies. When done, write a one-line summary of what was found.',
   ].join('\n')
-}
-
-function parseLangBlocklist(yaml: string): string[] {
-  const section = yaml.split('lang_blocklist:')[1]?.split(/\n[a-z_]+:/)[0] ?? ''
-  return [...section.matchAll(/^\s*-\s*["']?([^"'\n#][^"'\n]*)["']?/gm)]
-    .map(m => m[1].trim())
-    .filter(Boolean)
-}
-
-function setLangBlocklist(yaml: string, items: string[]): string {
-  const block = items.map(i => `  - "${i}"`).join('\n')
-  return yaml.replace(
-    /(lang_blocklist:\n)([\s\S]*?)(?=\n[a-z_]+:)/,
-    `$1${block}\n`
-  )
 }
 
 // ─── Root component ───────────────────────────────────────────────────────────
@@ -863,6 +778,7 @@ function RolesTab() {
   const [baselineRoles, setBaselineRoles] = useState<string[]>([])
   const [addInput, setAddInput] = useState('')
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const setConfigDirty = useConfigDirty(s => s.setDirty)
@@ -870,7 +786,7 @@ function RolesTab() {
   useEffect(() => {
     ipc.readFile('user/profile.yml').then(text => {
       if (!text) return
-      const loaded = extractPrimaryRoles(text)
+      const loaded = readYamlList(text, PRIMARY_ROLES)
       setRaw(text)
       setRoles(loaded)
       setBaselineRoles(loaded)
@@ -904,21 +820,19 @@ function RolesTab() {
   const handleSave = async () => {
     if (raw === null) return
     setSaving(true)
-    const block = roles.map(r => `    - "${r}"`).join('\n')
-    let u = raw
-    if (u.match(/\n  primary:\n/)) {
-      u = u.replace(/(  primary:\n)([\s\S]*?)(?=\n  \w|\n#|$)/, `$1${block}\n`)
-    } else if (u.includes('target_roles:')) {
-      u = u.replace('target_roles:', `target_roles:\n  primary:\n${block}`)
-    } else {
-      u += `\ntarget_roles:\n  primary:\n${block}\n`
+    setSaveError(null)
+    try {
+      const u = await patchFile('user/profile.yml', t => applyListEdit(t, PRIMARY_ROLES, baselineRoles, roles))
+      const now = readYamlList(u, PRIMARY_ROLES)
+      setRoles(now)
+      setBaselineRoles(now)   // dirty resets — current state is now the baseline
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2500)
+    } catch (e) {
+      setSaveError(saveFailure('user/profile.yml', e))
+    } finally {
+      setSaving(false)
     }
-    await ipc.writeFile('user/profile.yml', u)
-    setRaw(u)
-    setBaselineRoles(roles)   // dirty resets — current state is now the baseline
-    setSaving(false)
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2500)
   }
 
   if (raw === null) return <LoadingRows />
@@ -1008,6 +922,7 @@ function RolesTab() {
             )
           })}
         </div>
+        <SaveError message={saveError} />
         <SaveBar
           target={<><Code>target_roles.primary</Code> in <Code>user/profile.yml</Code></>}
           dirty={rolesDirty}
@@ -1040,18 +955,20 @@ function DreamCompaniesSection({ rawYaml }: { rawYaml: string | null }) {
   const [input, setInput] = useState('')
   const [saving, setSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<number | null>(null)
-  const [raw, setRaw] = useState(rawYaml ?? '')
+  const [loaded, setLoaded] = useState<string[]>([])
+  const [saveError, setSaveError] = useState<string | null>(null)
   const setConfigDirty = useConfigDirty(s => s.setDirty)
 
   useEffect(() => {
-    setRaw(rawYaml ?? '')
-    setNames(extractDreamCompanies(rawYaml ?? ''))
+    const list = readYamlList(rawYaml ?? '', DREAM_COMPANIES)
+    setLoaded(list)
+    setNames(list)
   }, [rawYaml])
 
   // The "did anything change since last load/save" check — drives both
   // the Save button's enabled state below AND the cross-cutting dirty
   // flag for the Roles tab.
-  const dirty = JSON.stringify(extractDreamCompanies(raw)) !== JSON.stringify(names)
+  const dirty = JSON.stringify(loaded) !== JSON.stringify(names)
   useEffect(() => { setConfigDirty('roles', 'roles-dreams', dirty) }, [dirty, setConfigDirty])
   useEffect(() => () => setConfigDirty('roles', 'roles-dreams', false), [setConfigDirty])
 
@@ -1072,12 +989,19 @@ function DreamCompaniesSection({ rawYaml }: { rawYaml: string | null }) {
 
   const handleSave = async () => {
     setSaving(true)
-    const u = patchDreamCompanies(raw, names)
-    await ipc.writeFile('user/profile.yml', u)
-    setRaw(u)
-    setSaving(false)
-    setSavedAt(Date.now())
-    setTimeout(() => setSavedAt(null), 2500)
+    setSaveError(null)
+    try {
+      const u = await patchFile('user/profile.yml', t => applyListEdit(t, DREAM_COMPANIES, loaded, names, renderDreamCompany))
+      const now = readYamlList(u, DREAM_COMPANIES)
+      setLoaded(now)
+      setNames(now)
+      setSavedAt(Date.now())
+      setTimeout(() => setSavedAt(null), 2500)
+    } catch (e) {
+      setSaveError(saveFailure('user/profile.yml', e))
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -1128,44 +1052,9 @@ function DreamCompaniesSection({ rawYaml }: { rawYaml: string | null }) {
           <StableLabel current={saving ? 'Saving…' : savedAt ? 'Saved' : 'Save'} options={['Save', 'Saving…', 'Saved']} />
         </Button>
       </div>
+      <SaveError message={saveError} />
     </SettingRow>
   )
-}
-
-function extractDreamCompanies(yaml: string): string[] {
-  const m = yaml.match(/dream_companies:\s*\n([\s\S]*?)(?=\n  \w|\n\w|\n#|$)/)
-  if (!m) return []
-  const block = m[1]
-  return [...block.matchAll(/^\s*-\s+name:\s*["']?([^"'\n]+)["']?/gm)]
-    .map(x => x[1].trim())
-    .filter(Boolean)
-}
-
-function patchDreamCompanies(yaml: string, names: string[]): string {
-  // Preserve full per-name metadata when a name stays in the list. The
-  // serialized block is reconstructed from these preserved chunks.
-  const blockRe = /(  dream_companies:\s*\n)([\s\S]*?)(?=\n  \w|\n\w|\n#|$)/
-  const m = yaml.match(blockRe)
-  const existing = m ? m[2] : ''
-  const preserved = new Map<string, string>()
-  for (const chunk of existing.split(/\n  - name:/).slice(1)) {
-    const head = chunk.split('\n')[0].trim().replace(/^["']|["']$/g, '')
-    if (head) preserved.set(head, chunk)
-  }
-  const written = names
-    .map(n => {
-      const had = preserved.get(n)
-      return had
-        ? `  - name:${had}`
-        : `  - name: "${n}"\n    priority: "top"`
-    })
-    .join('\n')
-    + '\n'
-  if (m) return yaml.replace(blockRe, `$1${written}`)
-  if (yaml.includes('target_roles:')) {
-    return yaml.replace('target_roles:', `target_roles:\n  dream_companies:\n${written}`)
-  }
-  return yaml + `\ntarget_roles:\n  dream_companies:\n${written}`
 }
 
 // ─── Target locations section (lives under RolesTab) ─────────────────────────
@@ -1185,15 +1074,17 @@ function TargetLocationsSection({ rawYaml }: { rawYaml: string | null }) {
   const [input, setInput] = useState('')
   const [saving, setSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<number | null>(null)
-  const [raw, setRaw] = useState(rawYaml ?? '')
+  const [loaded, setLoaded] = useState<string[]>([])
+  const [saveError, setSaveError] = useState<string | null>(null)
   const setConfigDirty = useConfigDirty(s => s.setDirty)
 
   useEffect(() => {
-    setRaw(rawYaml ?? '')
-    setCities(extractPreferredCities(rawYaml ?? ''))
+    const list = readYamlList(rawYaml ?? '', PREFERRED_CITIES)
+    setLoaded(list)
+    setCities(list)
   }, [rawYaml])
 
-  const dirty = JSON.stringify(extractPreferredCities(raw)) !== JSON.stringify(cities)
+  const dirty = JSON.stringify(loaded) !== JSON.stringify(cities)
   useEffect(() => { setConfigDirty('roles', 'roles-locations', dirty) }, [dirty, setConfigDirty])
   useEffect(() => () => setConfigDirty('roles', 'roles-locations', false), [setConfigDirty])
 
@@ -1225,12 +1116,19 @@ function TargetLocationsSection({ rawYaml }: { rawYaml: string | null }) {
 
   const handleSave = async () => {
     setSaving(true)
-    const u = patchPreferredCities(raw, cities)
-    await ipc.writeFile('user/profile.yml', u)
-    setRaw(u)
-    setSaving(false)
-    setSavedAt(Date.now())
-    setTimeout(() => setSavedAt(null), 2500)
+    setSaveError(null)
+    try {
+      const u = await patchFile('user/profile.yml', t => applyListEdit(t, PREFERRED_CITIES, loaded, cities))
+      const now = readYamlList(u, PREFERRED_CITIES)
+      setLoaded(now)
+      setCities(now)
+      setSavedAt(Date.now())
+      setTimeout(() => setSavedAt(null), 2500)
+    } catch (e) {
+      setSaveError(saveFailure('user/profile.yml', e))
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -1295,30 +1193,9 @@ function TargetLocationsSection({ rawYaml }: { rawYaml: string | null }) {
           <StableLabel current={saving ? 'Saving…' : savedAt ? 'Saved' : 'Save'} options={['Save', 'Saving…', 'Saved']} />
         </Button>
       </div>
+      <SaveError message={saveError} />
     </SettingRow>
   )
-}
-
-function extractPreferredCities(yaml: string): string[] {
-  // Look for `preferred_cities:` under the `location:` block. The block
-  // is a flat YAML list of strings (`- "Lyon"`).
-  const m = yaml.match(/preferred_cities:\s*\n([\s\S]*?)(?=\n\w|\n#|$)/)
-  if (!m) return []
-  return [...m[1].matchAll(/^\s*-\s+["']?([^"'\n]+)["']?/gm)]
-    .map(x => x[1].trim()).filter(Boolean)
-}
-
-function patchPreferredCities(yaml: string, cities: string[]): string {
-  const blockRe = /(  preferred_cities:\s*\n)([\s\S]*?)(?=\n\w|\n#|$)/
-  const written = cities.map(c => `    - "${c}"`).join('\n') + '\n'
-  if (yaml.match(blockRe)) {
-    return yaml.replace(blockRe, `$1${written}`)
-  }
-  // Insert under the location: block if present, else append.
-  if (yaml.match(/^location:\s*\n/m)) {
-    return yaml.replace(/(^location:\s*\n(?:  [^\n]+\n)+)/m, m0 => `${m0.trimEnd()}\n  preferred_cities:\n${written}`)
-  }
-  return yaml + `\nlocation:\n  preferred_cities:\n${written}`
 }
 
 // ─── Portals tab ──────────────────────────────────────────────────────────────
@@ -1327,13 +1204,11 @@ function patchPreferredCities(yaml: string, cities: string[]): string {
 // Module-private: nothing outside this file renders it.
 
 function PortalsTab() {
-  const [raw, setRaw] = useState<string | null>(null)
   const [positive, setPositive] = useState<string[]>([])
   const [negative, setNegative] = useState<string[]>([])
-  const [baselinePositive, setBaselinePositive] = useState<string[]>([])
-  const [baselineNegative, setBaselineNegative] = useState<string[]>([])
-  const [baselineLang, setBaselineLang] = useState<string[]>([])
-  const [baselineRaw, setBaselineRaw] = useState<string>('')
+  // The form as last read from (or saved to) the file: what edits are measured
+  // against, both for the unsaved flags and for the save's own patch.
+  const [loaded, setLoaded] = useState<PortalsForm | null>(null)
   const [addPos, setAddPos] = useState('')
   const [addNeg, setAddNeg] = useState('')
   const [companies, setCompanies] = useState<CompanyEntry[]>([])
@@ -1344,46 +1219,38 @@ function PortalsTab() {
   const [langKeywords, setLangKeywords] = useState<string[]>([])
   const [addLang, setAddLang] = useState('')
   const [showRaw, setShowRaw] = useState(false)
+  // The raw editor's text, and the file it was opened on.
   const [rawText, setRawText] = useState('')
+  const [rawBase, setRawBase] = useState('')
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const setConfigDirty = useConfigDirty(s => s.setDirty)
   const portalsDirty = useConfigDirty(s => s.portals.size > 0)
 
-  useEffect(() => {
-    ipc.readFile('user/portals.yml').then(text => {
-      if (!text) return
-      setRaw(text)
-      setRawText(text)
-      const pos = extractPortalKeywords(text, 'positive')
-      const neg = extractPortalKeywords(text, 'negative')
-      const lang = parseLangBlocklist(text)
-      setPositive(pos)
-      setNegative(neg)
-      setCompanies(parseCompanies(text))
-      setLangKeywords(lang)
-      setBaselinePositive(pos)
-      setBaselineNegative(neg)
-      setBaselineLang(lang)
-      setBaselineRaw(text)
-    })
+  const showForm = useCallback((text: string) => {
+    const form = readPortalsForm(text)
+    setLoaded(form)
+    setPositive(form.positive)
+    setNegative(form.negative)
+    setLangKeywords(form.lang)
+    setCompanies(form.companies)
   }, [])
 
-  // Track dirty per concept inside the Portals tab. Companies edits
-  // (toggle / remove / add) update `raw` immediately, so we compare raw
-  // against baselineRaw for the company-related dirty flag.
   useEffect(() => {
-    setConfigDirty('portals', 'portals-keywords',
-      JSON.stringify(positive) !== JSON.stringify(baselinePositive)
-        || JSON.stringify(negative) !== JSON.stringify(baselineNegative))
-  }, [positive, negative, baselinePositive, baselineNegative, setConfigDirty])
-  useEffect(() => {
-    setConfigDirty('portals', 'portals-lang',
-      JSON.stringify(langKeywords) !== JSON.stringify(baselineLang))
-  }, [langKeywords, baselineLang, setConfigDirty])
-  useEffect(() => {
-    setConfigDirty('portals', 'portals-raw', (raw ?? '') !== baselineRaw)
-  }, [raw, baselineRaw, setConfigDirty])
+    ipc.readFile('user/portals.yml').then(text => { if (text) showForm(text) })
+  }, [showForm])
+
+  // Track dirty per concept inside the Portals tab.
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const switches = (list: Pick<CompanyEntry, 'name' | 'enabled'>[]) => list.map(c => [c.name, c.enabled])
+  const keywordsDirty = loaded != null && !(same(positive, loaded.positive) && same(negative, loaded.negative))
+  const langDirty = loaded != null && !same(langKeywords, loaded.lang)
+  const restDirty = loaded != null
+    && (!same(switches(companies), switches(loaded.companies)) || (showRaw && rawText !== rawBase))
+  useEffect(() => { setConfigDirty('portals', 'portals-keywords', keywordsDirty) }, [keywordsDirty, setConfigDirty])
+  useEffect(() => { setConfigDirty('portals', 'portals-lang', langDirty) }, [langDirty, setConfigDirty])
+  useEffect(() => { setConfigDirty('portals', 'portals-raw', restDirty) }, [restDirty, setConfigDirty])
   useEffect(() => () => {
     setConfigDirty('portals', 'portals-keywords', false)
     setConfigDirty('portals', 'portals-lang', false)
@@ -1418,14 +1285,11 @@ function PortalsTab() {
   const enabledCount = companies.filter(c => c.enabled).length
 
   const toggleCompany = (name: string) => {
-    const updated = companies.map(c => c.name === name ? { ...c, enabled: !c.enabled } : c)
-    setCompanies(updated)
-    if (raw) setRaw(setCompanyEnabled(raw, name, updated.find(c => c.name === name)!.enabled))
+    setCompanies(prev => prev.map(c => c.name === name ? { ...c, enabled: !c.enabled } : c))
   }
 
   const handleRemoveCompany = (name: string) => {
     setCompanies(prev => prev.filter(c => c.name !== name))
-    if (raw) setRaw(removeCompany(raw, name))
   }
 
   const closeAddCompany = () => { setShowAddCompany(false); setNewCompanyName(''); setNewCompanyUrl('') }
@@ -1434,15 +1298,20 @@ function PortalsTab() {
     const name = newCompanyName.trim()
     const url = newCompanyUrl.trim()
     if (!name || companies.find(c => c.name === name)) return
-    const newEntry: CompanyEntry = { name, enabled: true, notes: '(probing APIs…)', careers_url: url, scan_method: 'unknown' }
-    setCompanies(prev => [...prev, newEntry])
+    setSaveError(null)
     // Append a placeholder entry to portals.yml — the spawn replaces it
     // with the proper config when the probe finishes.
-    if (raw) {
-      const updated = addCompany(raw, name, url)
-      setRaw(updated)
-      await ipc.writeFile('user/portals.yml', updated)
+    try {
+      await patchFile('user/portals.yml', t => addCompany(t, name, url))
+    } catch (e) {
+      setSaveError(saveFailure('user/portals.yml', e))
+      return
     }
+    const newEntry: CompanyEntry = { name, enabled: true, notes: '(probing APIs…)', careers_url: url, scan_method: 'unknown' }
+    setCompanies(prev => [...prev, newEntry])
+    // It is on disk already, so it is no unsaved change: a later save must not
+    // write the placeholder back over what the probe found.
+    setLoaded(prev => prev && { ...prev, companies: [...prev.companies, newEntry] })
     setNewCompanyName('')
     setNewCompanyUrl('')
     setShowAddCompany(false)
@@ -1474,34 +1343,42 @@ function PortalsTab() {
   const removeTag = (setList: React.Dispatch<React.SetStateAction<string[]>>, val: string) =>
     setList(l => l.filter(x => x !== val))
 
-  const handleSave = async () => {
-    if (raw === null) return
-    setSaving(true)
-    let u = showRaw ? rawText : raw
-
-    if (!showRaw) {
-      // Patch keywords
-      const kblock = (items: string[]) => items.length ? items.map(i => `    - "${i}"`).join('\n') + '\n' : ''
-      u = u.replace(/(  positive:\n?)([\s\S]*?)(?=\n  negative:)/, `$1${kblock(positive)}`)
-      u = u.replace(/(  negative:\n?)([\s\S]*?)(?=\n  seniority|\n\n|$)/, `$1${kblock(negative)}`)
-      // Patch lang_blocklist
-      u = setLangBlocklist(u, langKeywords)
+  // Opening the raw editor shows the file as it is now with the form's unsaved
+  // edits in it; text already being edited is kept.
+  const toggleRaw = async () => {
+    if (!showRaw && loaded && rawText === rawBase) {
+      const onDisk = await ipc.readFile('user/portals.yml')
+      if (onDisk == null) { setSaveError(saveFailure('user/portals.yml', new Error('the file could not be read'))); return }
+      setRawBase(onDisk)
+      setRawText(applyPortalsEdits(onDisk, loaded, { positive, negative, lang: langKeywords, companies }))
     }
-
-    await ipc.writeFile('user/portals.yml', u)
-    setRaw(u)
-    setRawText(u)
-    // Reset baselines — current state is now the saved state, dirty clears.
-    setBaselinePositive(positive)
-    setBaselineNegative(negative)
-    setBaselineLang(langKeywords)
-    setBaselineRaw(u)
-    setSaving(false)
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2500)
+    setShowRaw(v => !v)
   }
 
-  if (raw === null) return <LoadingRows />
+  const handleSave = async () => {
+    if (loaded === null) return
+    setSaving(true)
+    setSaveError(null)
+    try {
+      const u = await patchFile('user/portals.yml', onDisk => {
+        if (!showRaw) return applyPortalsEdits(onDisk, loaded, { positive, negative, lang: langKeywords, companies })
+        // Whole-file text can't be merged: never write it over a newer file.
+        if (onDisk !== rawBase) throw new Error('it changed on disk since you opened the raw editor; copy your edits, then leave Settings and come back')
+        return rawText
+      })
+      showForm(u)
+      setRawText(u)
+      setRawBase(u)
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2500)
+    } catch (e) {
+      setSaveError(saveFailure('user/portals.yml', e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loaded === null) return <LoadingRows />
 
   return (
     <div>
@@ -1701,7 +1578,7 @@ function PortalsTab() {
         <Button
           tone="ghost"
           size="xs"
-          onClick={() => setShowRaw(v => !v)}
+          onClick={() => void toggleRaw()}
           aria-expanded={showRaw}
           aria-controls="portals-raw-editor"
           icon={<ChevronRight size={13} className={cn('transition-transform duration-200 ease-quart', showRaw && 'rotate-90')} aria-hidden="true" />}
@@ -1724,6 +1601,7 @@ function PortalsTab() {
       </SettingRow>
 
       <div className="pb-5">
+        <SaveError message={saveError} />
         <SaveBar
           target={<Code>user/portals.yml</Code>}
           dirty={portalsDirty}

@@ -1,42 +1,49 @@
 'use client'
 
 import { useCallback, useRef, useState } from 'react'
-import { useDataStore } from '@/store/data'
-import { livenessKey } from '@/lib/scanHistory'
+import { useDataStore, type PostingRef } from '@/store/data'
+import { applicationOfListing } from '@/lib/reportMatch'
 import { Button, useDialogFocus } from '@/components/ui'
 import { CompanyLogo } from './CompanyLogo'
 
 // Discard is for good, so it asks first (Hide is the reversible one and does
 // not). Same dialog shape as the Applying board's "Remove from Applying?".
-// `useDiscardListing()` gives a view `request(company, role)` plus the dialog
+// `useDiscardListing()` gives a view `request(company, role, posting)` plus the dialog
 // element to mount; Database rows, the row popover and Reports rows share it.
 
-interface Target { company: string; role: string }
+interface Target extends PostingRef { company: string; role: string }
 
 export function useDiscardListing() {
   const [target, setTarget] = useState<Target | null>(null)
-  const request = useCallback((company: string, role: string) => setTarget({ company, role }), [])
+  const [error, setError] = useState<string | null>(null)
+  const request = useCallback((company: string, role: string, posting?: PostingRef) =>
+    { setError(null); setTarget({ company, role, url: posting?.url, date: posting?.date }) }, [])
   const element = target ? (
     <DiscardListingDialog
       target={target}
       onCancel={() => setTarget(null)}
-      onConfirm={() => {
-        const t = target
-        setTarget(null)
-        void useDataStore.getState().discardListing(t.company, t.role)
+      error={error}
+      onConfirm={async () => {
+        // Closes once it worked; a refused write keeps it open with the reason.
+        setError(null)
+        const failure = await useDataStore.getState().discardListing(target.company, target.role, target)
+          .catch((e: unknown) => (e instanceof Error && e.message ? e.message : 'the files could not be written'))
+        if (failure) setError(failure)
+        else setTarget(null)
       }}
     />
   ) : null
   return { request, element }
 }
 
-function DiscardListingDialog({ target, onConfirm, onCancel }: {
+function DiscardListingDialog({ target, error, onConfirm, onCancel }: {
   target: Target
+  error: string | null
   onConfirm: () => void
   onCancel: () => void
 }) {
   // Is it a tracked application still open? Then the dialog says the status moves too.
-  const status = useDataStore(s => s.applications.find(a => livenessKey(a.company, a.role) === livenessKey(target.company, target.role))?.status)
+  const status = useDataStore(s => applicationOfListing(s.applications, s.reports, target)?.status)
   const movesStatus = status != null && status !== 'Rejected' && status !== 'Discarded' && status !== 'SKIP'
 
   // A destructive confirmation focuses Cancel (DESIGN-meta § 7a), so Enter on
@@ -75,6 +82,7 @@ function DiscardListingDialog({ target, onConfirm, onCancel }: {
             {movesStatus && <> Its application ({status}) moves to Discarded.</>}
             {' '}To only tidy it out of view, use Hide instead.
           </p>
+          {error && <p role="alert" className="text-label text-danger mt-3 text-pretty">Not discarded: {error}</p>}
         </div>
         <div className="px-5 py-3 flex items-center justify-end gap-2 border-t border-border-default">
           <Button ref={cancelRef} tone="secondary" size="sm" onClick={onCancel}>Cancel</Button>

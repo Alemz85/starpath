@@ -285,7 +285,7 @@ function subline(rec: SpawnRecord): { text: string; title: string } {
   if (isRunning(rec.status)) return { text: 'starting…', title: 'Waiting for first output' }
   const word =
     rec.status === 'done'   ? 'exited cleanly' :
-    rec.status === 'error'  ? `exited ${rec.exitCode ?? '?'}` :
+    rec.status === 'error'  ? (rec.exitCode != null && rec.exitCode > 0 ? `exited ${rec.exitCode}` : 'failed') :
     'stopped'
   return { text: word, title: word }
 }

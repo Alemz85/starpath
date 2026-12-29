@@ -53,8 +53,8 @@ export function TrendsView() {
   const periodOpts = useMemo(
     () => ({
       postedDate: (e: ScoreEntry) => pickPostedDate({
-        scanPosted: postedDateOf(listingDates, e.company, e.role),
-        reportPosted: reportPosted[listingDateKey(e.company, e.role)],
+        scanPosted: postedDateOf(listingDates, e.company, e.role, e.url),
+        reportPosted: reportPosted[listingDateKey(e.company, e.role, e.url)],
       })?.date,
     }),
     [listingDates, reportPosted],

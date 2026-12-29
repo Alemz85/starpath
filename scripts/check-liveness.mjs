@@ -25,7 +25,7 @@
  * Exit code: 0 if all active, 1 if any expired, uncertain or unreachable.
  */
 
-import { readFile, writeFile, rename } from 'fs/promises';
+import { readFile } from 'fs/promises';
 import { existsSync, readFileSync } from 'fs';
 import { pathToFileURL } from 'url';
 import yaml from 'js-yaml';
@@ -36,6 +36,8 @@ import { loadWorkdaySites } from './lib/workday-sites.mjs';
 import { loadGreenhouseBoards } from './lib/greenhouse-boards.mjs';
 import { applyChecks, readLivenessPolicy } from './lib/liveness-state.mjs';
 import { parseHistoryFile, upgradeColumns } from './lib/scan-history.mjs';
+import { lockPathFor, withLockSync } from './lib/dir-lock.mjs';
+import { writeFileAtomic } from './lib/write-file-atomic.mjs';
 
 const HISTORY_PATH = 'data/scan-history.tsv';
 const PIPELINE_PATH = 'data/pipeline.md';
@@ -107,14 +109,15 @@ async function recordChecks(checks) {
   let profile = null;
   try { if (existsSync(PROFILE_PATH)) profile = yaml.load(readFileSync(PROFILE_PATH, 'utf-8')); } catch { /* defaults */ }
   const policy = readLivenessPolicy(profile);
-  const { columns, rows } = parseHistoryFile(readFileSync(HISTORY_PATH, 'utf-8'));
-  const wide = upgradeColumns(columns);
   const outcomes = checks.map((c) => ({ url: c.url, outcome: toOutcome(c) })).filter((c) => c.outcome);
-  const { rows: next, changes, unmatched } = applyChecks(rows, wide, outcomes, { now: new Date(), policy });
-  const content = wide.join('\t') + '\n' + next.join('\n') + (next.length ? '\n' : '');
-  const tmp = `${HISTORY_PATH}.tmp`;
-  await writeFile(tmp, content, 'utf-8');
-  await rename(tmp, HISTORY_PATH);
+  const { changes, unmatched } = withLockSync(lockPathFor(HISTORY_PATH), () => {
+    const { columns, rows } = parseHistoryFile(readFileSync(HISTORY_PATH, 'utf-8'));
+    const wide = upgradeColumns(columns);
+    const result = applyChecks(rows, wide, outcomes, { now: new Date(), policy });
+    // Through the link: with several profiles data/scan-history.tsv is a file link.
+    writeFileAtomic(HISTORY_PATH, wide.join('\t') + '\n' + result.rows.join('\n') + (result.rows.length ? '\n' : ''));
+    return result;
+  }, { label: 'check-liveness' });
   console.log(`\nscan-history: ${changes.length} row(s) updated` +
     (unmatched.length ? `, ${unmatched.length} URL(s) not in scan-history` : '') +
     ` (unreachable policy: ${policy.attempts} attempts over ≥ ${policy.hours} h).`);

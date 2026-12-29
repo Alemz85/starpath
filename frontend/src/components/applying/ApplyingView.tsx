@@ -20,6 +20,8 @@ import {
   rejectionStageOptions, type RejectionInfo,
 } from '@/lib/applyingBoard'
 import { dateCue, listingDateKey } from '@/lib/listingDates'
+import { trackerRowUrl } from '@/lib/reportMatch'
+import { latestEntryFor } from '@/lib/reportsList'
 import type { AppStatus, ApplicationEntry, ScoreEntry } from '@/types'
 
 // Status hue for the column-header dot. Literal classes so Tailwind's JIT
@@ -35,7 +37,6 @@ const STATUS_FILL: Record<AppStatus, string> = {
   SKIP:      'bg-text-4',
 }
 
-const norm = (s: string) => s.trim().toLowerCase()
 
 /** Today as YYYY-MM-DD (local), the latest date a rejection may carry. */
 function todayIso(): string {
@@ -60,6 +61,7 @@ export function ApplyingView() {
   const scoreHistory = useDataStore(s => s.scoreHistory)
   const statusLog = useDataStore(s => s.statusLog)
   const listingDates = useDataStore(s => s.listingDates)
+  const reports = useDataStore(s => s.reports)
   const loaded = useDataStore(s => s.loaded)
   const setApplicationStatus = useDataStore(s => s.setApplicationStatus)
   const amendStatusEntry = useDataStore(s => s.amendStatusEntry)
@@ -76,6 +78,8 @@ export function ApplyingView() {
   const [rejection, setRejection] = useState<RejectionDraft | null>(null)
   // The application whose report is open in the slide-over, in place.
   const [reportFor, setReportFor] = useState<ApplicationEntry | null>(null)
+  // Why the last move on the board wasn't written.
+  const [moveError, setMoveError] = useState<string | null>(null)
 
   // Each rejected card's date and stage, read once per log change.
   const rejections = useMemo(() => {
@@ -109,21 +113,26 @@ export function ApplyingView() {
   const totalRejected     = grouped.Rejected.length
 
   // The report slide-over needs the listing's evaluation: the latest
-  // score-history row for the company + role, else a blank entry.
+  // score-history row of the posting its report is about, else a blank entry.
   const reportEntry: ScoreEntry | null = useMemo(() => {
     if (!reportFor) return null
-    const c = norm(reportFor.company)
-    const r = norm(reportFor.role)
-    const latest = scoreHistory
-      .filter(e => norm(e.company) === c && norm(e.role) === r)
-      .sort((a, b) => b.date.localeCompare(a.date))[0]
-    return latest ?? orphanScoreEntry({ path: '', company: reportFor.company, role: reportFor.role, tier: '', url: '' })
-  }, [reportFor, scoreHistory])
+    const url = trackerRowUrl(reportFor, reports)
+    return latestEntryFor(scoreHistory, { ...reportFor, url })
+      ?? orphanScoreEntry({ path: '', company: reportFor.company, role: reportFor.role, tier: '', url })
+  }, [reportFor, scoreHistory, reports])
 
   // Every status change from the board goes through here. Rejected opens the
   // date + stage dialog first; an Evaluated card was never sent, so "rejecting"
   // it asks to discard it instead (boardMoveTarget). Anything else is written
   // straight away.
+  const changeStatus = async (app: ApplicationEntry, to: AppStatus) => {
+    setMoveError(null)
+    const failure = await setApplicationStatus(app.company, app.role, to)
+      .then(r => (r && !r.ok ? r.error : null))
+      .catch((e: unknown) => (e instanceof Error && e.message ? e.message : 'the tracker could not be written'))
+    if (failure) setMoveError(`${app.company} — ${app.role} was not moved: ${failure}`)
+  }
+
   const moveTo = (app: ApplicationEntry, requested: AppStatus) => {
     const to = boardMoveTarget(app.status, requested)
     if (to === app.status) return
@@ -135,7 +144,7 @@ export function ApplyingView() {
       setRejection({ app, mode: 'move', from: app.status, date: todayIso(), stage: '' })
       return
     }
-    void setApplicationStatus(app.company, app.role, to)
+    void changeStatus(app, to)
   }
 
   const editRejection = (app: ApplicationEntry) => {
@@ -167,20 +176,21 @@ export function ApplyingView() {
 
   const confirmDiscard = () => {
     if (!pendingDiscard) return
-    void setApplicationStatus(pendingDiscard.app.company, pendingDiscard.app.role, 'Discarded')
+    void changeStatus(pendingDiscard.app, 'Discarded')
     setPendingDiscard(null)
   }
 
   // Restore a closed-out row back onto the board. Evaluated is the board's
   // entry column, so the card reappears in the first lane.
   const handleRestore = (app: ApplicationEntry) =>
-    void setApplicationStatus(app.company, app.role, 'Evaluated')
+    void changeStatus(app, 'Evaluated')
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
       <PageHeader title="Applying" meta={loaded ? `${activeCount} active` : '…'} />
 
       <div className="flex-1 flex flex-col min-h-0 p-5 gap-4 overflow-hidden">
+        {moveError && <p role="alert" className="shrink-0 text-label text-danger">{moveError}</p>}
         {/* Where the applications stand: Sent → Responded → Interviewing →
             Offers, with Rejected set apart. Counts only; nothing to act on. */}
         {/* While loading, the same strip holds a shimmer where each figure
@@ -230,7 +240,7 @@ export function ApplyingView() {
                     <ApplicationCard
                       key={`${app.num}-${app.company}-${app.role}`}
                       app={app}
-                      cue={status === 'Rejected' ? null : dateCue(app, listingDates[listingDateKey(app.company, app.role)])}
+                      cue={status === 'Rejected' ? null : dateCue(app, listingDates[listingDateKey(app.company, app.role, trackerRowUrl(app, reports))])}
                       rejection={rejections.get(app) ?? null}
                       isDragging={isDragging}
                       onDragStart={() => setDragging({ company: app.company, role: app.role, from: status })}

@@ -51,7 +51,7 @@ test('upsert is idempotent when the score is unchanged', () => {
 test('upsert matches (company, role) case-insensitively', () => {
   const next = upsertApplicationRow(DOC, { company: 'acme', role: 'ml eng', match: 9.9, ease: 7.0, tier: 'T1' })
   assert.equal(next.split('\n').filter(isTableDataRow).length, 2)
-  assert.equal(row(next, 'Acme', 'ML Eng')![4], 'M9.9 E7.0')
+  assert.equal(row(next, 'Acme', 'ML Eng')![4], 'M9.9 E7')
 })
 
 test('upsert refreshes the report link only when a path is supplied', () => {
@@ -69,7 +69,7 @@ test('upsert leaves a legacy X.X/10 cell as-is when no Match/Ease is supplied', 
 
 test('upsert replaces a legacy X.X/10 cell with the v2 M/E form once scored', () => {
   const next = upsertApplicationRow(DOC, { company: 'Globex', role: 'Analyst', match: 7.06, ease: 8.44, tier: 'T2' })
-  assert.equal(row(next, 'Globex', 'Analyst')![4], 'M7.1 E8.4')
+  assert.equal(row(next, 'Globex', 'Analyst')![4], 'M7.06 E8.44')
 })
 
 // ─── upsert: append (new listing) ─────────────────────────────────────────────
@@ -181,7 +181,7 @@ test('upsert refresh on a self-healed file updates Report, never Notes', () => {
     reportPath: 'reports/tier-1/Acme - ML Eng.md',
   })
   const acme = parseApplications(next).find(r => r.company === 'Acme')!
-  assert.equal(acme.score, 'M9.0 E7.5')                            // score refreshed
+  assert.equal(acme.score, 'M9 E7.5')                            // score refreshed
   assert.equal(acme.report, '[#1](reports/tier-1/Acme - ML Eng.md)')  // Report moved
   assert.equal(acme.notes, 'emailed Jane')                          // Notes untouched
 })
@@ -246,7 +246,7 @@ test('an empty patch or an unknown listing returns the document unchanged', () =
 
 test('matching a listing is case-insensitive, like every other mutator', () => {
   const next = updateApplicationFields(DOC, 'acme', 'ml eng', { notes: 'lowercased lookup' })
-  assert.equal(row(next, 'Acme', 'ML Eng')![9], 'lowercased lookup')
+  assert.equal(row(next, 'Acme', 'ML Eng')![9], 'emailed Jane; lowercased lookup')
 })
 
 test('patching a legacy 9-column file upgrades it instead of eating the report link', () => {
@@ -297,4 +297,29 @@ test('the parser reads back a patched row', () => {
   assert.equal(parsed.deadline, 'Rolling')
   assert.equal(parsed.notes, 'negotiating')
   assert.equal(parsed.score, '7.1/10')
+})
+
+// ─── Pipes, newlines, deadlines ──────────────────────────────────────────────
+
+const PIPED = { company: 'Nimbus Robotics', role: 'Analyst Intern | Public Sector', match: 7.96, ease: 6.96, tier: 'T2' }
+
+test('a pipe in the title never shifts the row, and a second Apply finds it again', () => {
+  const once = upsertApplicationRow(DOC, PIPED)
+  const cells = splitRow(once.split('\n').find(l => l.includes('Nimbus'))!)
+  assert.equal(cells.length, 10)
+  assert.equal(cells[3], 'Analyst Intern / Public Sector')
+  assert.equal(cells[4], 'M7.96 E6.96')
+  assert.equal(cells[5], 'Evaluated')
+  assert.equal(upsertApplicationRow(once, PIPED), once)
+  const noted = updateApplicationFields(once, PIPED.company, PIPED.role, { notes: 'line one\nline | two' })
+  assert.equal(noted.split('\n').length, once.split('\n').length)
+  assert.equal(splitRow(noted.split('\n').find(l => l.includes('Nimbus'))!)[9], 'line one line / two')
+})
+
+test('the known deadline lands on a new row and fills an empty one, never replacing a date', () => {
+  const cell = (doc: string, company: string) => splitRow(doc.split('\n').find(l => l.includes(`| ${company} |`))!)[7]
+  assert.equal(cell(upsertApplicationRow(DOC, { ...PIPED, deadline: '2031-01-27' }), 'Nimbus Robotics'), '2031-01-27')
+  assert.equal(cell(upsertApplicationRow(DOC, { ...PIPED, deadline: 'n/d' }), 'Nimbus Robotics'), 'n/d')
+  assert.equal(cell(upsertApplicationRow(DOC, { ...PIPED, company: 'Acme', role: 'ML Eng', deadline: '2031-01-27' }), 'Acme'), '2031-01-27')
+  assert.equal(cell(upsertApplicationRow(DOC, { ...PIPED, company: 'Globex', role: 'Analyst', deadline: '2031-01-27' }), 'Globex'), '2026-06-30')
 })

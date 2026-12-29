@@ -428,9 +428,11 @@ export function parseScoreCell(cell: string | null | undefined): ScoreCell | nul
   return null
 }
 
-/** The v2 Score cell written to applications.md (`M8.3 E5.6`). */
+/** The v2 Score cell written to applications.md (`M8.25 E5.6`): two decimals,
+ *  as the scripts write it. One decimal would round a score over a verdict
+ *  line (7.96 → 8.0). */
 export function formatScoreCell(match: number, ease: number): string {
-  return `M${match.toFixed(1)} E${ease.toFixed(1)}`
+  return `M${Number(match.toFixed(2))} E${Number(ease.toFixed(2))}`
 }
 
 /* ───── Tier / verdict normalisation ──────────────────────────────────────── */

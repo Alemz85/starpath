@@ -4,7 +4,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -325,30 +325,124 @@ test('the frontend lists exactly the table kinds', () => {
 })
 
 // ─── Instructions vs permissions ────────────────────────────────────────────
-// A worker whose instructions name a script it may not run gets denied
-// mid-run (a Full scan once lost its whole web-search pass that way). Every
-// `node scripts/*.mjs` a kind's mode files tell it to run must be allowed.
+// A worker whose instructions name a command it may not run gets denied
+// mid-run (a Full scan once lost its whole web-search pass that way; Prep was
+// told to run `outcomes.mjs --chat` with only `--json` allowed). Every command
+// a kind's mode files tell it to run must pass its rules, arguments included.
 const KIND_INSTRUCTIONS = {
   eval: ['batch/batch-prompt.md'],
-  'eval-app': ['batch/batch-prompt.md', 'modes/scouting.md', 'modes/pipeline.md', 'frontend/src/lib/evalSpawn.ts'],
-  report: ['modes/scouting.md', 'frontend/src/lib/reportSpawn.ts'],
-  scan: ['modes/scan.md'],
-  'apply-flow': ['modes/pdf.md', 'modes/apply.md', 'modes/interview-prep.md'],
-  positioning: ['modes/positioning.md'],
+  'eval-app': ['batch/batch-prompt.md', 'modes/_shared.md', 'modes/scouting.md', 'modes/pipeline.md', 'frontend/src/lib/evalSpawn.ts'],
+  report: ['modes/_shared.md', 'modes/scouting.md', 'frontend/src/lib/reportSpawn.ts'],
+  scan: ['modes/_shared.md', 'modes/scan.md'],
+  'apply-flow': ['modes/_shared.md', 'modes/pdf.md', 'modes/apply.md', 'modes/interview-prep.md'],
+  positioning: ['modes/_shared.md', 'modes/positioning.md'],
 }
 
-test("every script a worker's instructions name is one it may run", () => {
-  const here = dirname(fileURLToPath(import.meta.url))
-  const root = join(here, '..', '..')
-  for (const [kind, files] of Object.entries(KIND_INSTRUCTIONS)) {
-    const rules = allowedRules(kind).filter((r) => r.startsWith('Bash('))
-    const named = new Set()
-    for (const f of files) {
-      for (const m of readFileSync(join(root, f), 'utf-8').matchAll(/node (scripts\/[\w/-]+\.mjs)/g)) named.add(`node ${m[1]}`)
+// modes/_shared.md is the evaluation rubric; other kinds read it for the
+// definitions and the writing rules. What it prescribes for an evaluation is
+// not theirs to run, and is listed here so a new command there is a decision.
+const EVALUATION_STEPS = [
+  'node scripts/posting-guard.mjs', 'node scripts/score-listing.mjs', 'node scripts/browser-read.mjs park',
+  'npm run outreach-plan', 'node scripts/outcomes.mjs --json', 'node scripts/messages.mjs post --source eval',
+  'node scripts/promote-to-applications.mjs', 'node scripts/reserve-report-num.mjs', 'node scripts/append-score-rows.mjs',
+  'node scripts/cv-sync-check.mjs', 'node scripts/check-liveness.mjs',
+]
+const NOT_THEIRS = {
+  // The Tools table names the PDF script for the pdf mode.
+  'eval-app': ['node scripts/generate-pdf.mjs'],
+  report: ['node scripts/generate-pdf.mjs'],
+  scan: [...EVALUATION_STEPS, 'node scripts/generate-pdf.mjs'],
+  'apply-flow': EVALUATION_STEPS,
+  positioning: [...EVALUATION_STEPS, 'node scripts/generate-pdf.mjs', 'node scripts/fetch-posting.mjs'],
+}
+
+// Steps a mode file keeps for a session with the user in it: recording that they
+// sent the application (modes/apply.md § Paso 6 says an unattended run never gets there).
+const ATTENDED_ONLY = ['node scripts/set-status.mjs']
+
+const escapeRe = (t) => t.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+
+/** Does one Bash(...) rule match one simple command, as the CLI matches it? */
+function ruleMatches(rule, command) {
+  const body = rule.slice('Bash('.length, -1)
+  if (body.endsWith(':*')) return command === body.slice(0, -2) || command.startsWith(`${body.slice(0, -2)} `)
+  // A lone trailing ` *` also matches the command without arguments.
+  if (body.endsWith(' *') && body.split('*').length === 2 && command === body.slice(0, -2)) return true
+  return new RegExp(`^${body.split('*').map(escapeRe).join('[\\s\\S]*')}$`).test(command)
+}
+
+/** A command is allowed when an allow rule matches it and no deny rule does. */
+function mayRun(kind, command) {
+  const bash = (rules) => rules.filter((r) => r.startsWith('Bash('))
+  if (bash(disallowedRules(kind)).some((r) => ruleMatches(r, command))) return false
+  return bash(allowedRules(kind)).some((r) => ruleMatches(r, command))
+}
+
+const COMMAND = /^(?:node scripts\/|npm run |pdftotext |pdfinfo |private\/CV\/bin\/)/
+
+/**
+ * The full commands a prompt file prescribes: inline code spans and fenced
+ * lines (continuations joined), placeholders filled, pipelines split.
+ */
+function prescribedCommands(text) {
+  const found = new Set()
+  const add = (raw) => {
+    const filled = raw.replace(/\\\|/g, '|').replace(/<[^<>\n]*>|\{\{?[^{}\n]*\}?\}/g, 'X').replace(/\s+#\s.*$/, '')
+    // Separators inside quotes are text, not shell.
+    for (const part of filled.match(/(?:"[^"]*"|'[^']*'|[^|&;"'])+/g) ?? []) {
+      const c = part.trim().replace(/\s+/g, ' ')
+      // `node scripts/x.mjs …` with an ellipsis names the script, not a call.
+      if (COMMAND.test(c) && !c.startsWith('node scripts/X')) found.add(c.replace(/ …$/, ''))
     }
-    const missing = [...named].filter((c) => !rules.some((r) => r.startsWith(`Bash(${c}`)))
-    assert.deepEqual(missing, [], `${kind}: its instructions run ${missing.join(', ')} but its permissions don't allow it`)
   }
+  const joined = text.replace(/\\\n\s*/g, ' ')
+  const prose = joined.replace(/^[ \t]*```[^\n]*\n([\s\S]*?)^[ \t]*```/gm, (_, body) => { body.split('\n').forEach(add); return '' })
+  for (const m of prose.matchAll(/`([^`]+)`/g)) add(m[1])
+  return [...found]
+}
+
+test('the command reader keeps arguments, joins continuations and splits pipelines', () => {
+  assert.deepEqual(prescribedCommands([
+    'Run `node scripts/a.mjs --chat` or `echo \'{"x":1}\' \\| node scripts/b.mjs`, never `cat x`.',
+    '```bash', 'node scripts/c.mjs "{Company}" \\', '  --json   # structured', '```',
+    '`node scripts/d.mjs --category <one|two> --why "a | b"`',
+  ].join('\n')).sort(), [
+    'node scripts/a.mjs --chat', 'node scripts/b.mjs', 'node scripts/c.mjs "X" --json', 'node scripts/d.mjs --category X --why "a | b"',
+  ])
+})
+
+test("every command a worker's instructions name is one it may run, arguments included", () => {
+  for (const [kind, files] of Object.entries(KIND_INSTRUCTIONS)) {
+    const refused = []
+    for (const f of files) {
+      const text = readFileSync(join(ROOT, f), 'utf-8')
+      const commands = f.endsWith('.md')
+        ? prescribedCommands(text)
+        // A prompt built in TypeScript: script names only.
+        : [...text.matchAll(/node (scripts\/[\w/-]+\.mjs(?: park)?)/g)].map((m) => `node ${m[1]}`)
+      for (const c of commands) {
+        if (mayRun(kind, c)) continue
+        if (f === 'modes/_shared.md' && (NOT_THEIRS[kind] ?? []).some((p) => c === p || c.startsWith(`${p} `))) continue
+        if (ATTENDED_ONLY.some((p) => c.startsWith(`${p} `))) continue
+        refused.push(`${f}: ${c}`)
+      }
+    }
+    assert.deepEqual(refused, [], `${kind}: its instructions run commands its permissions refuse`)
+  }
+})
+
+// Chat may do any other mode's work, so every mode file is checked against it.
+// What it refuses on purpose is listed.
+test('chat may run every command any mode file names, except the ones it must not', () => {
+  const never = [/^npm run learn .*apply/]
+  const refused = []
+  for (const f of readdirSync(join(ROOT, 'modes')).filter((n) => n.endsWith('.md'))) {
+    for (const named of prescribedCommands(readFileSync(join(ROOT, 'modes', f), 'utf-8'))) {
+      const c = named.replaceAll('...', 'X') // a placeholder in the docs ("cv-...html"), not a path
+      if (!mayRun('chat', c) && !never.some((re) => re.test(c))) refused.push(`${f}: ${c}`)
+    }
+  }
+  assert.deepEqual(refused, [])
 })
 
 // modes/_shared.md (read by every mode the router delegates, scan included)

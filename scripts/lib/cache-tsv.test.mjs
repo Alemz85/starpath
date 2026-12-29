@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rmSync, writeFileSync } from 'node:fs'
 
-import { readTsv, appendTsv, isFresh, todayIso } from './cache-tsv.mjs'
+import { readTsv, appendTsv, isFresh, todayIso, latestRow } from './cache-tsv.mjs'
 import { roundToBand } from './tax-cache.mjs'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -221,4 +221,10 @@ test('todayIso: returns correct date at exact UTC midnight boundaries', () => {
   assert.equal(todayIso(new Date('2026-06-24T23:59:59.999Z')), '2026-06-24')
   // One millisecond after midnight of June 25: still June 25.
   assert.equal(todayIso(new Date('2026-06-25T00:00:00.001Z')), '2026-06-25')
+})
+
+test('latestRow: the newest date, and the later row of the same date', () => {
+  const row = (last_updated, n) => ({ last_updated, n })
+  assert.equal(latestRow([row('2031-01-02', 1), row('2031-01-02', 2), row('2031-01-01', 3)]).n, 2)
+  assert.equal(latestRow([]), null)
 })

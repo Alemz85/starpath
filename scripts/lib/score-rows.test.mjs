@@ -137,3 +137,9 @@ test('the CLI takes an array of entries in one file: one call for a whole run', 
     assert.equal(spawnSync(process.execPath, [script, '--input', input], { env, encoding: 'utf8' }).status, 1)
   } finally { rmSync(d, { recursive: true, force: true }) }
 })
+
+test('buildRow: a pipe in the company or role is spelled as the trackers spell it; other columns keep theirs', () => {
+  const cells = buildRow(HISTORY_COLUMNS, { ...HISTORY, company: 'Contoso | Labs', role: 'Analyst | Lyon', salary_raw: 'a | b' }, [], 'h').split('\t')
+  const at = (c) => cells[HISTORY_COLUMNS.indexOf(c)]
+  assert.deepEqual([at('company'), at('role'), at('salary_raw')], ['Contoso / Labs', 'Analyst / Lyon', 'a | b'])
+})

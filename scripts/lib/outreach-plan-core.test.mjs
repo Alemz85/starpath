@@ -287,3 +287,15 @@ test('renderPlan flags speculative outreach when not in the pipeline', () => {
   assert.match(text, /speculative outreach/);
   assert.match(text, /COLD SEARCH/);
 });
+
+test('a contact spoken with recently is not an untouched path', () => {
+  const path = { name: 'Clara Hofer', degree: 1, relationship: 'medium', lastContact: '2031-03-08', recentContact: true };
+  const rec = recommendPlay({ paths: annotatePaths([path], []), threads: [] });
+  assert.equal(rec.play, 'wait');
+  assert.match(rec.reason, /2031-03-08/);
+  // Someone else there who is untouched still gets the first message.
+  const other = { name: 'Paul Girard', degree: 1, relationship: 'weak' };
+  const mixed = recommendPlay({ paths: annotatePaths([path, other], []), threads: [] });
+  assert.equal(mixed.play, 'warm-direct');
+  assert.equal(mixed.target.name, 'Paul Girard');
+});

@@ -5,8 +5,8 @@
 ## Purpose
 
 Answers "what's closing soon and what should I act on today?" by reading closing
-dates from both `data/applications.md` (all active statuses) and `data/scouting.md`
-(T1/T2 entries only), parsing every date value, and producing a time-bucketed
+dates from both `data/applications.md` (not sent yet) and `data/scouting.md`
+(T1/T2 entries with nothing decided yet), parsing every date value, and producing a time-bucketed
 urgency view with a clear headline action.
 
 Invoke with: `/career-ops deadlines`
@@ -19,8 +19,10 @@ CLI shortcut: `npm run deadlines` (markdown to stdout) or `node scripts/deadline
 ## Process
 
 1. **Read sources** — both `data/applications.md` and `data/scouting.md` are read in
-   full. Applications are filtered to non-terminal statuses (Evaluated, Applied,
-   Responded, Interview, Offer). Scouting is filtered to T1 and T2 only (`go`, plus `stretch` / `solid` / `thin`) — T3/T4
+   full. Applications are filtered to the ones not sent yet (`Evaluated`): a closing date
+   asks nothing more once the application is out or over. A scouting row whose application
+   was sent, rejected or discarded, or that is marked in `data/discarded.tsv`, is dropped
+   (`scripts/lib/listing-decisions.mjs`). Scouting is filtered to T1 and T2 only (`go`, plus `stretch` / `solid` / `thin`) — T3/T4
    (out-of-reach, poor-fit and not-eligible listings) are not actionable so tracking their deadlines is noise.
 
 2. **Parse each Deadline cell** using the rules from `scripts/lib/deadlines-core.mjs`:
@@ -57,7 +59,7 @@ Print directly to chat (no file written):
 ```
 ## Deadlines — {today}
 
-> **{urgentCount} URGENT entries need decisions in the next week — Company (T1, 3d) and Company (Applied, 6d).**
+> **{urgentCount} URGENT entries need decisions in the next week — Company (T1, 3d) and Company (Evaluated, 6d).**
 
 ### URGENT (closes ≤ 7 days)
 | # | Company | Role | Tier/Status | Deadline | Days left |
@@ -83,12 +85,12 @@ Print directly to chat (no file written):
 |---|---------|------|-------------|----------|-----------|
 
 ### NO DEADLINE DATA
-X T1/T2 scouting entries and Y active applications have Deadline = `n/d`.
+X T1/T2 scouting entries and Y unsent applications have Deadline = `n/d`.
 Run `/career-ops scouting` or check the JD to fill in missing deadlines.
 ```
 
 **Display rules:**
-- `Tier/Status` shows T1/T2 for scouting rows; canonical status (Evaluated/Applied/Interview etc.) for application rows.
+- `Tier/Status` shows T1/T2 for scouting rows; `Evaluated` for application rows.
 - Only show buckets that have at least one entry — skip empty buckets silently.
 - For "Days left": exact integer. "< 1 day" if same day. Negative shown as "Nd ago" in MISSED.
 - Headline: a one-sentence action callout only if URGENT bucket is non-empty. If the nearest deadline is in THIS MONTH, say so lightly. Suppress headline when everything is FURTHER OUT.
@@ -133,7 +135,7 @@ Never leave the deadline column blank. `n/d` is the correct null value.
   persisted document.
 - **T1/T2 scouting only.** T3 and T4 entries are not worth tracking deadlines for —
   they would not be acted on even if the window were closing tomorrow.
-- **All non-terminal applications.** Any active application with a deadline is worth
-  watching regardless of current status.
+- **Unsent applications only.** Once an application is sent, its follow-up belongs to
+  `followup`, not here.
 - **Unknown deadlines are counted, not listed.** The count at the bottom tells the
   user how much coverage is missing; it is not a blocker for running the mode.

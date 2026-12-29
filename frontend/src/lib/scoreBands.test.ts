@@ -259,8 +259,10 @@ test('eligibilityCheckLabel: known labels plus a humanised fallback', () => {
 })
 
 test('parseScoreCell / formatScoreCell round-trip', () => {
-  assert.equal(formatScoreCell(8.25, 5.6), 'M8.3 E5.6')
-  assert.deepEqual(parseScoreCell(formatScoreCell(8.25, 5.6)), { match: 8.3, ease: 5.6 })
+  assert.equal(formatScoreCell(8.25, 5.6), 'M8.25 E5.6')
+  assert.equal(formatScoreCell(8, 7.333333), 'M8 E7.33')
+  // Never rounded over a verdict line: 7.96 / 6.96 is thin, 8.0 / 7.0 is go.
+  assert.deepEqual(parseScoreCell(formatScoreCell(7.96, 6.96)), { match: 7.96, ease: 6.96 })
   assert.deepEqual(parseScoreCell('7.4/10'), { legacy: 7.4 })
   assert.equal(parseScoreCell('—'), null)
 })

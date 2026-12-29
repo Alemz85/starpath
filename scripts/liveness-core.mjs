@@ -103,6 +103,12 @@ export function classifyLiveness({ status = 0, finalUrl = '', bodyText = '', app
     return { result: 'active', reason: 'visible apply control detected' };
   }
 
+  // Refused, rate-limited or broken: what came back is not the posting's page,
+  // so its text (a security check, an error note) says nothing about the job.
+  if (status === 401 || status === 403 || status === 429 || status >= 500) {
+    return { result: 'unreachable', reason: `HTTP ${status}: the site did not serve the page` };
+  }
+
   const listingPage = firstMatch(LISTING_PAGE_PATTERNS, text);
   if (listingPage) {
     return { result: 'expired', reason: `pattern matched: ${listingPage.source}` };

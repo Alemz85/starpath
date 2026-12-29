@@ -1,15 +1,22 @@
 import { create } from 'zustand'
 import { ipc } from '@/lib/ipc'
-import { upsertApplicationRow, updateApplicationStatus } from '@/lib/applicationsDoc'
+import { cellSafe, upsertApplicationRow, updateApplicationStatus } from '@/lib/applicationsDoc'
 import { livenessKey, deriveLiveness, countScansThisMonth } from '@/lib/scanHistory'
-import { addListingMark, parseListingMarks, removeListingMark } from '@/lib/listingMarks'
+import {
+  addListingMark, indexListingMarks, removeListingMark, resolveMarkedListing,
+  type ListingMarks, type MarkedListing,
+} from '@/lib/listingMarks'
+import { applicationOfListing, trackerRowUrl } from '@/lib/reportMatch'
+import { localToday } from '@/lib/today'
+import { coalesce } from '@/lib/coalesce'
 import { normalizeEligibility, normalizeVerdict } from '@/lib/scoreBands'
 import { normalizeTier } from '@/lib/tierLevers'
 import { canWriteNow } from './dataRoot'
 import type { ScoreEntry, ScoutingEntry, ApplicationEntry, PipelineUrl, ReportFile, AppStatus } from '@/types'
 import type { StatusAmendResult, StatusChangeResult, StatusLogEntry } from '@/lib/statusLog'
 import type { AppMetaEntry, AppMetaPatch, AppMetaUpdateResult } from '@/lib/appMeta'
-import { buildListingDateQueries, listingDateKey, type ListingDatesMap } from '@/lib/listingDates'
+import type { ApplicationWriteResult } from '@/lib/trackerWrite'
+import { buildListingDateQueries, knownDeadline, listingDateKey, type ListingDatesMap } from '@/lib/listingDates'
 import { isoDayOf, parseReportPosted } from '@/lib/postedDate'
 
 /** Optional detail for a status change (all recorded in the status log). */
@@ -23,6 +30,9 @@ export interface StatusChangeDetail {
   source?: 'app' | 'chat'
 }
 
+/** Which posting of a title a Hide / Discard is about. A ScoreEntry fits. */
+export type PostingRef = Pick<MarkedListing, 'url' | 'date'>
+
 interface DataState {
   scoreHistory: ScoreEntry[]
   scouting:     ScoutingEntry[]
@@ -31,13 +41,14 @@ interface DataState {
   reports:      ReportFile[]
   scansThisMonth: number   // unique scan-run dates in the current month
   liveness:     Record<string, 'active' | 'stale' | 'closed'>  // company|role key
-  /** Listings the user discarded (company|role keys, `data/discarded.tsv`).
-   *  Gone for good: the Database and Reports drop them. Their score-history
-   *  rows stay on disk so analytics keep counting them. */
-  discarded:    Set<string>
-  /** Listings the user hid (company|role keys, `data/hidden.tsv`): out of the
-   *  default Database and Reports view, back with Show hidden or Unhide. */
-  hidden:       Set<string>
+  /** Listings the user discarded (`data/discarded.tsv`). Gone for good: the
+   *  Database and Reports drop them. Their score-history rows stay on disk so
+   *  analytics keep counting them. Ask with `.covers(entry)`: a mark is about
+   *  a posting, not a title (lib/listingMarks). */
+  discarded:    ListingMarks
+  /** Listings the user hid (`data/hidden.tsv`): out of the default Database
+   *  and Reports view, back with Show hidden or Unhide. */
+  hidden:       ListingMarks
   /** Every status change on record (status-log.tsv beside applications.md),
    *  oldest first. Pair with `historyFor` / `rejectionStage` from
    *  `@/lib/statusLog` to read one application's history. */
@@ -47,24 +58,31 @@ interface DataState {
    *  `metaFor` from `@/lib/appMeta`. */
   appMeta:      AppMetaEntry[]
   /** Deadline / posting date / first-scan date per listing from
-   *  scan-history.tsv, keyed by `listingDateKey(company, role)` (every
+   *  scan-history.tsv, keyed by `listingDateKey(company, role, url)` (every
    *  application and evaluated listing the scans saw). Filled just after the
    *  rest of a load; empty until then. */
   listingDates: ListingDatesMap
   /** Posting date from the report's `**Posted:**` header line, keyed by
-   *  `listingDateKey(company, role)`. Only listings the scans have no posting
+   *  `listingDateKey(company, role, url)`. Only listings the scans have no posting
    *  date for are read (a URL-added listing has no other source), so it is
    *  filled a moment after `listingDates` and may be empty until then. */
   reportPosted: Record<string, string>
   loaded:       boolean
   loading:      boolean
+  /** Why some data could not be read, in plain words; null when all of it
+   *  was. What failed keeps its last good rows (empty on the first load). */
+  loadError:    string | null
+  /** Goes up with every finished load, for views that read files or queries
+   *  of their own and should read them again. */
+  loadCount:    number
 
   load:    () => Promise<void>
   refresh: (opts?: { resync?: boolean }) => Promise<void>
 
-  // Application writeback. promoteToApplication writes data/applications.md
-  // (main takes the tracker lock); status changes go through
-  // `tracker:set-status` in main, which also logs them. The chokidar watcher
+  // Application writeback. Every write is one call to main, which re-reads
+  // data/applications.md under the tracker lock and changes the row there
+  // (`tracker:upsert-application`); status changes go through
+  // `tracker:set-status`, which also logs them. The chokidar watcher
   // resyncs the SQLite cache and refresh() mirrors disk into the renderer.
   promoteToApplication: (args: {
     company: string
@@ -74,7 +92,9 @@ interface DataState {
     ease: number | null
     tier: string
     reportPath?: string
-  }) => Promise<void>
+    /** The posting, so its own deadline goes on the row. */
+    url?: string
+  }) => Promise<ApplicationWriteResult | null>
   /** The app's only status write: validated, locked and logged in main
    *  (scripts/lib/status-ledger.mjs). Resolves to the result (`ok: false`
    *  carries the reason), or null when writes are off (demo). */
@@ -87,15 +107,18 @@ interface DataState {
    *  scripts/lib/app-meta.mjs under the tracker lock; the store then holds
    *  the file's new state. Null when writes are off (demo). */
   updateAppMeta: (app: { num: number; company: string; role: string }, patch: AppMetaPatch) => Promise<AppMetaUpdateResult | null>
-  /** Hide a listing: added to data/hidden.tsv. Nothing else changes. */
-  hideListing: (company: string, role: string) => Promise<void>
-  /** Unhide: the listing's row leaves data/hidden.tsv. */
-  unhideListing: (company: string, role: string) => Promise<void>
+  /** Hide a listing: added to data/hidden.tsv. Nothing else changes. Pass the
+   *  row's `posting` (its URL and evaluation date) so the right one is marked
+   *  when two postings share a title; without it the newest one is meant. */
+  hideListing: (company: string, role: string, posting?: PostingRef) => Promise<void>
+  /** Unhide: the marks covering the listing leave data/hidden.tsv. */
+  unhideListing: (company: string, role: string, posting?: PostingRef) => Promise<void>
   /** Discard a listing for good: added to data/discarded.tsv (and taken out
    *  of hidden.tsv). A tracked application still open is moved to Discarded
    *  through the status ledger, so the move is logged; a rejected one keeps
-   *  its status. Score-history rows stay so analytics remain intact. */
-  discardListing: (company: string, role: string) => Promise<void>
+   *  its status. Score-history rows stay so analytics remain intact.
+   *  Resolves to why it failed (then nothing was discarded), or null. */
+  discardListing: (company: string, role: string, posting?: PostingRef) => Promise<string | null>
 }
 
 export const useDataStore = create<DataState>((set) => ({
@@ -106,65 +129,69 @@ export const useDataStore = create<DataState>((set) => ({
   reports:      [],
   scansThisMonth: 0,
   liveness:     {},
-  discarded:    new Set<string>(),
-  hidden:       new Set<string>(),
+  discarded:    indexListingMarks(null, []),
+  hidden:       indexListingMarks(null, []),
   statusLog:    [],
   appMeta:      [],
   listingDates: {},
   reportPosted: {},
   loaded:       false,
   loading:      false,
+  loadError:    null,
+  loadCount:    0,
 
   load: async () => {
     const state = useDataStore.getState()
     if (state.loaded || state.loading) return
     set({ loading: true })
-    await loadAll()
-    set({ loading: false, loaded: true })
+    try {
+      await reload()
+    } catch (e) {
+      set({ loadError: loadFailure(['your data'], e) })
+    } finally {
+      // Loaded even when a source failed: the views show what there is and the
+      // error says what is missing, instead of an endless "Loading…".
+      set({ loading: false, loaded: true })
+    }
   },
 
-  // Coalesces overlapping calls — rapid clicks of the Settings refresh button
-  // (and chokidar bursts that arrive while we're already mid-refresh) all
-  // return the same in-flight promise. Pass `{ resync: true }` to force a
-  // full DB rebuild from disk; default re-reads what's already in the DB
-  // (the watcher keeps it current).
+  // Overlapping calls share one run (rapid clicks of the Settings refresh
+  // button, chokidar bursts): see lib/coalesce. Pass `{ resync: true }` to
+  // force a full DB rebuild from disk; default re-reads what's already in the
+  // DB (the watcher keeps it current).
   refresh: async (opts) => {
-    if (refreshInFlight) return refreshInFlight
-    refreshInFlight = (async () => {
-      set({ loading: true })
-      try {
-        if (opts?.resync) await ipc.db.resync()
-        await loadAll()
-      } finally {
-        set({ loading: false })
-        refreshInFlight = null
-      }
-    })()
-    return refreshInFlight
+    set({ loading: true })
+    try {
+      if (opts?.resync) await ipc.db.resync()
+      await reload()
+    } catch (e) {
+      set({ loadError: loadFailure(['your data'], e) })
+    } finally {
+      set({ loading: false })
+    }
   },
 
   // The three writers below are no-ops in demo mode (read-only data): the
   // controls are disabled there, this is the backstop — main refuses the
   // write too (demo-read-only).
-  promoteToApplication: async ({ company, role, match, ease, tier, reportPath }) => {
-    if (!canWriteNow()) return
-    const path = 'data/applications.md'
-    const raw = await ipc.readFile(path) ?? ''
-    const next = upsertApplicationRow(raw, {
+  promoteToApplication: async ({ company, role, match, ease, tier, reportPath, url }) => {
+    if (!canWriteNow()) return null
+    const { scouting, reports, listingDates } = useDataStore.getState()
+    const result = await ipc.tracker.upsertApplication({
       company, role, match, ease, tier, reportPath,
+      deadline: knownDeadline({ company, role, url, match, ease }, scouting, reports, listingDates),
     })
-    // Only touch disk when something actually changed (the listing was new,
-    // or its score/report moved). When it's already tracked and unchanged we
-    // still refresh so a stale in-memory store re-syncs — the Apply affordance
-    // then flips to the status dropdown rather than offering a second Apply.
-    if (next !== raw) await ipc.writeFile(path, next)
-    await useDataStore.getState().refresh()
+    if (result && !result.ok) console.error(`[apply] ${company} — ${role}: ${result.error}`)
+    // Refresh even when nothing changed: the listing was tracked already and
+    // this store was behind, so Apply turns into the status dropdown.
+    else await useDataStore.getState().refresh()
+    return result
   },
 
   setApplicationStatus: async (company, role, status, detail) => {
     if (!canWriteNow()) return null
     const result = await ipc.tracker.setStatus({
-      company, role, status,
+      company: cellSafe(company), role: cellSafe(role), status,
       date: detail?.date, stage: detail?.stage, note: detail?.note,
       source: detail?.source ?? 'app',
     })
@@ -177,7 +204,7 @@ export const useDataStore = create<DataState>((set) => ({
   amendStatusEntry: async (company, role, status, detail) => {
     if (!canWriteNow()) return null
     const result = await ipc.tracker.amendStatus({
-      company, role, status, date: detail.date, stage: detail.stage, source: 'app',
+      company: cellSafe(company), role: cellSafe(role), status, date: detail.date, stage: detail.stage, source: 'app',
     })
     if (!result) return null
     if (!result.ok) console.error(`[status] amend ${company} — ${role} (${status}): ${result.error}`)
@@ -195,105 +222,149 @@ export const useDataStore = create<DataState>((set) => ({
     return res
   },
 
-  hideListing: async (company, role) => {
+  hideListing: async (company, role, posting) => {
     if (!canWriteNow()) return
-    const path = 'data/hidden.tsv'
-    const raw = await ipc.readFile(path)
-    const next = addListingMark(raw, company, role, isoToday())
-    if (next !== (raw ?? '')) await ipc.writeFile(path, next)
-    const key = livenessKey(company, role)
-    set(state => ({ hidden: new Set(state.hidden).add(key) }))
+    const history = useDataStore.getState().scoreHistory
+    const listing = resolveMarkedListing({ company, role, url: posting?.url, date: posting?.date }, history)
+    const raw = await ipc.readFile(HIDDEN_PATH)
+    const next = addListingMark(raw, listing, localToday(), history)
+    if (next !== (raw ?? '')) await ipc.writeFile(HIDDEN_PATH, next)
+    marksWritten({ hidden: next })
   },
 
-  unhideListing: async (company, role) => {
+  unhideListing: async (company, role, posting) => {
     if (!canWriteNow()) return
-    const path = 'data/hidden.tsv'
-    const raw = await ipc.readFile(path)
-    const next = removeListingMark(raw, company, role)
-    if (raw != null && next !== raw) await ipc.writeFile(path, next)
-    const key = livenessKey(company, role)
-    set(state => {
-      const hidden = new Set(state.hidden)
-      hidden.delete(key)
-      return { hidden }
-    })
+    const history = useDataStore.getState().scoreHistory
+    const listing = resolveMarkedListing({ company, role, url: posting?.url, date: posting?.date }, history)
+    const raw = await ipc.readFile(HIDDEN_PATH)
+    const next = removeListingMark(raw, listing, history)
+    if (raw != null && next !== raw) await ipc.writeFile(HIDDEN_PATH, next)
+    marksWritten({ hidden: next })
   },
 
-  discardListing: async (company, role) => {
-    if (!canWriteNow()) return
-    const key = livenessKey(company, role)
+  discardListing: async (company, role, posting) => {
+    if (!canWriteNow()) return null
+    const { scoreHistory: history, applications, reports } = useDataStore.getState()
+    const listing = resolveMarkedListing({ company, role, url: posting?.url, date: posting?.date }, history)
 
-    // 1. The discard log, then out of the hidden log (a discarded listing is
-    //    gone, not hidden).
-    const discardPath = 'data/discarded.tsv'
-    const rawDiscarded = await ipc.readFile(discardPath)
-    const nextDiscarded = addListingMark(rawDiscarded, company, role, isoToday())
-    if (nextDiscarded !== (rawDiscarded ?? '')) await ipc.writeFile(discardPath, nextDiscarded)
-    const hiddenPath = 'data/hidden.tsv'
-    const rawHidden = await ipc.readFile(hiddenPath)
-    const nextHidden = removeListingMark(rawHidden, company, role)
-    if (rawHidden != null && nextHidden !== rawHidden) await ipc.writeFile(hiddenPath, nextHidden)
-
-    // 2. A tracked application still open moves to Discarded (logged in the
+    // 1. A tracked application still open moves to Discarded (logged in the
     //    status ledger, like the Applying board's discard). Rejected and
-    //    already-closed rows keep what they say.
-    const app = useDataStore.getState().applications.find(a => livenessKey(a.company, a.role) === key)
+    //    already-closed rows keep what they say, and so does an application
+    //    for another posting of the same title. First, so a refused move
+    //    leaves the listing where it was instead of half discarded.
+    const app = applicationOfListing(applications, reports, listing)
     if (app && !DISCARD_KEEPS.has(app.status)) {
-      await ipc.tracker.setStatus({ company: app.company, role: app.role, status: 'Discarded', note: 'discarded in the app', source: 'app' })
+      const moved = await ipc.tracker.setStatus({ company: app.company, role: app.role, status: 'Discarded', note: 'discarded in the app', source: 'app' })
+      if (moved && !moved.ok) {
+        console.error(`[status] ${app.company} — ${app.role} → Discarded: ${moved.error}`)
+        return moved.error
+      }
     }
 
+    // 2. The discard log, then out of the hidden log (a discarded listing is
+    //    gone, not hidden).
+    const rawDiscarded = await ipc.readFile(DISCARDED_PATH)
+    const nextDiscarded = addListingMark(rawDiscarded, listing, localToday(), history)
+    if (nextDiscarded !== (rawDiscarded ?? '')) await ipc.writeFile(DISCARDED_PATH, nextDiscarded)
+    const rawHidden = await ipc.readFile(HIDDEN_PATH)
+    const nextHidden = removeListingMark(rawHidden, listing, history)
+    if (rawHidden != null && nextHidden !== rawHidden) await ipc.writeFile(HIDDEN_PATH, nextHidden)
+
     // 3. Drop it from view now; the watcher's resync confirms it.
-    set(state => {
-      const hidden = new Set(state.hidden)
-      hidden.delete(key)
-      return { discarded: new Set(state.discarded).add(key), hidden }
-    })
+    marksWritten({ discarded: nextDiscarded, hidden: nextHidden })
     await useDataStore.getState().refresh()
+    return null
   },
 }))
+
+/** The marks files as last read or written here. A load that read them before a
+ *  Hide was written must not bring the listing back: `epoch` tells it so. */
+const marksOnDisk = { hidden: null as string | null, discarded: null as string | null, epoch: 0 }
+
+function marksWritten(next: { hidden?: string | null; discarded?: string | null }) {
+  Object.assign(marksOnDisk, next)
+  marksOnDisk.epoch++
+  useDataStore.setState(state => ({
+    hidden: indexListingMarks(marksOnDisk.hidden, state.scoreHistory),
+    discarded: indexListingMarks(marksOnDisk.discarded, state.scoreHistory),
+  }))
+}
+
+const HIDDEN_PATH = 'data/hidden.tsv'
+const DISCARDED_PATH = 'data/discarded.tsv'
 
 /** Statuses a discard leaves alone (the application already closed). */
 const DISCARD_KEEPS: ReadonlySet<AppStatus> = new Set<AppStatus>(['Rejected', 'Discarded', 'SKIP'])
 
-const isoToday = () => new Date().toISOString().slice(0, 10)
-
-let refreshInFlight: Promise<void> | null = null
-
 // ─── Loading ──────────────────────────────────────────────────────────────────
 
-async function loadAll() {
-  const [apps, scouting, scoreRows, pipelineRows, reportRows, scanHistRaw, discardedRaw, hiddenRaw, statusLog, appMeta] = await Promise.all([
-    ipc.db.applications(),
-    ipc.db.scouting(),
-    ipc.db.scoreHistory(),
-    ipc.db.pipeline(),
-    ipc.db.reports(),
-    ipc.readFile('data/scan-history.tsv'),
-    ipc.readFile('data/discarded.tsv'),
-    ipc.readFile('data/hidden.tsv'),
-    ipc.tracker.statusHistory(),
-    ipc.appMeta.list().catch(() => null),
-  ])
+/** "Couldn’t read X and Y: reason". Electron wraps a handler's error; only the
+ *  message inside is worth showing. */
+function loadFailure(what: string[], e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e)
+  const reason = raw.replace(/^Error invoking remote method '[^']+':\s*(?:\w*Error:\s*)?/, '').trim()
+  return `Couldn’t read ${what.join(', ')}${reason ? `: ${reason}` : ''}`
+}
 
-  const applications = (apps ?? []).map(toApplicationEntry)
-  const scoreHistory = (scoreRows ?? []).map(toScoreEntry)
+async function loadAll() {
+  const failed: string[] = []
+  let firstError: unknown = null
+  // One unreadable source must not take the others down: it keeps its last
+  // good rows (undefined here) and is named in `loadError`.
+  const read = <T>(what: string, p: Promise<T>): Promise<T | undefined> => p.catch((e: unknown) => {
+    console.error(`[data] ${what}:`, e)
+    failed.push(what)
+    firstError ??= e
+    return undefined
+  })
+  const epoch = marksOnDisk.epoch
+  const [apps, scouting, scoreRows, pipelineRows, reportRows, scanHistRaw, discardedRaw, hiddenRaw, statusLog, appMeta] = await Promise.all([
+    read('applications', ipc.db.applications()),
+    read('scouting', ipc.db.scouting()),
+    read('evaluations', ipc.db.scoreHistory()),
+    read('the inbox', ipc.db.pipeline()),
+    read('reports', ipc.db.reports()),
+    read('scan history', ipc.readFile('data/scan-history.tsv')),
+    read('discarded listings', ipc.readFile(DISCARDED_PATH)),
+    read('hidden listings', ipc.readFile(HIDDEN_PATH)),
+    read('the status log', ipc.tracker.statusHistory()),
+    read('referrals and notes', ipc.appMeta.read()),
+  ])
+  if (appMeta?.error) {
+    failed.push('referrals and notes')
+    firstError ??= new Error(appMeta.error)
+  }
+
+  const before = useDataStore.getState()
+  const applications = apps === undefined ? before.applications : (apps ?? []).map(toApplicationEntry)
+  const scoreHistory = scoreRows === undefined ? before.scoreHistory : (scoreRows ?? []).map(toScoreEntry)
+  const reports = reportRows === undefined ? before.reports : (reportRows ?? []).map(toReportFile)
+  if (epoch === marksOnDisk.epoch) {
+    if (hiddenRaw !== undefined) marksOnDisk.hidden = hiddenRaw
+    if (discardedRaw !== undefined) marksOnDisk.discarded = discardedRaw
+  }
   useDataStore.setState({
     applications,
-    scouting:     (scouting     ?? []).map(toScoutingEntry),
     scoreHistory,
-    pipeline:     (pipelineRows ?? []).map(toPipelineUrl),
-    reports:      (reportRows   ?? []).map(toReportFile),
-    scansThisMonth: countScansThisMonth(scanHistRaw),
-    liveness:     deriveLiveness(scanHistRaw),
-    discarded:    parseListingMarks(discardedRaw),
-    hidden:       parseListingMarks(hiddenRaw),
-    statusLog:    statusLog ?? [],
-    appMeta:      appMeta ?? [],
+    reports,
+    ...(scouting !== undefined && { scouting: (scouting ?? []).map(toScoutingEntry) }),
+    ...(pipelineRows !== undefined && { pipeline: (pipelineRows ?? []).map(toPipelineUrl) }),
+    ...(scanHistRaw !== undefined && {
+      scansThisMonth: countScansThisMonth(scanHistRaw),
+      liveness: deriveLiveness(scanHistRaw),
+    }),
+    discarded:    indexListingMarks(marksOnDisk.discarded, scoreHistory),
+    hidden:       indexListingMarks(marksOnDisk.hidden, scoreHistory),
+    ...(statusLog !== undefined && { statusLog: statusLog ?? [] }),
+    // A broken file yields no entries: the last good ones stay on screen.
+    ...(appMeta !== undefined && !(appMeta?.error && appMeta.entries.length === 0) && { appMeta: appMeta?.entries ?? [] }),
+    loadError:    failed.length > 0 ? loadFailure(failed, firstError) : null,
+    loadCount:    before.loadCount + 1,
   })
 
   // Dates second: main joins every listing to scan-history in one pass, and
   // nothing above waits on it.
-  const listingDates = await ipc.listings.dates(buildListingDateQueries(applications, scoreHistory)).catch(() => null)
+  const listingDates = await ipc.listings.dates(buildListingDateQueries(applications.map(a => ({ ...a, url: trackerRowUrl(a, reports) })), scoreHistory)).catch(() => null)
   useDataStore.setState({ listingDates: listingDates ?? {} })
 
   // Report posting dates third, off the load's critical path: only for the
@@ -301,13 +372,16 @@ async function loadAll() {
   void loadReportPosted(useDataStore.getState().reports, listingDates ?? {})
 }
 
+/** Every load goes through here, so two never overlap. */
+const reload = coalesce(loadAll)
+
 // path@mtime → the report's `**Posted:**` day (null = read, none there), so a
 // reload re-reads only reports that changed.
 const reportPostedCache = new Map<string, string | null>()
 const REPORT_READ_CONCURRENCY = 6
 
 async function loadReportPosted(reports: ReportFile[], dates: ListingDatesMap) {
-  const todo = reports.filter(r => !isoDayOf(dates[listingDateKey(r.company, r.role)]?.postedDate))
+  const todo = reports.filter(r => !isoDayOf(dates[listingDateKey(r.company, r.role, r.url)]?.postedDate))
   const out: Record<string, string> = {}
   let next = 0
   const worker = async () => {
@@ -319,7 +393,7 @@ async function loadReportPosted(reports: ReportFile[], dates: ListingDatesMap) {
         try { day = parseReportPosted(await ipc.readFile(r.path)) } catch { day = null }
         reportPostedCache.set(ck, day)
       }
-      const key = listingDateKey(r.company, r.role)
+      const key = listingDateKey(r.company, r.role, r.url)
       if (day && !out[key]) out[key] = day
     }
   }
@@ -346,7 +420,7 @@ if (typeof window !== 'undefined') {
   // in production but not in plain-browser dev contexts).
   const subscribe = () => {
     if (!window.electron?.onDbChanged) return false
-    ipc.db.onChanged(() => { void loadAll() })
+    ipc.db.onChanged(() => { void reload().catch(e => console.error('[data] reload failed:', e)) })
     return true
   }
   if (!subscribe()) {

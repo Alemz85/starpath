@@ -50,12 +50,12 @@
    **7e. Skills section** — extrae todos los skills técnicos y de idioma del candidato desde `user/cv.md`. No los inventes, no los amplifiques.
 
 8. Construye el HTML completo desde `templates/cv-template.html` + el contenido de 7a–7e.
-9. Lee `name` de `user/profile.yml` → normaliza a kebab-case lowercase → `{candidate}`. Escribe el HTML a `/tmp/cv-{candidate}-{company}.html`.
+9. Lee `name` de `user/profile.yml` → normaliza a kebab-case lowercase → `{candidate}`. `{role-slug}` = el rol en kebab-case (dos roles de una empresa el mismo día no se pisan). Escribe el HTML a `/tmp/cv-{candidate}-{company}-{role-slug}.html`.
 
 10. **Mide la cobertura ATS y cierra gaps (loop hasta convergencia):**
 
     ```bash
-    node scripts/ats-coverage.mjs --jd /tmp/jd-{company}.txt --cv /tmp/cv-{candidate}-{company}.html --json
+    node scripts/ats-coverage.mjs --jd /tmp/jd-{company}.txt --cv /tmp/cv-{candidate}-{company}-{role-slug}.html --json
     ```
 
     **Proceso de gap-closing estructurado:**
@@ -76,13 +76,13 @@
     - `coveragePct ≥ 55` con todos los restantes marcados "genuinamente ajenos" → aceptable; procede.
     - `coveragePct < 55` con múltiples keywords core sin cubrir → señal de fit bajo; repórtalo en el output final.
 
-11. Ejecuta: `node scripts/generate-pdf.mjs /tmp/cv-{candidate}-{company}.html output/cv-{candidate}-{company}-{YYYY-MM-DD}.pdf --format={letter|a4}`
+11. Ejecuta: `node scripts/generate-pdf.mjs /tmp/cv-{candidate}-{company}-{role-slug}.html output/cv-{candidate}-{company}-{role-slug}-{YYYY-MM-DD}.pdf --format={letter|a4}`
 
 12. **Persiste la cobertura medida en un sidecar** — escribe el JSON de la última medición del paso 10 a un fichero `.ats.json` con el MISMO stem que el PDF (extensión cambiada), junto al CV en `output/`:
 
     ```bash
-    node scripts/ats-coverage.mjs --jd /tmp/jd-{company}.txt --cv /tmp/cv-{candidate}-{company}.html --json \
-      > output/cv-{candidate}-{company}-{YYYY-MM-DD}.ats.json
+    node scripts/ats-coverage.mjs --jd /tmp/jd-{company}.txt --cv /tmp/cv-{candidate}-{company}-{role-slug}.html --json \
+      > output/cv-{candidate}-{company}-{role-slug}-{YYYY-MM-DD}.ats.json
     ```
 
     Esto deja la cobertura ATS que *ya mediste* en disco, junto al CV — el JD temporal se borra y la medición se perdería si no. `apply-kit` (`scripts/apply-kit.mjs`) lee ese sidecar para decidir si el CV está "tailored" de verdad o solo "existe": sin sidecar, un CV cuenta como ATS-no-verificado (readiness "stale" → re-tailor), no como listo. El JSON debe contener al menos `coveragePct` (0–100) — es lo que el sidecar parsea; los demás campos del `--json` (missing/covered/keywords) son opcionales y útiles para una re-pasada. El nombre del sidecar lo deriva `atsSidecarName()` en `scripts/lib/apply-kit-core.mjs` cambiando la extensión final del CV por `.ats.json`, así que el PDF y su gemelo HTML comparten un único sidecar.
@@ -265,12 +265,12 @@ e. `commit-editing-transaction` to save (ONLY after user approval)
 a. `export-design` the duplicate as PDF (format: a4 or letter based on JD location)
 b. **IMMEDIATELY** download the PDF using Bash:
    ```bash
-   curl -sL -o "output/cv-{candidate}-{company}-canva-{YYYY-MM-DD}.pdf" "{download_url}"
+   curl -sL -o "output/cv-{candidate}-{company}-{role-slug}-canva-{YYYY-MM-DD}.pdf" "{download_url}"
    ```
    The export URL is a pre-signed S3 link that expires in ~2 hours. Download it right away.
 c. Verify the download:
    ```bash
-   file output/cv-{candidate}-{company}-canva-{YYYY-MM-DD}.pdf
+   file output/cv-{candidate}-{company}-{role-slug}-canva-{YYYY-MM-DD}.pdf
    ```
    Must show "PDF document". If it shows XML or HTML, the URL expired — re-export and retry.
 d. Report: PDF path, file size, Canva design URL (for manual tweaking)

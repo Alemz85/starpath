@@ -178,7 +178,9 @@ export function isBrowserReadReason(error) {
  *   'closed'    it failed because the posting is closed: skipped, not retried
  *   'parked'    it parked a posting only a browser can read: skipped until its JD is saved
  *   'duplicate' it skipped the listing as already evaluated
- *   'completed' anything else (including a log with no summary: see evalNoResult)
+ *   'completed' the final summary says completed
+ * No status at all ("I will continue with scoring…", an empty log) is 'failed':
+ * nothing says the listing was evaluated, so it must be tried again.
  */
 export function reportedOutcome(reported) {
   if (reported?.status === 'failed') {
@@ -186,7 +188,24 @@ export function reportedOutcome(reported) {
     return isBrowserReadReason(reported.error) ? 'parked' : 'failed'
   }
   if (reported?.status === 'skipped_duplicate') return 'duplicate'
-  return 'completed'
+  return reported?.status === 'completed' ? 'completed' : 'failed'
+}
+
+const NO_RESULT = 'no result: the worker ended without its final summary'
+
+// What the CLI prints when its login is dead. Specific phrases only: a bare
+// "401" also occurs in job text ("401(k)").
+const AUTH_FAILURE_RE =
+  /failed to authenticate|authentication_(?:error|failed)|oauth token has expired|invalid (?:bearer token|x-api-key|api key)|please run \/login|claude auth login|401 unauthorized/i
+
+/**
+ * Did the worker die because Claude is not signed in? Then no listing can be
+ * evaluated: the runner stops the batch and spends no retry. Read only from a
+ * run that failed: an errored result event, or a log without one.
+ */
+export function isAuthFailure(content, resultEvent = null) {
+  if (resultEvent) return resultEvent.is_error === true && AUTH_FAILURE_RE.test(String(resultEvent.result ?? ''))
+  return AUTH_FAILURE_RE.test(String(content ?? ''))
 }
 
 /**
@@ -196,7 +215,7 @@ export function reportedOutcome(reported) {
  * @param {string} content raw log content
  * @returns {{
  *   status: 'completed'|'failed'|'unknown',
- *   reported: string|null, reportedError: string|null, outcome: 'completed'|'failed'|'closed'|'parked'|'duplicate',
+ *   reported: string|null, reportedError: string|null, outcome: 'completed'|'failed'|'closed'|'parked'|'duplicate'|'auth',
  *   score: number|null, verdict: string|null, blocked: boolean,
  *   inputTokens: number|null, cacheCreationTokens: number|null,
  *   cacheReadTokens: number|null, outputTokens: number|null,
@@ -212,11 +231,20 @@ export function parseWorkerLog(content) {
   // A refused tool call fails the worker (worker-capabilities.mjs).
   const denied = deniedTools(ev)
   const reported = extractReported(content, ev)
-  const outcome = reportedOutcome(reported)
+  let outcome = reportedOutcome(reported)
+  let reportedError = reported.error
+  if (reported.status === null) reportedError = NO_RESULT
+  if (isAuthFailure(content, ev)) {
+    outcome = 'auth'
+    reportedError = 'the Claude login expired'
+  } else if (ev?.is_error && outcome === 'completed') {
+    outcome = 'failed'
+    reportedError = 'the run ended with an error'
+  }
   return {
-    status: ev ? (ev.is_error || denied.length > 0 || outcome === 'failed' || outcome === 'closed' || outcome === 'parked' ? 'failed' : 'completed') : 'unknown',
+    status: ev ? (outcome === 'completed' || outcome === 'duplicate' ? (ev.is_error || denied.length > 0 ? 'failed' : 'completed') : 'failed') : 'unknown',
     reported: reported.status,
-    reportedError: reported.error,
+    reportedError,
     outcome,
     score: extractScore(content, ev),
     verdict,

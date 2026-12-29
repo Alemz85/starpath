@@ -85,7 +85,7 @@ test('pause: a company with a passing posting in the window is not quiet', () =>
   assert.deepEqual(actions(out, 'pause'), [])
 })
 
-test('pause: dream, lower-tier-dream and brand-affinity companies are never suggested', () => {
+test('pause: dream, lower-tier-dream and brand-affinity companies are never suggested, but a dead board of theirs is flagged first', () => {
   const days = scans(30)
   const out = review({
     tracked: [tracked('Northwind Dream'), tracked('Tailspin Affinity'), tracked('Contoso Plain')],
@@ -94,7 +94,9 @@ test('pause: dream, lower-tier-dream and brand-affinity companies are never sugg
     failing: [{ company: 'Northwind Dream', consecutive_404: 5 }],
     apiCovered: ['Northwind Dream', 'Tailspin Affinity', 'Contoso Plain'],
   })
-  assert.deepEqual(actions(out, 'pause'), ['Contoso Plain'])
+  assert.deepEqual(actions(out, 'pause'), ['Northwind Dream', 'Contoso Plain'])
+  assert.equal(out[0].title, 'Fix Northwind Dream: its board keeps failing')
+  assert.doesNotMatch(out[0].body, /enabled: false/, 'never told to pause a company they want')
 })
 
 test('pause: companies the API scanner cannot reach are not judged on its scan days', () => {

@@ -2,8 +2,8 @@
 /**
  * deadlines.mjs — CLI for the deadlines mode
  *
- * Reads closing dates from data/applications.md and data/scouting.md (T1/T2
- * only), ranks entries by true urgency, and prints a "act today / this week /
+ * Reads closing dates from data/applications.md (not sent yet) and
+ * data/scouting.md (T1/T2 not already applied to, rejected or discarded), ranks entries by true urgency, and prints a "act today / this week /
  * watch" breakdown to stdout.
  *
  * Usage:
@@ -25,6 +25,8 @@ import {
   countMissingScoutingDeadlines,
   renderDeadlines,
 } from './lib/deadlines-core.mjs';
+import { listingDecisions } from './lib/listing-decisions.mjs';
+import { todayLocal } from './lib/status-ledger.mjs';
 import { dataRootFor } from './lib/data-root.mjs';
 
 // Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
@@ -35,7 +37,7 @@ const args = process.argv.slice(2);
 const jsonMode = args.includes('--json');
 const todayIdx = args.indexOf('--today');
 const todayOverride = todayIdx !== -1 ? args[todayIdx + 1] : null;
-const todayIso = todayOverride || new Date().toISOString().slice(0, 10);
+const todayIso = todayOverride || todayLocal();
 
 /* ── Read source files ──────────────────────────────────────────────────────*/
 function readFile(rel) {
@@ -49,12 +51,17 @@ const scoutingMd = readFile('data/scouting.md');
 
 /* ── Parse + classify ───────────────────────────────────────────────────────*/
 const appEntries = parseApplicationsDeadlines(appsMd);
-const scoutEntries = parseScoutingDeadlines(scoutingMd);
+const decide = listingDecisions({
+  applications: appsMd,
+  discarded: readFile('data/discarded.tsv'),
+  history: readFile('data/score-history.tsv'),
+});
+const scoutEntries = parseScoutingDeadlines(scoutingMd, { decide });
 const allEntries = [...appEntries, ...scoutEntries];
 
 const classified = classifyDeadlines(allEntries, todayIso);
 const ndApps = countMissingApplicationsDeadlines(appsMd);
-const ndScouting = countMissingScoutingDeadlines(scoutingMd);
+const ndScouting = countMissingScoutingDeadlines(scoutingMd, { decide });
 
 /* ── Output ─────────────────────────────────────────────────────────────────*/
 if (jsonMode) {

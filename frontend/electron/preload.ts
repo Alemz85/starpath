@@ -58,10 +58,14 @@ const electronAPI = {
   trackerSetStatus:     (req: unknown) => ipcRenderer.invoke('tracker:set-status', req),
   trackerStatusHistory: (query?: unknown) => ipcRenderer.invoke('tracker:status-history', query ?? {}),
   trackerAmendStatus:   (req: unknown) => ipcRenderer.invoke('tracker:amend-status', req),
+  // Row writes: read, change and write in one locked step (src/lib/trackerWrite.ts).
+  trackerUpsertApplication:       (args: unknown) => ipcRenderer.invoke('tracker:upsert-application', args),
+  trackerUpdateApplicationFields: (args: unknown) => ipcRenderer.invoke('tracker:update-application-fields', args),
 
   // Application context (application-meta.yml beside applications.md,
   // scripts/lib/app-meta.mjs in main under the tracker lock).
   appMetaList:   () => ipcRenderer.invoke('app-meta:list'),
+  appMetaRead:   () => ipcRenderer.invoke('app-meta:read'),
   appMetaUpdate: (req: unknown) => ipcRenderer.invoke('app-meta:update', req),
 
   // Agent → user Messages (data/agent-messages.jsonl, scripts/lib/messages-store.mjs

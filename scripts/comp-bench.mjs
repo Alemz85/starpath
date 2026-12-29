@@ -39,8 +39,10 @@ import yaml from 'js-yaml'
 import { parseScoreHistory } from './lib/targeting-core.mjs'
 import { benchmarkComp, fmtK, DEFAULT_GBP_TO_EUR, COMP_NEUTRAL_MIN } from './lib/comp-bench-core.mjs'
 import { HYGIENE_VETO_BELOW, HYGIENE_VETO_CAP } from './lib/score-bands.mjs'
+import { dataRootFor } from './lib/data-root.mjs'
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+// Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
+const ROOT = dataRootFor(dirname(dirname(fileURLToPath(import.meta.url))))
 
 /* ───── CLI args ─────────────────────────────────────────────────── */
 const args = process.argv.slice(2)
@@ -114,6 +116,7 @@ function printSummary(r) {
   console.log(`  ${m.disclosedAnchors} disclosed-salary anchors` +
     (m.blockedAnchors ? ` (${m.blockedAnchors} from blocked rows)` : '') +
     ` · ${m.withSalaryAdj} with savings-power score`)
+  if (m.estimatedSalaries) console.log(`  ${m.estimatedSalaries} more salary cells are estimates, not disclosed pay (not used as anchors)`)
   console.log(`${'='.repeat(64)}\n`)
 
   // Target band.

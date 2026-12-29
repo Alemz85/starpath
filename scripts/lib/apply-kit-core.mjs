@@ -155,7 +155,9 @@ export function reportCheck(f = {}) {
 
 /**
  * Tailored-CV check. CVs land in output/ (gitignored), one per company+date.
- * @param {object} f  { exists:boolean, path?:string, atsChecked?:boolean, atsCoverage?:number }
+ * @param {object} f  { exists:boolean, path?:string, atsChecked?:boolean, atsCoverage?:number,
+ *                    roleUncertain?:boolean }  roleUncertain: the file name has no role and the
+ *                    company has other applications, so it may be for one of those
  */
 export function cvCheck(f = {}) {
   if (!f.exists) {
@@ -165,6 +167,10 @@ export function cvCheck(f = {}) {
   // A CV that exists but whose ATS coverage is known-weak is "stale": usable but
   // worth a re-tailor. We only downgrade when we have an explicit low signal —
   // absence of an ATS number is not held against an existing CV.
+  if (f.roleUncertain) {
+    return baseCheck('cv', 'stale', `CV present, but its file name doesn't say which role at this company it is for${where}.`,
+      { path: f.path || null, roleUncertain: true })
+  }
   if (f.atsChecked === false) {
     return baseCheck('cv', 'stale', `CV present but not ATS-checked${where}.`,
       { path: f.path || null, atsChecked: false })
@@ -178,6 +184,80 @@ export function cvCheck(f = {}) {
     { path: f.path || null, atsCoverage: Number.isFinite(f.atsCoverage) ? f.atsCoverage : null })
 }
 
+/* ───── Which file belongs to this company + role ──────────────────────────────
+ *
+ * One company often has several roles on file, and one company's name can sit
+ * inside another's, so names are compared by whole words and the exact match
+ * always beats a partial one.
+ */
+
+/** "Contoso GmbH: Ops / Data" → "contoso gmbh ops data", as report and prep files are compared. */
+export function normToken(s) {
+  return String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
+const hasWords = (text, words) => words !== '' && ` ${text} `.includes(` ${words} `)
+
+/**
+ * The "{Company} - {Role}.md" file for a listing, or null. An exact company
+ * and role win; then a file whose role contains the wanted one or the other
+ * way round. Without a role, the first file of the company. `files` in order
+ * of preference (tier 1 first).
+ */
+export function pickArtifactFile(files, company, role = '') {
+  const co = normToken(company)
+  const ro = normToken(role)
+  if (!co) return null
+  let best = null
+  for (const file of files ?? []) {
+    const name = String(file).split('/').pop()
+    if (!name.endsWith('.md') || name === 'story-bank.md') continue
+    const stem = name.replace(/\.md$/, '')
+    const dash = stem.indexOf(' - ')
+    const fileCo = normToken(dash === -1 ? stem : stem.slice(0, dash))
+    const fileRo = normToken(dash === -1 ? '' : stem.slice(dash + 3))
+    const coRank = fileCo === co ? 2 : ` ${fileCo} `.startsWith(` ${co} `) ? 1 : 0
+    const roRank = !ro ? 1 : fileRo === ro ? 3 : hasWords(fileRo, ro) || hasWords(ro, fileRo) ? 1 : 0
+    if (!coRank || !roRank) continue
+    const rank = roRank * 10 + coRank
+    if (!best || rank > best.rank) best = { file, rank }
+  }
+  return best?.file ?? null
+}
+
+/**
+ * The newest tailored CV for a listing: { file, roleNamed } or null. Names are
+ * cv-{candidate}-{company}[-{role}]-{date}.{pdf,html}. A file naming this role
+ * wins, one naming another role is never used, and one naming no role is the
+ * fallback (`roleNamed: false`: it may have been made for another role there).
+ * Mirrored by frontend/src/lib/atsReadiness.ts › findCvFile.
+ */
+export function pickCvFile(files, company, role = '', pattern = /^cv-.*\.(pdf|html)$/i) {
+  const co = normToken(company)
+  const ro = normToken(role)
+  if (!co) return null
+  const found = []
+  for (const file of files ?? []) {
+    if (!pattern.test(file)) continue
+    const date = /(\d{4}-\d{2}-\d{2})(?=\.)/.exec(file)?.[1] ?? ''
+    const stem = ` ${normToken(file.replace(/(\.ats)?\.[a-z]+$/i, '').replace(date, ''))} `
+    const at = stem.indexOf(` ${co} `)
+    if (at === -1) continue
+    const fileRo = stem.slice(at + co.length + 2).replace(/\b(canva|final|draft|v\d+)\b/g, ' ').trim().replace(/\s+/g, ' ')
+    let rank = 1
+    if (ro && fileRo) {
+      const words = ro.split(' ')
+      if (fileRo === ro) rank = 3
+      else if (fileRo.split(' ').every((w) => words.includes(w))) rank = 2 // a shortened title
+      else continue
+    }
+    found.push({ file, date, rank })
+  }
+  found.sort((a, b) => a.rank - b.rank || (a.date < b.date ? -1 : a.date > b.date ? 1 : a.file < b.file ? -1 : 1))
+  const best = found[found.length - 1]
+  return best ? { file: best.file, roleNamed: best.rank === 3 } : null
+}
+
 /* ───── ATS-coverage sidecar (the missing wire into cvCheck) ───────────────────
  *
  * cvCheck above can downgrade a CV to "stale" when its ATS coverage is known-weak
@@ -186,8 +266,8 @@ export function cvCheck(f = {}) {
  * has no JD to re-measure against. So pdf mode persists the coverage it already
  * measured (during the tailoring loop) into a tiny sidecar next to the CV:
  *
- *   output/cv-{candidate}-{company}-{date}.html         ← the tailored CV
- *   output/cv-{candidate}-{company}-{date}.ats.json     ← { coveragePct, ... }
+ *   output/cv-{candidate}-{company}[-{role}]-{date}.html         ← the tailored CV
+ *   output/cv-{candidate}-{company}[-{role}]-{date}.ats.json     ← { coveragePct, ... }
  *
  * These helpers derive that sidecar's name and parse it into the {atsChecked,
  * atsCoverage} facts cvCheck consumes — pure, so the CLI only does the read. A
@@ -249,12 +329,13 @@ export function parseAtsSidecar(jsonText) {
 // whole "exists + ATS-verified?" decision is unit-tested here.
 //
 //   { exists, path?, sidecarText? } → { exists, path?, atsChecked?, atsCoverage? }
-export function cvFactsFromFiles({ exists = false, path = null, sidecarText = null } = {}) {
+export function cvFactsFromFiles({ exists = false, path = null, sidecarText = null, roleUncertain = false } = {}) {
   if (!exists) return { exists: false }
   const out = { exists: true, path: path || null }
   const ats = parseAtsSidecar(sidecarText)
   out.atsChecked = ats.atsChecked === true
   if (Number.isFinite(ats.atsCoverage)) out.atsCoverage = ats.atsCoverage
+  if (roleUncertain) out.roleUncertain = true
   return out
 }
 

@@ -68,8 +68,15 @@ test('running it twice changes nothing', () => {
 })
 
 test('a number the tracker gives to another company is left out of the line', () => {
-  const r = tickPipeline(PIPE, marksFromBatchState(STATE), { scores: new Map(), hasNum: (n) => n !== 41, date: DATE })
-  assert.ok(r.text.includes(`- [x] ${U(1)}?utm_source=board | Nimbus Robotics | Strategy Analyst\n`))
+  const r = tickPipeline(PIPE, marksFromBatchState(STATE), { scores: scoresByUrl(HISTORY), hasNum: (n) => n !== 41, date: DATE })
+  assert.ok(r.text.includes(`- [x] ${U(1)}?utm_source=board | Nimbus Robotics | Strategy Analyst | M 8 · E 6.5 | T2 | stretch\n`))
+})
+
+test('a job marked completed that wrote no score row keeps its line Pending', () => {
+  const r = tickPipeline(PIPE, marksFromBatchState(STATE), { scores: new Map(), date: DATE })
+  const pending = parsePendingEntries(r.text).map((e) => e.url)
+  assert.ok(pending.includes(`${U(1)}?utm_source=board`) && pending.includes(U(2)))
+  assert.ok(!pending.includes(U(4)), 'a duplicate needs no row')
 })
 
 test('scoredButPending finds evaluated lines, not ones put back with a saved JD', () => {

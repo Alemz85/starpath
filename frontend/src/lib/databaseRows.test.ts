@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   dedupeEntities,
+  markedRows,
   buildFacetOptions,
   buildActedKeys,
   filterAndGroupEntities,
@@ -11,7 +12,8 @@ import {
   type DbFilters,
   type DbFilterContext,
 } from '@/lib/databaseRows'
-import { livenessKey, type Liveness } from '@/lib/scanHistory'
+import { indexListingMarks } from '@/lib/listingMarks'
+import { deriveLiveness, livenessKey, type Liveness } from '@/lib/scanHistory'
 import { makeScoreEntry, makeApplication, makeBlockedEntry } from '@/test-utils/fixtures'
 
 // ─── filter / context builders ───────────────────────────────────────────────
@@ -506,4 +508,58 @@ test('buildFacetOptions lists the verdict and eligibility facets in fixed order'
   const opts = buildFacetOptions([])
   assert.deepEqual(opts.verdicts, ['go', 'stretch', 'solid', 'growth', 'thin', 'skip', 'blocked'])
   assert.deepEqual(opts.eligibilities, ['green', 'amber', 'red'])
+})
+
+// ─── Hide / Discard are about a posting, not a title ────────────────────────
+
+const markFile = (date: string, url = '') => `company\trole\tdate\turl\nNimbus Robotics\tData Graduate\t${date}\t${url}\n`
+const posting = (n: number, date: string, location: string, over = {}) => makeScoreEntry({
+  company: 'Nimbus Robotics', role: 'Data Graduate', date, location, url: `https://jobs.nimbus.test/${n}`,
+  match: 8, ease: 7, priority: 7.5, tier: 'T1', verdict: 'go', ...over,
+})
+const rowsFor = (history: ReturnType<typeof makeScoreEntry>[], raw: { hidden?: string; discarded?: string }, showHidden: boolean) => {
+  const hidden = indexListingMarks(raw.hidden ?? null, history)
+  const discarded = indexListingMarks(raw.discarded ?? null, history)
+  const m = markedRows(history, { hidden, discarded }, showHidden)
+  const grouped = filterAndGroupEntities(m.entities, ctx({ isHidden: e => hidden.covers(e) }))
+  return { ...m, grouped }
+}
+
+test('markedRows: a posting scored after a hide or discard shows, in another city or the same one', () => {
+  for (const city of ['Porto, Portugal', 'Lyon, France']) {
+    const history = [posting(1, '2031-03-01', 'Lyon, France'), posting(2, '2031-03-04', city)]
+    for (const raw of [{ hidden: markFile('2031-03-02') }, { discarded: markFile('2031-03-02') }]) {
+      const { grouped } = rowsFor(history, raw, false)
+      assert.deepEqual(grouped.map(r => r.url), ['https://jobs.nimbus.test/2'])
+      assert.equal(grouped[0].siblings, undefined)
+    }
+  }
+})
+
+test('markedRows: a re-scored hidden posting never covers the newer unmarked one', () => {
+  const history = [
+    posting(1, '2031-03-01', 'Lyon, France', { priority: 9 }),
+    posting(2, '2031-03-04', 'Lyon, France'),
+    posting(1, '2031-03-06', 'Lyon, France', { priority: 9 }),
+  ]
+  const hidden = markFile('2031-03-02', 'https://jobs.nimbus.test/1')
+  assert.deepEqual(rowsFor(history, { hidden }, false).grouped.map(r => r.url), ['https://jobs.nimbus.test/2'])
+  const shown = rowsFor(history, { hidden }, true)
+  assert.equal(shown.hiddenCount, 1)
+  assert.equal(shown.grouped[0].url, 'https://jobs.nimbus.test/2', 'the visible posting leads')
+  assert.deepEqual(shown.grouped[0].siblings?.map(r => r.url), ['https://jobs.nimbus.test/1'])
+})
+
+test('livenessOf joins scan history by posting URL first, then by title', () => {
+  const map = deriveLiveness([
+    'url\tcompany\ttitle\tscan_dates\tstatus',
+    'https://jobs.nimbus.test/1\tNimbus Robotics\tData Graduate\t2031-03-01\texpired',
+    'https://jobs.nimbus.test/2\tNimbus Robotics\tData Graduate\t2031-03-20\tadded',
+    'https://jobs.nimbus.test/3\tNimbus Robotics GmbH\tOther title\t2031-02-10\tadded',
+  ].join('\n'), new Date('2031-03-21T12:00:00Z'))
+  const at = (n: number, over = {}) => livenessOf(posting(n, '2031-03-01', '', over), map)
+  assert.equal(at(1), 'closed', 'its own posting is gone, whatever the other city says')
+  assert.equal(at(2), 'active')
+  assert.equal(at(3), 'stale', 'spelled differently in the scan: found by URL')
+  assert.equal(at(9), 'active', 'unknown URL: by title')
 })

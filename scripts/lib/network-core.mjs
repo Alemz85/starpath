@@ -42,6 +42,8 @@
  */
 
 import { normalizeCompany } from './dedup-index.mjs';
+import { parseScoutingRow } from './scouting-core.mjs';
+import { decisionForStatus, listingDecisions } from './listing-decisions.mjs';
 
 /* ───── Company key (the one every writer shares) ───────────────────
  * The network matcher and the dedup index must agree on what "the same company"
@@ -248,6 +250,18 @@ export function recencyFactor(lastContact, todayStr) {
   return 0.55;
 }
 
+/** A last contact within this many days is a live conversation, not an untouched tie. */
+export const RECENT_CONTACT_DAYS = 30;
+
+/** Spoke with this contact in the last RECENT_CONTACT_DAYS? Accepts YYYY-MM-DD or YYYY-MM (its last day). */
+export function isRecentContact(lastContact, todayStr) {
+  const month = /^(\d{4})-(\d{2})$/.exec(String(lastContact ?? '').trim());
+  const last = month ? new Date(Date.UTC(Number(month[1]), Number(month[2]), 0)) : parseDate(lastContact);
+  const today = parseDate(todayStr);
+  if (!last || !today) return false;
+  return Math.abs(today - last) / 86400000 <= RECENT_CONTACT_DAYS;
+}
+
 /**
  * Compute a referral-warmth score for one contact (higher = better path in).
  * Pure: returns a number rounded to 2dp. `todayStr` is injected for testability
@@ -336,8 +350,9 @@ export function parseNetwork(content) {
  * Priority = round(sqrt(match × ease), 2) for v2 cells, the legacy number for
  * legacy cells — so coverage gaps still sort by how much a referral matters.
  * It is a sort key only; surfaces should show `scoreLabel` ("M8.3 · E5.6").
- * Blocked scouting rows (Match/Ease "—") are not referral targets and are
- * dropped.
+ * Not referral targets, so dropped: Blocked and T4 scouting rows, applications
+ * already Rejected / Discarded / SKIP, and scouting rows whose listing an
+ * application or a discard already speaks for (listing-decisions.mjs).
  */
 
 const num = (v) => {
@@ -385,6 +400,7 @@ export function parsePipelineRow(line, source) {
 
   let info;
   if (source === 'scouting') {
+    if (/^T4$/i.test(parts[7] ?? '') || /^T4$/i.test(parts[6] ?? '')) return null; // a skip is not worth a favour
     const match = num(parts[5]);
     const ease = num(parts[6]);
     if (match !== null && ease !== null) {
@@ -397,6 +413,7 @@ export function parsePipelineRow(line, source) {
       return null; // Blocked ("—") or malformed: not a referral target
     }
   } else {
+    if (decisionForStatus(parts[6]) === 'closed') return null; // rejected, discarded or skipped
     info = parseScoreCellInfo(parts[5]) ?? { score: 0, match: null, ease: null, scoreLabel: '' };
   }
   return { company, companyKey: companyKey(company), role, ...info, source };
@@ -407,8 +424,10 @@ export function parsePipelineRow(line, source) {
  * Keyed by (companyKey + normalized role); the higher Priority wins on collision,
  * and an 'application' source is preferred over 'scouting' for the same key
  * (you've decided to apply → it's a more committed target).
+ * `discarded` / `history` are the raw data/discarded.tsv and data/score-history.tsv.
  */
-export function parsePipeline(applicationsContent, scoutingContent) {
+export function parsePipeline(applicationsContent, scoutingContent, { discarded = '', history = '' } = {}) {
+  const decide = listingDecisions({ applications: applicationsContent, discarded, history });
   const byKey = new Map();
   const add = (line, source) => {
     const r = parsePipelineRow(line, source);
@@ -424,7 +443,11 @@ export function parsePipeline(applicationsContent, scoutingContent) {
     }
   };
   for (const line of String(applicationsContent ?? '').split('\n')) add(line, 'application');
-  for (const line of String(scoutingContent ?? '').split('\n')) add(line, 'scouting');
+  for (const line of String(scoutingContent ?? '').split('\n')) {
+    const row = parseScoutingRow(line.trim());
+    if (row && decide(row).state) continue; // its application stands for it, or it is over
+    add(line, 'scouting');
+  }
   return [...byKey.values()];
 }
 
@@ -478,7 +501,7 @@ export function matchNetworkToPipeline(contacts, pipeline, todayStr) {
     const targetRoles = (targets || []).map((t) => t.role);
     const scored = cs.map((c) => {
       const tier = leverageTier(c.title, targetRoles);
-      return { ...c, warmth: warmthScore(c, todayStr, targetRoles), leverage: tier };
+      return { ...c, warmth: warmthScore(c, todayStr, targetRoles), leverage: tier, recentContact: isRecentContact(c.lastContact, todayStr) };
     });
     const ranked = scored.sort(rankContacts);
     if (!targets) {
@@ -569,6 +592,7 @@ export function pathsForCompany(companyName, contacts, pipeline, todayStr) {
       ...c,
       warmth: warmthScore(c, todayStr, targetRoles),
       leverage: leverageTier(c.title, targetRoles),
+      recentContact: isRecentContact(c.lastContact, todayStr),
     }))
     .sort(rankContacts);
   return {

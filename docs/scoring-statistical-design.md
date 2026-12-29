@@ -216,7 +216,8 @@ Above the gate:
 **Per-listing movement** requires both:
 
 1. **≥ 2 evaluations on distinct dates** for the same canonical (company, role)
-   key. Same-date rows are duplicate writes, not re-evaluations, and collapse to
+   key (a re-evaluation is the same posting, or the same company, role and
+   city). Same-date rows are duplicate writes, not re-evaluations, and collapse to
    the last one. This is already how trajectories are built.
 2. **|Δ Match| ≥ 0.30** or **|Δ Ease| ≥ 0.35** — each metric is classified
    against its own floor from § 1, and reported separately. A trajectory can
@@ -360,6 +361,10 @@ Consumers: `calibrate` (the archetype conversion check and Ease against
 outcomes, both from this one analysis), `patterns` (rejection patterns) and the
 chat (an outcomes block plus a per-application "why" table).
 The scorer may cite an outcome stat in a report only when its gate clears.
+
+A move back to an earlier stage corrects the log: the later stage is not counted
+as reached. `analyze-patterns.mjs` takes its funnel and rates from the same
+records and gates.
 
 **What an application's outcome is.** An application counts once it reached
 the market: its history shows `Applied` or anything after it. Each one is

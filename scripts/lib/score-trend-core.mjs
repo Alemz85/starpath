@@ -58,6 +58,8 @@
 //
 // The contract numbers live in scoring-stats.mjs — never re-declare them here.
 
+import { cityKey, postingKey } from './scouting-identity.mjs'
+import { todayLocal } from './status-ledger.mjs'
 import { normalizeCompany, normalizeRole } from './dedup-index.mjs'
 import {
   parseScoreHistory, DIMENSIONS, isScored, isBlocked, isActionable,
@@ -138,7 +140,8 @@ export function verdictMove(from, to) {
 
 /* ───── Per-listing trajectories ───────────────────────────────────────────
  *
- * Group evaluations by canonical key. A listing is a trajectory when it has
+ * Group evaluations by canonical key, then by posting or city (one title open in
+ * two cities is two listings, never a re-evaluation of one). A listing is a trajectory when it has
  * evaluations on 2+ DISTINCT dates — a single eval has no movement, and two
  * evals logged the same day are a duplicate write, not a re-evaluation over
  * time, so same-date rows collapse to the last one seen.
@@ -194,6 +197,29 @@ function salience(t) {
   return Math.max(w, e)
 }
 
+/**
+ * Split one company + role's evaluations (oldest first) into listings: the
+ * same title is often open in several cities at once. Rows belong together
+ * when they share the posting (URL or ATS id) or the city; a row that states
+ * neither joins the first listing that nothing tells it apart from.
+ */
+function splitListings(evals) {
+  const listings = []
+  for (const e of evals) {
+    const posting = postingKey(e.url)
+    const city = cityKey(e.location)
+    const hit = listings.find((l) => posting && l.postings.has(posting))
+      ?? listings.find((l) => city && l.cities.has(city))
+      ?? listings.find((l) => !(city && l.cities.size) && !(posting && l.postings.size))
+    const listing = hit ?? { postings: new Set(), cities: new Set(), evals: [] }
+    if (!hit) listings.push(listing)
+    if (posting) listing.postings.add(posting)
+    if (city) listing.cities.add(city)
+    listing.evals.push(e)
+  }
+  return listings
+}
+
 export function listingTrajectories(rows, opts = {}) {
   const floors = floorsFrom(opts)
   const groups = new Map()
@@ -207,8 +233,18 @@ export function listingTrajectories(rows, opts = {}) {
     groups.get(key).evals.push(r)
   }
 
+  const listings = [...groups.values()].flatMap((g) => {
+    const split = splitListings([...g.evals].sort(byDateAsc))
+    return split.map((l, i) => ({
+      ...g,
+      key: i === 0 ? g.key : `${g.key}\t${[...l.cities][0] ?? [...l.postings][0] ?? i}`,
+      location: split.length > 1 ? (l.evals.find((e) => cityKey(e.location))?.location ?? '') : '',
+      evals: l.evals,
+    }))
+  })
+
   const trajectories = []
-  for (const g of groups.values()) {
+  for (const g of listings) {
     // Collapse same-date duplicate writes: keep the last row for each date,
     // then order chronologically. (Stable sort over an ISO date string.)
     const byDate = new Map()
@@ -250,6 +286,8 @@ export function listingTrajectories(rows, opts = {}) {
       key: g.key,
       company: g.company,
       role: g.role,
+      // Set only when the same title is on record for another listing too.
+      location: g.location,
       evals: seq.length,
       scoredEvals: scoredSeq.length,
       blockedEvals: seq.length - scoredSeq.length,
@@ -348,6 +386,7 @@ function verdictMoveBlock(compared, kind, gate) {
       key: t.key,
       company: t.company,
       role: t.role,
+      ...(t.location ? { location: t.location } : {}),
       from: t.verdictFrom,
       to: t.verdictTo,
       firstDate: t.firstDate,
@@ -617,7 +656,7 @@ function trajectoryRec(t, direction) {
       : 'Improving on re-evaluation; act before the posting closes.'
   }
   return {
-    action: `${verb} "${t.company} — ${t.role}": ${describeTrajectory(t)} across ${t.evals} evals`,
+    action: `${verb} "${t.company} — ${t.role}${t.location ? ` (${t.location})` : ''}": ${describeTrajectory(t)} across ${t.evals} evals`,
     reasoning,
     impact: t.verdictChanged && t.verdictMoveDetectable ? 'high' : 'medium',
     confidence: t.confidence,
@@ -732,7 +771,7 @@ export function analyzeTrend(rows, opts = {}) {
       blocked: blocked.length,
       reevaluatedListings: trajectories.length,
       dateRange: { from: dates[0], to: dates[dates.length - 1] },
-      analysisDate: new Date().toISOString().split('T')[0],
+      analysisDate: todayLocal(),
       // The contract this analysis was produced under, so any renderer can
       // print the floors and the gates it is bound by without re-deriving them.
       contract: {
@@ -745,6 +784,11 @@ export function analyzeTrend(rows, opts = {}) {
     trajectorySummary: trajectorySummary(trajectories, opts),
     listingTrajectories: trajectories,
     landscapeTrend: trend,
-    recommendations: trendRecommendations(trajectories, trend, opts),
+    // Advice only about listings still open (`opts.decide`, listing-decisions.mjs).
+    recommendations: trendRecommendations(
+      opts.decide
+        ? trajectories.filter((t) => !['sent', 'closed'].includes(opts.decide({ company: t.company, role: t.role, date: t.latestDate }).state))
+        : trajectories,
+      trend, opts),
   }
 }

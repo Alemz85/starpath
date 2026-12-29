@@ -412,6 +412,25 @@ function extractUrl(text: string): string {
 
 // ─── Public entry points ──────────────────────────────────────────────────────
 
+export interface SourceResult { changed: boolean; rows: number; error?: string }
+
+const lastError = new Map<string, string>()
+
+/** Sync one source on its own: a file that cannot be loaded keeps its last
+ *  cached rows and is logged (once per message), and never stops the others. */
+export function runSource(name: string, sync: () => SourceResult): SourceResult {
+  try {
+    const out = sync()
+    lastError.delete(name)
+    return out
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e)
+    if (lastError.get(name) !== error) console.error(`[db] ${name} sync failed:`, e)
+    lastError.set(name, error)
+    return { changed: false, rows: 0, error }
+  }
+}
+
 export function syncAll(db: Database.Database, dataPath: string, opts: { force?: boolean } = {}) {
   if (opts.force) {
     setMeta(db, 'applications_mtime', '')
@@ -425,11 +444,11 @@ export function syncAll(db: Database.Database, dataPath: string, opts: { force?:
   // entity_id and cities columns from the latest matching location in
   // score_history. Reports + pipeline are independent and can run in
   // any order after.
-  const scores  = syncScoreHistory(db, dataPath)
-  const apps    = syncApplications(db, dataPath)
-  const scout   = syncScouting(db, dataPath)
-  const pipe    = syncPipeline(db, dataPath)
-  const reports = syncReports(db, dataPath)
+  const scores  = runSource('score_history', () => syncScoreHistory(db, dataPath))
+  const apps    = runSource('applications', () => syncApplications(db, dataPath))
+  const scout   = runSource('scouting', () => syncScouting(db, dataPath))
+  const pipe    = runSource('pipeline', () => syncPipeline(db, dataPath))
+  const reports = runSource('reports', () => syncReports(db, dataPath))
 
   // Reports may have been synced after score_history; backfill URLs from
   // report markdown for any legacy score-history rows that lack one.

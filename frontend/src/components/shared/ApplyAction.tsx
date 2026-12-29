@@ -5,6 +5,7 @@ import { useDataStore } from '@/store/data'
 import { useWriteGate } from '@/store/dataRoot'
 import { ChevronDown, Check, Plus, Loader2 } from 'lucide-react'
 import { clsx } from 'clsx'
+import { livenessKey } from '@/lib/scanHistory'
 import { Button, Tip } from '@/components/ui'
 import type { AppStatus, ScoreEntry, ApplicationEntry } from '@/types'
 
@@ -27,6 +28,7 @@ export function ApplyAction({ company, role, scoreEntry, size = 'md' }: Props) {
   const setStatus = useDataStore(s => s.setApplicationStatus)
   const { canWrite, readOnlyTitle } = useWriteGate()
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const existing = findApplication(applications, company, role)
 
@@ -34,20 +36,26 @@ export function ApplyAction({ company, role, scoreEntry, size = 'md' }: Props) {
     const handleApply = async () => {
       if (busy) return
       setBusy(true)
+      setError(null)
       try {
-        await promote({
+        const result = await promote({
           company,
           role,
           // Score cell is written as `M8.3 E5.6` (scoring v2 §8.3).
           match: scoreEntry?.match ?? null,
           ease: scoreEntry?.ease ?? null,
           tier: scoreEntry?.tier ?? 'T4',
+          url: scoreEntry?.url,
         })
+        if (result && !result.ok) setError(result.error)
+      } catch (e) {
+        setError(e instanceof Error && e.message ? e.message : 'the tracker could not be written')
       } finally {
         setBusy(false)
       }
     }
     return (
+      <WithError message={error && `Couldn’t add it: ${error}`}>
       <Button
         tone="tinted"
         size={size === 'sm' ? 'sm' : 'md'}
@@ -59,10 +67,12 @@ export function ApplyAction({ company, role, scoreEntry, size = 'md' }: Props) {
       >
         Apply
       </Button>
+      </WithError>
     )
   }
 
   return (
+    <WithError message={error && `Status not changed: ${error}`}>
     <StatusDropdown
       current={existing.status}
       busy={busy}
@@ -70,11 +80,28 @@ export function ApplyAction({ company, role, scoreEntry, size = 'md' }: Props) {
       onChange={async (next) => {
         if (busy || next === existing.status) return
         setBusy(true)
-        try { await setStatus(company, role, next) }
-        finally { setBusy(false) }
+        setError(null)
+        try {
+          const result = await setStatus(existing.company, existing.role, next)
+          if (result && !result.ok) setError(result.error)
+        } catch (e) {
+          setError(e instanceof Error && e.message ? e.message : 'the tracker could not be written')
+        } finally { setBusy(false) }
       }}
       size={size}
     />
+    </WithError>
+  )
+}
+
+/** The control, with why its last write failed under it. */
+function WithError({ message, children }: { message: string | null; children: React.ReactNode }) {
+  if (!message) return <>{children}</>
+  return (
+    <div className="flex flex-col items-start gap-1 min-w-0">
+      {children}
+      <p role="alert" className="text-label text-danger text-pretty">{message}</p>
+    </div>
   )
 }
 
@@ -232,7 +259,6 @@ function findApplication(
   company: string,
   role: string,
 ): ApplicationEntry | undefined {
-  const c = company.trim().toLowerCase()
-  const r = role.trim().toLowerCase()
-  return apps.find(a => a.company.toLowerCase() === c && a.role.toLowerCase() === r)
+  const key = livenessKey(company, role)
+  return apps.find(a => livenessKey(a.company, a.role) === key)
 }

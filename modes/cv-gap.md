@@ -17,7 +17,7 @@ Use it when the user asks "what's missing from my CV?", "how do I sharpen my CV 
 ## Inputs
 
 - `user/cv.md` — the canonical CV (the asset under analysis). Also accepts an `.html` CV via `--cv`.
-- `reports/**/*.md` — every evaluation report; each report body is one role's demand document (its archetype/role-summary/gaps vocabulary).
+- `jds/*.md` — the saved job descriptions: one demand document per role, in the employer's words. A role without one counts through the Gaps section of its report in `reports/tier-*/`, never the rest of the report (that is our own scoring vocabulary).
 - `data/score-history.tsv` — per-evaluation dimension fingerprint, for the dimension-drag signal (Blocked rows have empty scores and are skipped).
 - Optional `--jd <file>` — extra raw JD text blobs to fold into demand (e.g. a target role not yet evaluated).
 

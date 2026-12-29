@@ -18,16 +18,17 @@ import { CompanyLogo } from '@/components/shared/CompanyLogo'
 import { Button, Chip, Panel, PageHeader, SectionHeading, Segmented, Tip, isSecondaryClick, useContextMenu, type ContextMenuItemInput } from '@/components/ui'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { useDiscardListing } from '@/components/shared/DiscardListingDialog'
-import { livenessKey } from '@/lib/scanHistory'
 import { ReportSlideOver } from './ReportSlideOver'
 import { useSheetFocus } from './useSheetFocus'
 import {
   getScoreBand, BAND_DETAILS, type ScoreBand,
   filterReportRows, sortReportRows, groupReportRows, type ReportGroupBy,
-  buildScoreIndex, matchScore,
+  buildScoreIndex, latestEntryFor, matchScore,
   type FixabilityRow,
 } from '@/lib/reportsList'
 import { reportFileStem, resolveReport } from '@/lib/reportMatch'
+import type { ListingMarks } from '@/lib/listingMarks'
+import { localToday } from '@/lib/today'
 import {
   normalizeEligibility, normalizeTier, parseEligibilityFlags,
 } from '@/lib/scoreBands'
@@ -90,6 +91,7 @@ const GROUP_OPTIONS: ReadonlyArray<{ by: ReportGroupBy; label: string }> = [
 export function ReportsView() {
   const scoreHistory = useDataStore(s => s.scoreHistory)
   const loaded = useDataStore(s => s.loaded)
+  const loadCount = useDataStore(s => s.loadCount)
   const refresh = useDataStore(s => s.refresh)
   const generateReportModel = useAppStore(s => s.models.generateReport)
   
@@ -205,7 +207,9 @@ export function ReportsView() {
     let cancelled = false
     ipc.db.reports().then(rs => { if (!cancelled) setReportRows(rs ?? []) }).catch(() => {})
     return () => { cancelled = true }
-  }, [scoreHistory.length])
+    // Any data change, not just a new evaluation: a report can be written from
+    // scores that were already there.
+  }, [loadCount])
 
   useEffect(() => {
     loadPositioningReports()
@@ -231,7 +235,8 @@ export function ReportsView() {
     // user/cv.md when the artifact is missing.
     void refreshCvSummary()
     void sweepBatchWork()
-    startSpawn(TOP5_SPAWN_ID, 'Generate top 5 reports', 'claude', await claudeEvalArgsResolved(top5ReportsPrompt(), generateReportModel))
+    const args = () => claudeEvalArgsResolved(top5ReportsPrompt(), generateReportModel)
+    startSpawn(TOP5_SPAWN_ID, 'Generate top 5 reports', 'claude', await args(), args)
   }
 
   const handleAnalyzeTrajectory = () => {
@@ -253,7 +258,7 @@ export function ReportsView() {
 
   const rowMenu = useContextMenu()
 
-  const scoreFor = (r: { company: string; role: string }): ScoreEntry | null =>
+  const scoreFor = (r: { company: string; role: string; url?: string }): ScoreEntry | null =>
     matchScore(scoreIndex, r)
 
   // Decorate each list row with its resolved score-history entry, so the
@@ -269,15 +274,19 @@ export function ReportsView() {
   )
 
   // Hide and Discard act on the listing (the score-history row the report
-  // resolves to, else the report's own company and role), the same keys the
-  // Database uses. Discarded reports never show; hidden ones with Show hidden.
+  // resolves to, else the report's own name, URL and file date), the same rule
+  // the Database uses. Discarded reports never show; hidden ones with Show hidden.
   const listingOf = (r: DbReportRow & FixabilityRow) => ({
     company: r.scoreEntry?.company ?? r.company,
     role: r.scoreEntry?.role ?? r.role,
+    url: r.scoreEntry?.url || r.url,
+    date: r.scoreEntry?.date ?? localToday(new Date(r.mtime)),
   })
-  const marked = (set: Set<string>, r: DbReportRow & FixabilityRow) =>
-    set.has(livenessKey(r.company, r.role)) ||
-    (r.scoreEntry != null && set.has(livenessKey(r.scoreEntry.company, r.scoreEntry.role)))
+  const marked = (marks: ListingMarks, r: DbReportRow & FixabilityRow) => {
+    const listing = listingOf(r)
+    // A mark made while the report had no score row carries the report's spelling.
+    return marks.covers(listing) || marks.covers({ ...listing, company: r.company, role: r.role })
+  }
   const keptRows = useMemo(
     () => rowsWithFix.filter(r => !marked(discarded, r)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -360,10 +369,10 @@ export function ReportsView() {
           const store = useDataStore.getState()
           if (isHidden) {
             // Unhide every key the report answers to.
-            void store.unhideListing(listing.company, listing.role)
-            if (listing.company !== report.company || listing.role !== report.role) void store.unhideListing(report.company, report.role)
+            void store.unhideListing(listing.company, listing.role, listing)
+            if (listing.company !== report.company || listing.role !== report.role) void store.unhideListing(report.company, report.role, listing)
           } else {
-            void store.hideListing(listing.company, listing.role)
+            void store.hideListing(listing.company, listing.role, listing)
           }
         },
       },
@@ -373,7 +382,7 @@ export function ReportsView() {
         tone: 'danger',
         disabled: !canWrite,
         title: canWrite ? undefined : readOnlyTitle ?? undefined,
-        onSelect: () => discard.request(listing.company, listing.role),
+        onSelect: () => discard.request(listing.company, listing.role, listing),
       },
     ]
     return (
@@ -643,15 +652,13 @@ export function ReportsView() {
           company={selected.company}
           role={selected.role}
           scoreEntry={selectedScore}
-          onSwitchEntity={(targetCompany, targetRole) => {
-            const match = [...scoreHistory]
-              .filter(r => r.company === targetCompany && r.role === targetRole)
-              .sort((a, b) => b.date.localeCompare(a.date))[0]
+          onSwitchEntity={(targetCompany, targetRole, targetUrl) => {
+            const match = latestEntryFor(scoreHistory, { company: targetCompany, role: targetRole, url: targetUrl })
             if (!match) return
             const tierDir = match.tier === 'T1' ? 'tier-1'
               : match.tier === 'T2' ? 'tier-2'
               : match.tier === 'T3' ? 'tier-3' : 'tier-4'
-            const file = resolveReport(reportRows, match)
+            const file = resolveReport(reportRows, match, undefined, scoreHistory)
             setSelected({
               path:    file?.path ?? `reports/${tierDir}/${reportFileStem(match.company, match.role)}.md`,
               company: match.company,

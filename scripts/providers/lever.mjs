@@ -31,10 +31,10 @@ export default {
   boardFeed: BOARD_FEED,
 
   detect(entry) {
-    const m = String(entry.careers_url || '').match(/jobs\.lever\.co\/([^/?#]+)/);
-    const slug = m && safeSegment(m[1]);
+    const m = String(entry.careers_url || '').match(/jobs\.(eu\.)?lever\.co\/([^/?#]+)/);
+    const slug = m && safeSegment(m[2]);
     if (!slug) return null;
-    return { url: `https://api.lever.co/v0/postings/${slug}` };
+    return { url: `https://api.${m[1] || ''}lever.co/v0/postings/${slug}` };
   },
 
   async fetch(entry, ctx) {

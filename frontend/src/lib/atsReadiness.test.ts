@@ -111,6 +111,23 @@ test('findCvFile excludes the .ats.json sidecar and returns null when absent', (
   assert.equal(findCvFile('Acme', ['random.pdf']), null)
 })
 
+test('findCvFile matches the company as whole words and the role when the name has one', () => {
+  const files = [
+    'cv-jo-mill-contoso-2031-01-05.pdf',
+    'cv-jo-mill-contoso-ops-intern-2031-02-01.pdf',
+    'cv-jo-mill-contoso-data-analyst-lyon-2031-01-10.pdf',
+    'cv-jo-mill-contosoft-2031-03-01.pdf',
+    'cv-jo-mill-contoso-ops-intern-2031-02-01.ats.json',
+  ]
+  assert.equal(findCvFile('Contoso', files, 'Data Analyst (Lyon)'), files[2])
+  assert.equal(findCvFile('Contoso', files, 'Buyer'), files[0])
+  assert.equal(findCvFile('Contoso', files.slice(1, 3), 'Buyer'), null)
+  assert.equal(findCvFile('Contoso', files), files[1])
+  assert.equal(findCvFile('Cont', files), null)
+  assert.equal(findCvSidecar('Contoso', files, 'Ops Intern'), files[4])
+  assert.equal(findCvSidecar('Contoso', files, 'Buyer'), null)
+})
+
 // ─── atsReadiness verdict bands (mirror cvCheck thresholds) ───────────────────
 
 test('atsReadiness — absent when no CV', () => {

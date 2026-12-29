@@ -25,6 +25,8 @@ import {
   atsSidecarName,
   parseAtsSidecar,
   cvFactsFromFiles,
+  pickArtifactFile,
+  pickCvFile,
 } from './apply-kit-core.mjs'
 
 /* A fully-ready set of facts — handy base for "tweak one thing" tests. */
@@ -694,4 +696,44 @@ test('cvFactsFromFiles: malformed sidecar is treated as no sidecar (unverified)'
   const facts = cvFactsFromFiles({ exists: true, path: 'output/cv.pdf', sidecarText: 'garbage' })
   assert.equal(facts.atsChecked, false)
   assert.equal(cvCheck(facts).status, 'stale')
+})
+
+/* ───── Which file belongs to this listing ─────────────────────────────────── */
+
+test('pickArtifactFile: the exact role beats a longer or shorter one, whatever the folder order', () => {
+  const files = [
+    'reports/tier-1/Contoso - Warehouse Trainee Lyon 2031.md',
+    'reports/tier-2/Contoso - Warehouse Trainee.md',
+    'reports/tier-1/Contosoft - Warehouse Trainee.md',
+  ]
+  assert.equal(pickArtifactFile(files, 'Contoso', 'Warehouse Trainee'), files[1])
+  assert.equal(pickArtifactFile(files, 'Contoso', 'Warehouse Trainee (Lyon) 2031'), files[0])
+  assert.equal(pickArtifactFile(files.slice(0, 1), 'contoso', 'warehouse'), files[0]) // partial still resolves
+  assert.equal(pickArtifactFile(files, 'Contoso', 'Data Analyst'), null)
+  assert.equal(pickArtifactFile(files.slice(2), 'Contoso', ''), null) // another company's name
+  assert.equal(pickArtifactFile(['story-bank.md'], 'story', ''), null)
+})
+
+test('pickCvFile: whole-word company, this role first, never another role', () => {
+  const files = [
+    'cv-jo-mill-contoso-2031-01-05.pdf',
+    'cv-jo-mill-contoso-ops-intern-2031-02-01.pdf',
+    'cv-jo-mill-contoso-data-analyst-lyon-2031-01-10.pdf',
+    'cv-jo-mill-contosoft-2031-03-01.pdf',
+    'cv-jo-mill-nimbus-robotics-2031-01-02.html',
+    'cv-jo-mill-nimbus-robotics-2031-01-02.pdf',
+    'cv-jo-mill-nimbus-robotics-2031-01-02.ats.json',
+  ]
+  assert.deepEqual(pickCvFile(files, 'Contoso', 'Data Analyst (Lyon)'), { file: files[2], roleNamed: true })
+  assert.deepEqual(pickCvFile(files, 'Contoso', 'Buyer'), { file: files[0], roleNamed: false })
+  assert.equal(pickCvFile(files.slice(1, 3), 'Contoso', 'Buyer'), null)
+  assert.equal(pickCvFile(files, 'Contoso').file, files[1]) // no role asked: the newest
+  assert.equal(pickCvFile(files, 'Nimbus Robotics', 'Buyer').file, files[5]) // the PDF of the twins
+  assert.equal(pickCvFile(files, 'Cont'), null)
+})
+
+test('cvCheck: a CV that may be for another role at the company is not ready', () => {
+  const c = cvCheck(cvFactsFromFiles({ exists: true, path: 'output/cv-jo-contoso-2031-01-05.pdf', sidecarText: '{"coveragePct": 90}', roleUncertain: true }))
+  assert.equal(c.status, 'stale')
+  assert.match(c.detail, /which role/)
 })

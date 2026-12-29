@@ -10,6 +10,7 @@ import { ipc } from '@/lib/ipc'
 import { cn } from '@/lib/utils'
 import { rejectionInfo } from '@/lib/applyingBoard'
 import { dateCue, listingDateKey } from '@/lib/listingDates'
+import { trackerRowUrl } from '@/lib/reportMatch'
 import type { TopListKind } from '@/lib/chat/blocks'
 import { ApplicationCard } from '@/components/applying/ApplicationCard'
 import { CompanyLogo } from '@/components/shared/CompanyLogo'
@@ -75,6 +76,7 @@ export function LiveApplicationCard({ company, role, actions = true, className }
   const applications = useDataStore(s => s.applications)
   const statusLog = useDataStore(s => s.statusLog)
   const listingDates = useDataStore(s => s.listingDates)
+  const reports = useDataStore(s => s.reports)
   const navigate = useNavStore(s => s.navigate)
   const { openReport } = useChatCardActions()
 
@@ -84,7 +86,7 @@ export function LiveApplicationCard({ company, role, actions = true, className }
   if (!loaded) return <CardSkeleton />
   if (!app) return <MissingCard what={`${company} — ${role} isn't in your applications.`} />
 
-  const cue = app.status === 'Rejected' ? null : dateCue(app, listingDates[listingDateKey(app.company, app.role)])
+  const cue = app.status === 'Rejected' ? null : dateCue(app, listingDates[listingDateKey(app.company, app.role, trackerRowUrl(app, reports))])
   return (
     <ApplicationCard
       app={app}

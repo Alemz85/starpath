@@ -251,7 +251,9 @@ export function ProfileEditPanel() {
     if (!raw || !canWrite) return
     setSaving(true)
     setSaveError(null)
-    let u = raw
+    // Patch the file as it is now, not as it was when the panel opened: the
+    // other Settings sections and Claude runs write it too.
+    let u = (await ipc.readFile('user/profile.yml')) ?? raw
     u = patchScalar(u, 'full_name', form.full_name)
     u = patchScalar(u, 'email',     form.email)
     if (form.phoneNum.trim()) {

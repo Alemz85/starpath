@@ -115,7 +115,6 @@ export function ScoutingActionPanel({
   const start = useSpawnsStore(s => s.start)
   const kill = useSpawnsStore(s => s.kill)
   const clear = useSpawnsStore(s => s.clear)
-  const pipelineModel = useAppStore(s => s.models.pipeline)
   // Demo mode is read-only: every button in this row writes or spawns work.
   const { canWrite, readOnlyTitle } = useWriteGate()
   const blocked = !repoPath || !canWrite
@@ -184,7 +183,9 @@ export function ScoutingActionPanel({
     // CLI boots; the bundle falls back to user/cv.md if the artifact is missing.
     void refreshCvSummary()
     void sweepBatchWork()
-    start(PIPELINE_FILTER_ID, 'Filter to Database', 'claude', await claudeEvalArgsResolved(filterAllPrompt(), pipelineModel))
+    // A retry builds the prompt again: today's date and a batch id of its own.
+    const buildArgs = () => claudeEvalArgsResolved(filterAllPrompt(), useAppStore.getState().models.pipeline)
+    start(PIPELINE_FILTER_ID, 'Filter to Database', 'claude', await buildArgs(), buildArgs)
   }
 
   // The Scan menu in the menu bar runs the same handlers as the buttons.
@@ -352,7 +353,8 @@ function FilteredScanButton({ disabled, title }: { disabled?: boolean; title?: s
     const slash =
       `/career-ops scan — FILTERED RUN. Only scan these tracked_companies from user/portals.yml: ${list}. ` +
       `Skip every other tracked_company. Skip the search_queries section entirely. ` +
-      `For each named company, follow its scan_method (api → direct API call; websearch → WebSearch with the company's scan_query). ` +
+      `For each named company, follow its scan_method (websearch → WebSearch with the company's scan_query). For every company that is not websearch, run ` +
+      `node scripts/scan.mjs --company '<name>' once: it reads the board, filters, dedups and writes the pipeline itself. ` +
       `Append new URLs to data/pipeline.md per the standard scan mode; respect data/scan-history.tsv for dedup.`
     start(FILTERED_SCAN_ID, `Filtered scan (${selected.size})`, 'claude', claudeArgs(slash, 'sonnet', 'scan'))
     setOpen(false)
@@ -965,7 +967,7 @@ function FailureCard({ record }: { record: SpawnRecord }) {
       <div className="flex-1 min-w-0">
         <div className="text-body font-medium text-white/85">
           Run failed
-          {record.exitCode != null && (
+          {record.exitCode != null && record.exitCode > 0 && (
             <span className="text-white/40 font-normal"> · exit {record.exitCode}</span>
           )}
         </div>

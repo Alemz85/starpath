@@ -37,7 +37,7 @@ const SCOUTING_MD = `| # | Date | Company | Role | Match | Ease | Tier | Eligibi
 |---|------|---------|------|------|------|------|-------------|--------|----------|----------------|-------|
 | 1 | 2026-06-10 | Northwind Labs | Strategy Associate | 7.8 | 7.8 | T2 | green | [1](reports/tier-2/y.md) | n/d | MONITOR | |
 | 2 | 2026-06-12 | Zephyr Group | Strategy Consultant | 9.1 | 9.1 | T1 | green | [2](reports/tier-1/z.md) | n/d | READY | |
-| 3 | 2026-06-14 | Umbra Partners | Junior Analyst | 5.2 | 5.2 | T4 | green | — | n/d | | |
+| 3 | 2026-06-14 | Umbra Partners | Junior Analyst | 6.6 | 5.2 | T2 | green | — | n/d | | |
 | 4 | 2026-06-15 | Obsidian Freight | Ops Analyst | — | — | T4 | red: German C1 required | — | n/d | | |
 `
 

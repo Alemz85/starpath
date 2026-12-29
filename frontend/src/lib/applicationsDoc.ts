@@ -19,8 +19,10 @@
 // rewrites the Status cell of matching rows. Neither touches unrelated cells.
 
 import type { AppStatus } from '@/types'
-import { formatScoreCell } from './scoreBands'
+import { formatScoreCell, parseScoreCell } from './scoreBands'
 import { reportFileStem } from './reportMatch'
+import { livenessKey } from './scanHistory'
+import { localToday } from './today'
 
 export function isTableSeparator(line: string): boolean {
   return /^\|\s*-+/.test(line)
@@ -35,8 +37,14 @@ export function splitRow(line: string): string[] {
   return line.replace(/^\|/, '').replace(/\|\s*$/, '').split('|').map(c => c.trim())
 }
 
+/** A value as one table cell: a pipe would start a new column and a newline a
+ *  new row. Same replacement as the scripts' tracker writers. */
+export function cellSafe(value: string): string {
+  return value.replace(/[\t\r\n]+/g, ' ').replace(/\|/g, '/').trim()
+}
+
 export function joinRow(cells: string[]): string {
-  return `| ${cells.join(' | ')} |`
+  return `| ${cells.map(cellSafe).join(' | ')} |`
 }
 
 // Index of the first data row matching (company, role), case-insensitive —
@@ -44,13 +52,12 @@ export function joinRow(cells: string[]): string {
 // upsert (skip / refresh) and consistent with ApplyAction's findApplication.
 // Returns -1 when not present.
 export function findApplicationRowIndex(lines: string[], company: string, role: string): number {
-  const c = company.trim().toLowerCase()
-  const r = role.trim().toLowerCase()
+  const key = livenessKey(company, role)
   for (let i = 0; i < lines.length; i++) {
     if (!isTableDataRow(lines[i])) continue
     const cells = splitRow(lines[i])
     if (cells.length < 6) continue
-    if (cells[2].toLowerCase() === c && cells[3].toLowerCase() === r) return i
+    if (livenessKey(cells[2], cells[3]) === key) return i
   }
   return -1
 }
@@ -102,6 +109,14 @@ export function ensureDeadlineColumn(raw: string): string {
   return migrated.join('\n')
 }
 
+const sameScore = (a: string, b: string): boolean =>
+  JSON.stringify(parseScoreCell(a)) === JSON.stringify(parseScoreCell(b))
+
+/** A Deadline cell that says something: a date, or Rolling. */
+export function isKnownDeadline(cell: string | null | undefined): cell is string {
+  return /^\d{4}-\d{2}-\d{2}\b|^rolling\b/i.test((cell ?? '').trim())
+}
+
 export function upsertApplicationRow(raw: string, args: {
   company: string
   role: string
@@ -112,6 +127,9 @@ export function upsertApplicationRow(raw: string, args: {
   ease: number | null
   tier: string
   reportPath?: string
+  /** The deadline known for the posting (scouting row or scan). Written on a
+   *  new row, and on a tracked one that has none. */
+  deadline?: string
 }): string {
   // Self-heal a legacy 9-col file to the canonical 10-col shape first, so both
   // the refresh path (cells[8] = Report) and appended 10-cell rows land in the
@@ -129,11 +147,14 @@ export function upsertApplicationRow(raw: string, args: {
   const score = args.match != null && args.ease != null && args.match > 0 && args.ease > 0
     ? formatScoreCell(args.match, args.ease)
     : null
+  const deadline = isKnownDeadline(args.deadline) ? cellSafe(args.deadline) : null
   const existingIdx = findApplicationRowIndex(lines, args.company, args.role)
   if (existingIdx !== -1) {
     const cells = splitRow(lines[existingIdx])
-    if (score && cells.length > 4) cells[4] = score
+    // The same numbers written another way (`E6.0` / `E6`) are no change.
+    if (score && cells.length > 4 && !sameScore(cells[4], score)) cells[4] = score
     if (args.reportPath && cells.length > 8) cells[8] = `[#${cells[0] || ''}](${args.reportPath})`
+    if (deadline && cells.length > COL_NOTES && !isKnownDeadline(cells[COL_DEADLINE])) cells[COL_DEADLINE] = deadline
     lines[existingIdx] = joinRow(cells)
     return lines.join('\n')
   }
@@ -148,7 +169,7 @@ export function upsertApplicationRow(raw: string, args: {
   }
 
   const num = maxNum + 1
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localToday()
   const reportLink = args.reportPath
     ? `[#${num}](${args.reportPath})`
     : `[#${num}](reports/${tierFolder(args.tier)}/${reportFileStem(args.company, args.role)}.md)`
@@ -160,7 +181,7 @@ export function upsertApplicationRow(raw: string, args: {
     score ?? '—',
     'Evaluated',
     '❌',
-    'n/d',
+    deadline ?? 'n/d',
     reportLink,
     '',
   ])
@@ -197,7 +218,32 @@ export interface ApplicationFieldPatch {
   status?: AppStatus
   /** `YYYY-MM-DD` | `Rolling` | `n/d` — validated by the caller. */
   deadline?: string
+  /** Added after what the Notes cell already says, never instead of it. */
   notes?: string
+}
+
+function appendNote(existing: string, note: string): string {
+  const add = cellSafe(note)
+  const had = existing === '—' ? '' : existing
+  if (!add || had.includes(add)) return existing
+  return had ? `${had}${/[.;!?]$/.test(had) ? '' : ';'} ${add}` : add
+}
+
+const STATUS_STEP: Record<AppStatus, number> = {
+  Evaluated: 0, SKIP: 1, Applied: 2, Responded: 3, Interview: 4, Offer: 5, Rejected: 6, Discarded: 6,
+}
+
+/** Does moving `from` → `to` go forward? "Add to applications" on a listing
+ *  that is already tracked may move it on, never back. */
+export function isForwardStatus(from: string, to: AppStatus): boolean {
+  return STATUS_STEP[to] > (STATUS_STEP[from as AppStatus] ?? 0)
+}
+
+/** The Status cell of a tracked listing, or null when it isn't tracked. */
+export function applicationStatusOf(raw: string, company: string, role: string): string | null {
+  const lines = raw.split('\n')
+  const i = findApplicationRowIndex(lines, company, role)
+  return i === -1 ? null : splitRow(lines[i])[COL_STATUS] ?? null
 }
 
 /**
@@ -240,7 +286,7 @@ export function updateApplicationFields(
   // something hand-edited that this function has no business reshaping.
   if (patch.status !== undefined && cells.length > COL_STATUS) cells[COL_STATUS] = patch.status
   if (patch.deadline !== undefined && cells.length > COL_DEADLINE) cells[COL_DEADLINE] = patch.deadline
-  if (patch.notes !== undefined && cells.length > COL_NOTES) cells[COL_NOTES] = patch.notes
+  if (patch.notes !== undefined && cells.length > COL_NOTES) cells[COL_NOTES] = appendNote(cells[COL_NOTES], patch.notes)
   lines[index] = joinRow(cells)
   return lines.join('\n')
 }
@@ -252,14 +298,13 @@ export function updateApplicationStatus(
   status: AppStatus,
 ): string {
   const lines = raw.split('\n')
-  const c = company.trim().toLowerCase()
-  const r = role.trim().toLowerCase()
+  const key = livenessKey(company, role)
   let mutated = false
   for (let i = 0; i < lines.length; i++) {
     if (!isTableDataRow(lines[i])) continue
     const cells = splitRow(lines[i])
     if (cells.length < 6) continue
-    if (cells[2].toLowerCase() === c && cells[3].toLowerCase() === r) {
+    if (livenessKey(cells[2], cells[3]) === key) {
       cells[5] = status
       lines[i] = joinRow(cells)
       mutated = true

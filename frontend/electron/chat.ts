@@ -41,6 +41,7 @@ import type {
   ChatRuntimeSnapshot,
   ChatSessionsFile,
 } from '../src/lib/chat/types'
+import { signalGroup, stopGroup } from '../src/lib/spawnRunner'
 import { isLivePhase } from '../src/lib/chat/types'
 import { withCardDigest } from '../src/lib/chat/digest'
 import {
@@ -322,6 +323,8 @@ async function sendMessage(
       shell: false,
       env: d.getEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
+      // Its own process group, so Stop also reaches the scripts it started.
+      detached: process.platform !== 'win32',
     })
   } catch (e) {
     // A synchronous spawn failure would otherwise strand the runtime in
@@ -412,7 +415,10 @@ function stopMessage(sessionId: unknown): boolean {
   if (!active || typeof sessionId !== 'string' || active.sessionId !== sessionId) return false
   active.stopped = true
   dispatch({ type: 'stopping' })
-  return active.child.kill('SIGTERM')
+  const { pid } = active.child
+  if (pid === undefined) return false
+  void stopGroup(pid)
+  return true
 }
 
 // ─── Proposal decisions ───────────────────────────────────────────────────────
@@ -462,7 +468,7 @@ function normalizeDecision(value: unknown, at: string): ChatProposalDecision {
 export function killChatChild(): void {
   if (active) {
     if (runtime?.isLive()) runtime.dispatch({ type: 'interrupted' })
-    try { active.child.kill('SIGTERM') } catch { /* already gone */ }
+    if (active.child.pid !== undefined) signalGroup(active.child.pid, 'SIGTERM')
     active = null
   }
   runtime?.flush()
@@ -480,7 +486,7 @@ export function setChatDir(dir: string): void {
   if (chatDir === dir && runtime) return
   if (active) {
     if (runtime?.isLive()) emit(runtime.dispatch({ type: 'interrupted' }))
-    try { active.child.kill('SIGTERM') } catch { /* already gone */ }
+    if (active.child.pid !== undefined) void stopGroup(active.child.pid)
     active = null
   }
   runtime?.flush()

@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
-  META_NAME, entryMatches, findEntry, metaPathFor, parseMeta, planMetaUpdate, readMeta, serializeMeta,
+  META_NAME, entryMatches, findEntry, metaPathFor, parseMeta, planMetaUpdate, readMeta, readMetaResult, serializeMeta,
   updateMeta, updateMetaAsync,
 } from './app-meta.mjs'
 import { APPLICATIONS_SCAFFOLD } from './profile-core.mjs'
@@ -198,4 +198,36 @@ test('CLI: set-referral, set-dates, add-note, show, remove-note', () => {
   assert.equal(run('show', '7').status, 2)
   const text = readFileSync(join(root, 'data', META_NAME), 'utf-8')
   assert.match(text, /by: Jordan P\./)
+})
+
+/* ───── a file that cannot be read in full is never written over ──── */
+
+test('a YAML typo: updates throw and change nothing, reads report it', async () => {
+  const { root, appsFile } = makeRoot()
+  updateMeta({ appsFile, target: { num: 2 }, patch: { referral: { by: 'Jordan P.' }, addNote: 'keep me' } })
+  const file = metaPathFor(appsFile)
+  const good = readFileSync(file, 'utf-8')
+  const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { env: { ...process.env, CAREER_OPS_ROOT: root }, encoding: 'utf-8' })
+  for (const [broken, why] of [
+    [good.replace('by: Jordan P.', 'by: Jordan: referral'), /YAML error on line \d+/],
+    [good.replace('applications:', 'aplications:'), /no `applications:` list/],
+    [good.replace('num: 2', 'nmu: 2'), /entry 1 has no valid application number/],
+  ]) {
+    writeFileSync(file, broken)
+    const patch = { addNote: 'new' }
+    assert.throws(() => updateMeta({ appsFile, target: { num: 1 }, patch }), (e) => e.code === 'EBADMETA' && why.test(e.message))
+    await assert.rejects(updateMetaAsync({ appsFile, target: { num: 1 }, patch }), { code: 'EBADMETA' })
+    assert.equal(run('add-note', '1', 'new').status, 2)
+    assert.equal(readFileSync(file, 'utf-8'), broken, 'nothing written')
+    assert.deepEqual(readMeta(appsFile), [], 'the list shape is unchanged')
+    assert.match(readMetaResult(appsFile).error, why)
+    const list = run('list')
+    assert.equal(list.status, 2)
+    assert.match(list.stderr, why)
+    assert.deepEqual(JSON.parse(run('list', '--json').stdout), [])
+  }
+  writeFileSync(file, good)
+  updateMeta({ appsFile, target: { num: 1 }, patch: { addNote: 'new' } })
+  assert.equal(readMeta(appsFile).length, 2)
+  assert.equal(readMetaResult(appsFile).error, null)
 })

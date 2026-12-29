@@ -33,13 +33,13 @@
  * Exit codes: 0 ok, 2 usage error.
  */
 
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, readdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 import { parseStoryBank } from './lib/story-bank.mjs';
 import {
-  slugify,
+  resolveSlug,
   parseFrontmatter,
   freshness,
 } from './lib/company-research-core.mjs';
@@ -49,14 +49,14 @@ import {
   predictedCompetencyGaps,
   _resetQuestionIds,
 } from './lib/mock-interview-core.mjs';
+import { todayLocal } from './lib/status-ledger.mjs';
+import { dataRootFor } from './lib/data-root.mjs';
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+// Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
+const ROOT = dataRootFor(dirname(dirname(fileURLToPath(import.meta.url))));
 const BANK_FILE = join(ROOT, 'interview-prep', 'story-bank.md');
 const COMPANIES_DIR = join(ROOT, 'data', 'companies');
 
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 /* ── CLI parsing ──────────────────────────────────────────────────────────── */
 
@@ -117,16 +117,17 @@ function extractSection(content, heading) {
 
 let interviewStyle = '';
 let researchNote = 'none — no cached deep research';
-const artifactPath = join(COMPANIES_DIR, `${slugify(company)}.md`);
+const researchSlug = resolveSlug(company, existsSync(COMPANIES_DIR) ? readdirSync(COMPANIES_DIR).map((f) => f.replace(/\.md$/, '')) : []);
+const artifactPath = join(COMPANIES_DIR, `${researchSlug}.md`);
 if (existsSync(artifactPath)) {
   const content = readFileSync(artifactPath, 'utf8');
   const fm = parseFrontmatter(content);
-  const f = freshness(fm, today());
+  const f = freshness(fm, todayLocal());
   if (f.state === 'fresh') {
     interviewStyle = extractSection(content, 'Interview Style');
-    researchNote = `data/companies/${slugify(company)}.md (cached ${f.ageDays}d ago)`;
+    researchNote = `data/companies/${researchSlug}.md (cached ${f.ageDays}d ago)`;
   } else {
-    researchNote = `data/companies/${slugify(company)}.md (${f.state}) — re-run deep mode; Interview Style not used`;
+    researchNote = `data/companies/${researchSlug}.md (${f.state}) — re-run deep mode; Interview Style not used`;
   }
 }
 
@@ -149,7 +150,7 @@ if (asJson) {
     company,
     role,
     archetypes,
-    researched: today(),
+    researched: todayLocal(),
     deepResearch: researchNote,
     bankExists,
     storyCount: stories.length,

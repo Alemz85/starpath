@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  buildListingDateQueries, compactSpan, dateCue, listingDateKey, postedDateOf,
+  buildListingDateQueries, compactSpan, dateCue, knownDeadline, listingDateKey, postedDateOf,
 } from './listingDates'
 
 const NOW = new Date(2026, 9, 20, 15, 0, 0) // 20 Oct 2026, local
@@ -56,7 +56,8 @@ test('buildListingDateQueries: one query per listing, newest URL from score hist
       { company: 'Nimbus Robotics', role: 'Strategy Analyst', url: 'n/d', date: '2026-10-05' },
     ],
   )
-  assert.equal(qs.length, 2)
+  const byName = qs.filter(q => !q.key.startsWith('url|'))
+  assert.equal(byName.length, 2)
   const nimbus = qs.find(q => q.key === listingDateKey('Nimbus Robotics', 'Strategy Analyst'))!
   assert.equal(nimbus.url, 'https://x.example/new')
   const contoso = qs.find(q => q.company === 'Contoso Labs')!
@@ -67,4 +68,38 @@ test('postedDateOf reads the map by the company|role key', () => {
   const map = { [listingDateKey('Nimbus Robotics', 'Strategy Analyst')]: { deadline: null, postedDate: '2026-10-01', firstSeen: null } }
   assert.equal(postedDateOf(map, 'NIMBUS ROBOTICS', 'strategy analyst'), '2026-10-01')
   assert.equal(postedDateOf(map, 'Contoso Labs', 'Ops Analyst'), null)
+})
+
+test('two cities of one title ask for their own dates, by URL alone', () => {
+  const row = { company: 'Nimbus Robotics', role: 'Data Graduate' }
+  const lyon = 'https://jobs.nimbus.test/1'
+  const porto = 'https://jobs.nimbus.test/2'
+  const qs = buildListingDateQueries(
+    [{ company: 'Contoso', role: 'Analyst', url: 'https://contoso.test/9' }],
+    [{ ...row, url: lyon, date: '2031-03-01' }, { ...row, url: porto, date: '2031-03-04' }],
+  )
+  const q = (url: string) => qs.find(x => x.key === listingDateKey(row.company, row.role, `${url}/?utm_source=x`))
+  assert.deepEqual([q(lyon)?.url, q(porto)?.url], [lyon, porto])
+  assert.equal(q(lyon)?.company, '', 'a miss must not fall back to the other city by name')
+  assert.equal(qs.find(x => x.key.endsWith('contoso.test/9'))?.company, 'Contoso', 'one posting: the name may answer')
+  const map = {
+    [listingDateKey('', '', lyon)]: { deadline: null, postedDate: '2031-02-01', firstSeen: null },
+    [listingDateKey(row.company, row.role)]: { deadline: null, postedDate: '2031-03-03', firstSeen: null },
+  }
+  assert.equal(postedDateOf(map, row.company, row.role, lyon), '2031-02-01')
+  assert.equal(postedDateOf(map, row.company, row.role, porto), null)
+})
+
+test('knownDeadline: the scouting row\'s, else the scan\'s, never another city\'s', () => {
+  const base = { company: 'Nimbus Robotics', role: 'Data Graduate' }
+  const lyon = { ...base, url: 'https://jobs.nimbus.test/1', match: 8.1, ease: 7.7 }
+  const porto = { ...base, url: 'https://jobs.nimbus.test/2', match: 6, ease: 5 }
+  const scouting = [
+    { ...base, num: 1, match: 8.1, ease: 7.7, deadline: '2031-01-27', report: '—' },
+    { ...base, num: 2, match: 6, ease: 5, deadline: 'n/d', report: '—' },
+  ]
+  const dates = { [listingDateKey('', '', porto.url)]: { deadline: '2031-02-10', postedDate: null, firstSeen: null } }
+  assert.equal(knownDeadline(lyon, scouting, [], dates), '2031-01-27')
+  assert.equal(knownDeadline(porto, scouting, [], dates), '2031-02-10')
+  assert.equal(knownDeadline({ ...porto, url: 'https://jobs.nimbus.test/3' }, scouting, [], dates), undefined)
 })

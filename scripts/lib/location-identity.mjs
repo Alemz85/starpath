@@ -10,8 +10,12 @@
  *
  * Fail-closed: a posting whose locations name no specific city (blank,
  * "Remote", a country or region on its own, any piece that is only that) has
- * NO tokens, which callers treat as "could be anywhere". An unknown location on
- * either side keeps today's verdict: duplicate.
+ * NO tokens, which callers treat as "could be anywhere": a duplicate of
+ * whatever is still open.
+ *
+ * It also says WHEN: a role that left its board and comes back at least
+ * REOPEN_AFTER_DAYS later is a new opening (yearly programmes reuse the title
+ * and the city), not a duplicate.
  *
  * Pure: no IO.
  */
@@ -107,37 +111,87 @@ export function locationTokens(strings) {
   return tokens;
 }
 
+// ── City words in a job title ───────────────────────────────────────────────
+
+// Hub cities (generic reference data) a title may end with: "… - Dublin".
+const HUB_CITIES = new Set([
+  'dublin', 'berlin', 'london', 'madrid', 'paris', 'amsterdam', 'munich', 'barcelona', 'copenhagen',
+  'stockholm', 'valencia', 'rotterdam', 'eindhoven', 'utrecht', 'manchester', 'cambridge', 'edinburgh',
+  'hamburg', 'dusseldorf', 'stuttgart', 'porto', 'zurich', 'zuerich', 'helsinki', 'oslo', 'krakow',
+  'budapest', 'bucharest', 'athens', 'lyon', 'antwerp', 'cork', 'aarhus', 'malmo', 'basel',
+  ...CITY_ALIASES.keys(), ...CITY_ALIASES.values(),
+]);
+
 /**
- * Record that `key` was seen at `tokens` (empty = unknown → ANY_LOCATION,
- * which blocks every later city for that key).
- *
- * @param {Map<string, Set<string>>} map
- * @param {string} key
- * @param {Set<string>|Iterable<string>} tokens
+ * Is `text` nothing but city names ("Dublin", "Lisbon / Madrid", "Milan, Italy",
+ * "Berlin (Hybrid)")? A country or region on its own is NOT: in a hub posting
+ * "… - Italy" is the market the job serves, i.e. a different job from
+ * "… - Germany".
  */
-export function recordLocations(map, key, tokens) {
-  if (!map || !key) return;
-  let set = map.get(key);
-  if (!set) { set = new Set(); map.set(key, set); }
-  const list = [...(tokens || [])];
-  if (list.length === 0) set.add(ANY_LOCATION);
-  for (const t of list) set.add(t);
+export function isCityPhrase(text) {
+  const parts = fold(text).toLowerCase().replace(MARKER_RE, ' ').replace(/[()[\]]/g, ' ')
+    .split(/[,/&]|\band\b/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return parts.some((p) => HUB_CITIES.has(p)) && parts.every((p) => HUB_CITIES.has(p) || COUNTRIES.has(p));
+}
+
+// ── Where and when a role was last seen ─────────────────────────────────────
+
+/**
+ * How long a role must have been off its board before a new posting of it, in
+ * the same city, counts as a new opening instead of a re-post. Yearly
+ * programmes come back under the same title and city with a new posting id;
+ * boards also swap one id for another within days, which is still one job.
+ */
+export const REOPEN_AFTER_DAYS = 30;
+
+const day = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(iso || '') ? Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) : NaN);
+
+/** Whole days from ISO date `a` to `b` (NaN when either is missing). */
+export function daysBetween(a, b) {
+  return Math.round((day(b) - day(a)) / 86_400_000);
 }
 
 /**
- * True only when a posting of an already-seen `key` is in a city that no
- * earlier posting of that key named: the key has a location record (a key
- * missing from `map` was seen somewhere unknown), that record is not ANY, the
- * posting has tokens, and none of them overlaps.
+ * Record that `key` was seen at `tokens` (empty = unknown → ANY_LOCATION,
+ * which blocks every later city for that key), last on `lastSeen` (ISO date).
+ * With no date the record never goes stale.
  *
- * @param {Map<string, Set<string>>|undefined} map
+ * @param {Map<string, Map<string, string>>} map key → place token → last seen
+ * @param {string} key
+ * @param {Set<string>|Iterable<string>} tokens
+ * @param {string} [lastSeen]
+ */
+export function recordLocations(map, key, tokens, lastSeen = '') {
+  if (!map || !key) return;
+  let places = map.get(key);
+  if (!places) { places = new Map(); map.set(key, places); }
+  const list = [...(tokens || [])];
+  const date = Number.isNaN(day(lastSeen)) ? '' : lastSeen.slice(0, 10);
+  for (const t of list.length ? list : [ANY_LOCATION]) {
+    const old = places.get(t);
+    if (old === undefined) places.set(t, date);
+    else if (old !== '') places.set(t, date === '' || date > old ? date : old);
+  }
+}
+
+/**
+ * True when a posting of an already-seen `key` is not the job seen before:
+ * every place it was seen in either is a different city, or had been gone for
+ * `reopenAfterDays` when this posting opened (`openedOn`). A key missing from
+ * `map` was seen somewhere unknown, and an unknown place on either side matches
+ * every city. Without `openedOn` nothing goes stale.
+ *
+ * @param {Map<string, Map<string, string>>|undefined} map
  * @param {string} key
  * @param {Set<string>} tokens
+ * @param {{openedOn?: string, reopenAfterDays?: number}} [opts]
  */
-export function isNewLocation(map, key, tokens) {
-  if (!map || !key || !tokens || tokens.size === 0) return false;
-  const seen = map.get(key);
-  if (!seen || seen.size === 0 || seen.has(ANY_LOCATION)) return false;
-  for (const t of tokens) if (seen.has(t)) return false;
+export function isNewLocation(map, key, tokens, { openedOn = '', reopenAfterDays = REOPEN_AFTER_DAYS } = {}) {
+  const places = map && key ? map.get(key) : null;
+  if (!places || places.size === 0) return false;
+  for (const [place, lastSeen] of places) {
+    const elsewhere = tokens?.size > 0 && place !== ANY_LOCATION && !tokens.has(place);
+    if (!elsewhere && !(daysBetween(lastSeen, openedOn) >= reopenAfterDays)) return false;
+  }
   return true;
 }

@@ -24,6 +24,9 @@
 
 import { parseAppRow } from './tracker-core.mjs';
 import { reportLinkTarget } from './report-link.mjs';
+import { groupByApplication } from './application-key.mjs';
+import { entryMatches } from './app-meta.mjs';
+import { historyOf, sentDateOf } from './outcome-stats.mjs';
 
 /* ───── Cadence policy ───────────────────────────────────────────────────────
  *
@@ -194,14 +197,14 @@ export function resolveReportPath(reportField, exists) {
 /**
  * Urgency band for one application.
  *
- * DATA-MODEL LIMITATION (be honest about what this measures): applications.md
- * has ONE date column — the application date — and no per-status timestamp. So
+ * LIMITATION (be honest about what this measures): the clock is the day the
+ * application was SENT (`analyze` reads it from application-meta.yml or the
+ * status log; the tracker's own date is the evaluation date, a fallback). So
  * for `responded`/`interview` the elapsed clock below is `daysSinceApp` (days
  * since you APPLIED), NOT days since the company actually replied. A row that
  * was applied to weeks ago and replied to today is already well past
  * `responded_subsequent`, so it classifies as 'overdue' immediately rather than
- * getting the intended "reply within the fresh window" nudge. Fixing this
- * properly needs a status-change date in the schema; until then treat the
+ * getting the intended "reply within the fresh window" nudge. Treat the
  * responded/interview bands as "time since application", not "time since reply".
  *
  *   applied:
@@ -263,7 +266,7 @@ const URGENCY_ORDER = { urgent: 0, overdue: 1, waiting: 2, cold: 3 };
  *
  * Pure end-to-end: raw file contents + today + options → the structured result
  * the CLI prints and daily-brief consumes. The output shape is preserved exactly
- * from the original script (entries[].{num,date,company,role,status,score,notes,
+ * from the original script (entries[].{num,date,appliedDate,company,role,status,score,notes,
  * reportPath,contacts,daysSinceApplication,daysSinceLastFollowup,followupCount,
  * urgency,nextFollowupDate,daysUntilNext} + metadata + cadenceConfig), so the
  * daily-brief consumer needs no change.
@@ -271,6 +274,8 @@ const URGENCY_ORDER = { urgent: 0, overdue: 1, waiting: 2, cold: 3 };
  * @param {object} opts
  *   - appsContent       data/applications.md content (required)
  *   - followupsContent  data/follow-ups.md content (optional)
+ *   - ledger            status-log.tsv rows (status-ledger readLedger; optional)
+ *   - meta              application-meta.yml entries (app-meta readMeta; optional)
  *   - todayIso          YYYY-MM-DD (required for deterministic output)
  *   - cadence           cadence config (defaults to DEFAULT_CADENCE)
  *   - overdueOnly       filter entries to overdue+urgent only
@@ -279,6 +284,8 @@ const URGENCY_ORDER = { urgent: 0, overdue: 1, waiting: 2, cold: 3 };
 export function analyze({
   appsContent = '',
   followupsContent = '',
+  ledger = [],
+  meta = [],
   todayIso,
   cadence = DEFAULT_CADENCE,
   overdueOnly = false,
@@ -299,13 +306,19 @@ export function analyze({
   }
 
   const entries = [];
+  const history = groupByApplication(ledger);
 
   for (const app of apps) {
     const status = normalizeStatus(app.status);
     if (!ACTIONABLE_STATUSES.includes(status)) continue;
-    if (!isIsoDate(app.date)) continue;
+    // Counting starts when it was sent, not when it was evaluated.
+    const appliedDate = sentDateOf(app, {
+      history: historyOf(app, history),
+      meta: meta.find((e) => entryMatches(e, app)) ?? null,
+    }).date;
+    if (!isIsoDate(appliedDate)) continue;
 
-    const daysSinceApp = daysBetween(app.date, todayIso);
+    const daysSinceApp = daysBetween(appliedDate, todayIso);
     const appFollowups = followupsByApp.get(app.num) || [];
     const followupCount = appFollowups.length;
 
@@ -321,12 +334,13 @@ export function analyze({
     }
 
     const urgency = computeUrgency(status, daysSinceApp, daysSinceLastFollowup, followupCount, cadence);
-    const nextFollowupDate = computeNextFollowupDate(status, app.date, lastFollowupDate, followupCount, cadence);
+    const nextFollowupDate = computeNextFollowupDate(status, appliedDate, lastFollowupDate, followupCount, cadence);
     const daysUntilNext = nextFollowupDate ? daysBetween(todayIso, nextFollowupDate) : null;
 
     entries.push({
       num: app.num,
       date: app.date,
+      appliedDate,
       company: app.company,
       role: app.role,
       status,

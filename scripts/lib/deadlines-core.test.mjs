@@ -31,6 +31,7 @@ import {
   renderDeadlines,
   buildDeadlinesMarkdown,
 } from './deadlines-core.mjs';
+import { listingDecisions } from './listing-decisions.mjs';
 
 /* ───── parseDeadline ────────────────────────────────────────────────────────*/
 
@@ -167,22 +168,25 @@ const APPS_MD = `# Applications
 
 | # | Date | Company | Role | Score | Status | PDF | Deadline | Report | Notes |
 |---|------|---------|------|-------|--------|-----|----------|--------|-------|
-| 1 | 2026-05-01 | Acme | Analyst | M8 E7 | Applied | ✅ | 2026-07-15 | — |  |
-| 2 | 2026-05-05 | Beta | PM | 7.5/10 | Interview | ❌ | Rolling | — |  |
+| 1 | 2026-05-01 | Acme | Analyst | M8 E7 | Evaluated | ✅ | 2026-07-15 | — |  |
+| 2 | 2026-05-05 | Beta | PM | 7.5/10 | Evaluated | ❌ | Rolling | — |  |
 | 3 | 2026-05-10 | Gamma | Lead | 6.0/10 | Discarded | ❌ | 2026-07-01 | — |  |
 | 4 | 2026-05-12 | Delta | Intern | 7.0/10 | Evaluated | ✅ | n/d | — |  |
 | 5 | 2026-05-15 | Epsilon | SWE | 5.5/10 | SKIP | ❌ | 2026-08-01 | — |  |
-| 6 | 2026-05-20 | Zeta | Ops | M9 E8 | Applied | ✅ | 2026-06-20 | — |  |
+| 6 | 2026-05-20 | Zeta | Ops | M9 E8 | Evaluated | ✅ | 2026-06-20 | — |  |
+| 7 | 2026-05-21 | Eta | Trader | M9 E8 | Applied | ✅ | 2026-07-01 | — |  |
+| 8 | 2026-05-22 | Theta | Buyer | M9 E8 | Interview | ✅ | n/d | — |  |
 `;
 
 test('parseApplicationsDeadlines: returns entries with known deadlines', () => {
   const entries = parseApplicationsDeadlines(APPS_MD);
-  // Row 1: Applied + date → included
-  // Row 2: Interview + Rolling → included
+  // Row 1: Evaluated + date → included
+  // Row 2: Evaluated + Rolling → included
   // Row 3: Discarded → excluded
   // Row 4: Evaluated + n/d → excluded (no deadline)
   // Row 5: SKIP → excluded
-  // Row 6: Applied + date → included
+  // Row 6: Evaluated + date → included
+  // Rows 7-8: Applied / Interview → excluded, already sent
   assert.equal(entries.length, 3);
 });
 
@@ -267,6 +271,24 @@ test('parseScoutingDeadlines: tier is preserved', () => {
   assert.equal(t1.tier, 'T1');
   const t2 = entries.find(e => e.company === 'BetaT2');
   assert.equal(t2.tier, 'T2');
+});
+
+test('scouting rows already applied to, closed or discarded are dropped, and nothing shows twice', () => {
+  const apps = `
+| 1 | 2026-06-01 | AlphaT1 | Analyst | M8.5 E7.5 | Rejected | ✅ | n/d | — |  |
+| 2 | 2026-06-02 | Contoso | Buyer | M8.5 E7.5 | Evaluated | ✅ | 2026-07-10 | — |  |
+| 3 | 2026-06-02 | Fabrikam | Buyer | M8.5 E7.5 | Evaluated | ✅ | n/d | — |  |
+`;
+  const row = (n, co, role, deadline) => `| ${n} | 2026-06-01 | ${co} | ${role} | 8.5 | 7.5 | T1 | green | — | ${deadline} | READY |  |`;
+  const scouting = [
+    row(10, 'AlphaT1', 'Analyst', '2026-07-31'), row(11, 'Contoso', 'Buyer', '2026-07-10'),
+    row(12, 'Fabrikam', 'Buyer', '2026-07-12'), row(13, 'Nimbus Robotics', 'Buyer', '2026-07-13'), row(14, 'Tailspin', 'Buyer', '2026-07-14'),
+    row(15, 'AlphaT1', 'Analyst', 'n/d'),
+  ].join('\n');
+  const decide = listingDecisions({ applications: apps, discarded: 'company\trole\tdate\turl\nTailspin\tBuyer\t2026-06-05\t' });
+  // Fabrikam stays: its application has no deadline of its own.
+  assert.deepEqual(parseScoutingDeadlines(scouting, { decide }).map((e) => e.company), ['Fabrikam', 'Nimbus Robotics']);
+  assert.equal(countMissingScoutingDeadlines(scouting, { decide }), 0);
 });
 
 /* ───── countMissing* ────────────────────────────────────────────────────────*/
@@ -404,7 +426,7 @@ test('renderDeadlines: shows no-deadline footer when ndApps>0', () => {
   const classified = classifyDeadlines([], TODAY);
   const out = renderDeadlines(classified, 3, 1);
   assert.match(out, /NO DEADLINE DATA/);
-  assert.match(out, /3 active applications/);
+  assert.match(out, /3 unsent applications/);
   assert.match(out, /1 T1\/T2 scouting entr/);
 });
 
@@ -430,13 +452,13 @@ test('buildDeadlinesMarkdown: integrates both sources and renders output', () =>
   // Should have a header
   assert.match(out, /Deadlines — 2026-06-25/);
 
-  // Acme from APPS_MD (Applied, 2026-07-15 = 20 days = "near")
+  // Acme from APPS_MD (Evaluated, 2026-07-15 = 20 days = "near")
   assert.match(out, /Acme/);
 
-  // Beta from APPS_MD (Interview, Rolling)
+  // Beta from APPS_MD (Evaluated, Rolling)
   assert.match(out, /ROLLING/);
 
-  // Zeta (Applied, 2026-06-20) was 5 days ago → MISSED
+  // Zeta (Evaluated, 2026-06-20) was 5 days ago → MISSED
   assert.match(out, /MISSED/);
 
   // AlphaT1 from scouting (T1, 2026-07-31 = 36 days = medium)

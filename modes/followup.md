@@ -48,8 +48,9 @@ Use visual indicators:
 - **waiting (X days)** — on track, follow-up scheduled
 - **COLD** — 2+ follow-ups sent, suggest closing
 
-> **Note on the urgency clock:** applications.md stores only the *application*
-> date, not a status-change date, so for Responded/Interview rows the elapsed
+> **Note on the urgency clock:** days count from when the application was *sent*
+> (`applied_at` in `application-meta.yml`, else the move to Applied in the status
+> log, else the tracker row's date, which is the evaluation date), so for Responded/Interview rows the elapsed
 > time is measured from when you applied, not from when the company replied. A
 > row applied to long ago but replied to recently reads as OVERDUE, not URGENT.
 > Trust the Status + the reply context in the linked report over the raw band.
@@ -176,7 +177,7 @@ After showing all drafts, summarize:
 | Responded | inside reply window | Every 3 days | No limit |
 | Interview | thank-you window | Every 3 days | No limit |
 
-The Responded/Interview "days" are counted from the application date, not the
-reply date (applications.md has no status-change timestamp) — see the note under
+The Responded/Interview "days" are counted from the day the application was sent,
+not the reply date — see the note under
 Step 2. These defaults can be overridden via
 `node scripts/followup-cadence.mjs --applied-days N`.

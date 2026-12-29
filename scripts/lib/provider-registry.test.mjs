@@ -31,7 +31,7 @@ function tmpProviders(files) {
 
 test('the built-in providers load alphabetically (deterministic priority)', async () => {
   const { providers, skipped } = await loadProviders();
-  assert.deepEqual(providers.map((p) => p.id), ['ashby', 'greenhouse', 'lever', 'smartrecruiters', 'workday']);
+  assert.deepEqual(providers.map((p) => p.id), ['amazon', 'ashby', 'deel', 'google-careers', 'greenhouse', 'lever', 'sitemap', 'smartrecruiters', 'workday']);
   assert.deepEqual(skipped, []);
   for (const p of providers) assert.equal(providerProblem(p), '');
 });
@@ -207,7 +207,7 @@ test('every provider fetches its board through the board helpers', () => {
   for (const f of readdirSync(PROVIDERS_DIR).filter((x) => x.endsWith('.mjs') && !x.endsWith('.test.mjs'))) {
     const src = readFileSync(join(PROVIDERS_DIR, f), 'utf8');
     const fetchBody = src.slice(src.indexOf('async fetch('), src.indexOf('async enrich(') > 0 ? src.indexOf('async enrich(') : undefined);
-    assert.match(fetchBody, /ctx\.(getBoardJson|postBoardJson)\(/, `${f} fetches its board without the board limits`);
+    assert.match(fetchBody, /ctx\.(getBoardJson|postBoardJson|getBoardText)\(/, `${f} fetches its board without the board limits`);
     assert.doesNotMatch(fetchBody, /ctx\.(getJson|postJson)\(/, `${f} fetches its board with the plain helpers`);
   }
 });

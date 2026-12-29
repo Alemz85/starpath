@@ -25,22 +25,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  slugify,
+  resolveSlug,
   artifactPath,
   freshness,
   validateArtifact,
   parseFrontmatter,
 } from './lib/company-research-core.mjs';
+import { todayLocal } from './lib/status-ledger.mjs';
+import { dataRootFor } from './lib/data-root.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
+const ROOT = dataRootFor(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'));
 const COMPANIES_DIR = path.join(ROOT, 'data', 'companies');
 
-function today() {
-  return new Date().toISOString().slice(0, 10);
+
+/** Its slug on disk: a legal form ("B.V.", "GmbH") never hides a cached artifact. */
+function slugOf(name) {
+  const files = fs.existsSync(COMPANIES_DIR) ? fs.readdirSync(COMPANIES_DIR) : [];
+  return resolveSlug(name, files.filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)));
 }
 
 function readArtifact(name) {
-  const rel = artifactPath(name);
+  const rel = artifactPath(slugOf(name));
   const abs = path.join(ROOT, rel);
   if (!fs.existsSync(abs)) return { rel, abs, exists: false, content: null };
   return { rel, abs, exists: true, content: fs.readFileSync(abs, 'utf8') };
@@ -51,7 +57,7 @@ function cmdPath(name) {
     console.error('usage: company-research.mjs path "<company>"');
     process.exit(2);
   }
-  console.log(artifactPath(name));
+  console.log(artifactPath(slugOf(name)));
 }
 
 function cmdCheck(name, { json }) {
@@ -59,7 +65,7 @@ function cmdCheck(name, { json }) {
     console.error('usage: company-research.mjs check "<company>" [--json]');
     process.exit(2);
   }
-  const slug = slugify(name);
+  const slug = slugOf(name);
   const { rel, exists, content } = readArtifact(name);
 
   if (!exists) {
@@ -70,7 +76,7 @@ function cmdCheck(name, { json }) {
   }
 
   const v = validateArtifact(content, { expectedSlug: slug });
-  const f = freshness(v.frontmatter, today());
+  const f = freshness(v.frontmatter, todayLocal());
 
   const out = {
     company: v.frontmatter.company || name,
@@ -119,7 +125,7 @@ function cmdList({ staleOnly, json }) {
     const content = fs.readFileSync(path.join(COMPANIES_DIR, file), 'utf8');
     const fm = parseFrontmatter(content);
     const v = validateArtifact(content, { expectedSlug: slug });
-    const f = freshness(fm, today());
+    const f = freshness(fm, todayLocal());
     rows.push({
       slug,
       company: fm.company || slug,

@@ -52,7 +52,7 @@ Leer `user/portals.yml` que contiene:
 Para empresas con API pública o feed estructurado, usar la respuesta JSON/XML como complemento rápido de Nivel 1. Es más rápido que Playwright y reduce errores de scraping visual.
 
 **Implementación recomendada — invocar `scripts/scan.mjs`:** en lugar de hacer fetch HTTP empresa por empresa, ejecutar **una sola vez** `node scripts/scan.mjs` con la herramienta Bash. Este script ya hace el trabajo completo de Nivel 2:
-- Fetch en paralelo (CONCURRENCY=10) de Greenhouse, Ashby, Lever, Workday, SmartRecruiters, Teamtailor, BambooHR.
+- Fetch en paralelo (CONCURRENCY=10) de Greenhouse, Ashby, Lever, Workday y SmartRecruiters, y de los sitios de empleo propios que tienen provider (`scripts/providers/`: amazon, google-careers, deel, sitemap). Teamtailor y BambooHR no: esas empresas van por el Nivel 3.
 - Aplica los filtros de `user/portals.yml` (title_filter, lang_filter, location).
 - Deduplica contra `data/scan-history.tsv` (URL + company+role).
 - Append directo a `data/pipeline.md` y actualiza `data/scan-history.tsv`.
@@ -127,7 +127,7 @@ Los niveles son aditivos — se ejecutan todos, los resultados se mezclan y dedu
       - **company**: después del " @ " en el título, o extraer del dominio/path
    c. Acumular en lista de candidatos (dedup con Nivel 1+2)
 
-   Después, para cada empresa en `tracked_companies` con `enabled: true`, sin `api:` y con `scan_query` (`scan_method: websearch`), lo mismo con su `scan_query`. **Filtro de marca:** si la entrada tiene `brand: low`, no ejecutar su WebSearch (cada búsqueda cuesta tokens); anotarla en «Saltadas por marca baja» del resumen. Excepción: en un FILTERED RUN que nombra la empresa explícitamente, ejecutarla igualmente.
+   Después, para cada empresa en `tracked_companies` con `enabled: true`, sin `api:` y con `scan_query` (`scan_method: websearch`), lo mismo con su `scan_query`. Saltar las que el Nivel 2 ya leyó hoy (línea `✓ {empresa}` en la salida de `scan.mjs`). **Filtro de marca:** si la entrada tiene `brand: low`, no ejecutar su WebSearch (cada búsqueda cuesta tokens); anotarla en «Saltadas por marca baja» del resumen. Excepción: en un FILTERED RUN que nombra la empresa explícitamente, ejecutarla igualmente.
 
 6. **Filtrar por título** usando `title_filter` de `user/portals.yml`:
    - Al menos 1 keyword de `positive` debe aparecer en el título (case-insensitive)
@@ -136,7 +136,7 @@ Los niveles son aditivos — se ejecutan todos, los resultados se mezclan y dedu
 
 7. **Deduplicar** contra 3 fuentes:
    - `scan-history.tsv` → URL exacta ya vista
-   - `applications.md` → empresa + rol normalizado ya evaluado
+   - `applications.md` → misma empresa + rol + **ciudad**, evaluado hace menos de 30 días. Otra ciudad, u otra convocatoria del mismo programa (id nuevo, la anterior cerrada hace más de un mes), es una oferta nueva
    - `pipeline.md` → URL exacta ya en pendientes o procesadas
 
 7.5. **Verificar liveness de resultados de WebSearch (Nivel 3)** — ANTES de añadir a pipeline:
@@ -169,7 +169,7 @@ Los niveles son aditivos — se ejecutan todos, los resultados se mezclan y dedu
 
 8. **Para cada oferta nueva verificada que pase filtros**:
    a. Add to the `pipeline.md` "Pending" section: `- [ ] {url} | {company} | {title}`
-   b. Registrar en `scan-history.tsv`: `{url}\t{date}\t{query_name}\t{title}\t{company}\tadded`
+   b. Registrar en `scan-history.tsv` con **todas** las columnas de la cabecera, en su orden (§ Scan History): `location` va antes de `status`, vacía si no se conoce, y `{date}` se repite en `scan_dates`
 
 9. **Ofertas filtradas por título**: registrar en `scan-history.tsv` con status `skipped_title`
 10. **Ofertas duplicadas**: registrar con status `skipped_dup`

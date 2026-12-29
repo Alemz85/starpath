@@ -15,7 +15,7 @@ import { FEATURE_IDS } from '../src/types'
 import type { AppStatus } from '../src/types'
 import https from 'https'
 import http from 'http'
-import { exec, spawn, ChildProcess, execFile } from 'child_process'
+import { exec, spawn, execFile } from 'child_process'
 import { promisify } from 'util'
 import {
   openDb, closeDb, shutdownDb, rebuildDb, startWatcher, restartWatcher,
@@ -44,8 +44,16 @@ import { logoCacheNames, outcomeForStatus, provisionalIsStale, RATE_LIMIT_PAUSE_
 import { withCacheFlag } from '../src/lib/cacheFlag'
 import { load as loadYaml } from 'js-yaml'
 import type { AgentMessage, MessageStatus, MessageStatusResult } from '../src/lib/messages'
-import type { AppMetaEntry, AppMetaPatch, AppMetaUpdateRequest, AppMetaUpdateResult } from '../src/lib/appMeta'
+import type { AppMetaEntry, AppMetaPatch, AppMetaReadResult, AppMetaUpdateRequest, AppMetaUpdateResult } from '../src/lib/appMeta'
 import { openableUrl } from '../src/lib/listingUrl'
+import { createSpawnRunner } from '../src/lib/spawnRunner'
+import { closeAction, isAppUrl, isWebUrl } from '../src/lib/windowPolicy'
+import { watchFiles } from '../src/lib/fileWatch'
+import { localToday } from '../src/lib/today'
+import {
+  updateApplicationFieldsLocked, upsertApplicationLocked,
+  type ApplicationWriteResult, type TrackerModules,
+} from '../src/lib/trackerWrite'
 
 const execAsync = promisify(exec)
 
@@ -213,6 +221,7 @@ function applyDataRoot(prev: DataRootState | null, next: DataRootState): void {
     } catch (e) {
       console.error('[db] cache swap after a data-root change failed:', e)
     }
+    watchListingLogs(base)
   }
   if (!prev) return
   console.log(`[data-root] ${prev.kind} → ${next.kind} (${next.root ?? 'no repo'})`)
@@ -460,7 +469,11 @@ let mainWindow: BrowserWindow | null = null
 let sidebarVisible = true
 
 function menuCommand(id: string): () => void {
-  return () => { mainWindow?.webContents.send('menu:command', id) }
+  return () => {
+    // The menu bar still works while the window is hidden; its commands act in it.
+    if (mainWindow && !mainWindow.isVisible()) showMainWindow()
+    mainWindow?.webContents.send('menu:command', id)
+  }
 }
 
 function buildMenu(): Menu {
@@ -559,6 +572,18 @@ ipcMain.handle('app:set-sidebar-visible', (_e, visible: unknown) => {
   Menu.setApplicationMenu(buildMenu())
 })
 
+// An isolated run (STARPATH_USER_DATA: tests, screenshots) opens without
+// taking focus or switching Spaces, so it never pulls the user off their work.
+function showMainWindow(): void {
+  if (process.env.STARPATH_USER_DATA) mainWindow?.showInactive()
+  else mainWindow?.show()
+}
+
+// Links out of the app go to the browser, and only web addresses do.
+function openOutside(url: string): void {
+  if (isWebUrl(url)) void shell.openExternal(openableUrl(url))
+}
+
 function createWindow(): void {
   nativeTheme.themeSource = 'dark'
   Menu.setApplicationMenu(buildMenu())
@@ -610,12 +635,7 @@ function createWindow(): void {
   mainWindow.on('resize', saveBounds)
   mainWindow.on('move', saveBounds)
 
-  // An isolated run (STARPATH_USER_DATA: tests, screenshots) opens without
-  // taking focus or switching Spaces, so it never pulls the user off their work.
-  mainWindow.once('ready-to-show', () => {
-    if (process.env.STARPATH_USER_DATA) mainWindow?.showInactive()
-    else mainWindow?.show()
-  })
+  mainWindow.once('ready-to-show', showMainWindow)
 
   if (isDev) {
     mainWindow.loadURL(DEV_URL)
@@ -626,17 +646,29 @@ function createWindow(): void {
 
   // Intercept navigation — open external links in browser, not in app
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(openableUrl(url))
+    openOutside(url)
     return { action: 'deny' }
   })
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith('http://localhost') && !url.startsWith('app://')) {
+    if (!isAppUrl(url, isDev ? DEV_URL : null)) {
       event.preventDefault()
-      shell.openExternal(openableUrl(url))
+      openOutside(url)
     }
   })
 
+  // macOS: ⌘W hides the window (src/lib/windowPolicy.ts). The run list lives in
+  // it, so running workers stay visible and can be stopped when it comes back.
+  mainWindow.on('close', (event) => {
+    const win = mainWindow
+    if (!win) return
+    const action = closeAction({ platform: process.platform, quitting: isCleaningUp, fullScreen: win.isFullScreen() })
+    if (action === 'close') return
+    event.preventDefault()
+    if (action === 'hide') { win.hide(); return }
+    win.once('leave-full-screen', () => { win.hide() })
+    win.setFullScreen(false)
+  })
   mainWindow.on('closed', () => { mainWindow = null })
 }
 
@@ -784,7 +816,7 @@ ipcMain.handle('app:select-cv-pdf', async () => {
 
 ipcMain.handle('app:open-external', (_e, url: unknown) => {
   const u = validateString(url, 'url')
-  if (u.startsWith('http://') || u.startsWith('https://')) shell.openExternal(openableUrl(u))
+  openOutside(u)
 })
 
 // Reveal a file in the OS file manager (Finder / Explorer). Path is
@@ -1022,6 +1054,36 @@ ipcMain.handle('tracker:amend-status', async (_e, req: unknown): Promise<StatusA
   }
 })
 
+// Add / refresh an application row, or set its deadline and notes. The whole
+// read → transform → write runs here under the tracker lock
+// (src/lib/trackerWrite.ts), so a merge or a status change that lands between
+// the click and the write is kept.
+async function writeApplications(
+  write: (appsFile: string, mods: TrackerModules) => Promise<ApplicationWriteResult>,
+): Promise<ApplicationWriteResult> {
+  try {
+    const hit = await resolveForRenderer('data/applications.md')
+    if (!hit || !hit.s.repoPath) return { ok: false, error: 'No repo path configured', code: 'ENOREPO' }
+    const refusal = demoWriteRefusal(hit.s.kind, hit.r, hit.s.isPersonal)
+    if (refusal) return { ok: false, error: refusal, code: 'EDEMO' }
+    const [lock, atomic, ledger] = await Promise.all([
+      importRepoModule<TrackerModules['lock']>(hit.s.repoPath, 'scripts/lib/dir-lock.mjs'),
+      importRepoModule<TrackerModules['atomic']>(hit.s.repoPath, 'scripts/lib/write-file-atomic.mjs'),
+      importRepoModule<TrackerModules['ledger']>(hit.s.repoPath, 'scripts/lib/status-ledger.mjs'),
+    ])
+    return await write(hit.r.abs, { lock, atomic, ledger })
+  } catch (e) {
+    const err = e as Error & { code?: string }
+    return { ok: false, error: err.message, code: err.code ?? null }
+  }
+}
+
+ipcMain.handle('tracker:upsert-application', (_e, args: unknown) =>
+  writeApplications((file, mods) => upsertApplicationLocked(file, args, mods)))
+
+ipcMain.handle('tracker:update-application-fields', (_e, args: unknown) =>
+  writeApplications((file, mods) => updateApplicationFieldsLocked(file, args, mods)))
+
 ipcMain.handle('tracker:status-history', async (_e, query: unknown): Promise<StatusLogEntry[]> => {
   const q = (query && typeof query === 'object' ? query : {}) as StatusHistoryQuery
   const hit = await resolveForRenderer('data/applications.md')
@@ -1051,6 +1113,8 @@ ipcMain.handle('tracker:status-history', async (_e, query: unknown): Promise<Sta
 
 interface AppMetaModule {
   readMeta: (appsFile: string) => AppMetaEntry[]
+  /** Absent in older checkouts. */
+  readMetaResult?: (appsFile: string) => AppMetaReadResult
   updateMetaAsync: (req: {
     appsFile: string
     target: { num: number; company?: string; role?: string }
@@ -1097,18 +1161,29 @@ function sanitizeMetaPatch(raw: unknown): AppMetaPatch {
   return out
 }
 
-ipcMain.handle('app-meta:list', async (): Promise<AppMetaEntry[]> => {
+async function readAppMeta(): Promise<AppMetaReadResult> {
   const hit = await resolveForRenderer('data/applications.md')
-  if (!hit || !hit.s.repoPath) return []
+  if (!hit || !hit.s.repoPath) return { entries: [], error: null }
+  let mod: AppMetaModule
   try {
-    const mod = await importRepoModule<AppMetaModule>(hit.s.repoPath, 'scripts/lib/app-meta.mjs')
-    return mod.readMeta(hit.r.abs)
+    mod = await importRepoModule<AppMetaModule>(hit.s.repoPath, 'scripts/lib/app-meta.mjs')
   } catch (e) {
     // Older checkouts have no app-meta module: no context, not an error.
-    console.error('[app-meta] list failed:', e)
-    return []
+    console.error('[app-meta] module missing:', e)
+    return { entries: [], error: null }
   }
-})
+  try {
+    return mod.readMetaResult?.(hit.r.abs) ?? { entries: mod.readMeta(hit.r.abs), error: null }
+  } catch (e) {
+    console.error('[app-meta] read failed:', e)
+    return { entries: [], error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+// `list` is the entries alone; `read` also says when the file is broken, so it
+// never passes for an empty one.
+ipcMain.handle('app-meta:list', async (): Promise<AppMetaEntry[]> => (await readAppMeta()).entries)
+ipcMain.handle('app-meta:read', (): Promise<AppMetaReadResult> => readAppMeta())
 
 ipcMain.handle('app-meta:update', async (_e, req: unknown): Promise<AppMetaUpdateResult> => {
   try {
@@ -1273,7 +1348,11 @@ ipcMain.handle('shell:run', async (_e, cmd: unknown, args: unknown) => {
 
 // ─── IPC: Shell (streaming spawn) ─────────────────────────────────────────────
 
-const spawnedProcesses = new Map<string, ChildProcess>()
+// Processes, their groups and the one-run-per-id rule: src/lib/spawnRunner.ts.
+const spawnRunner = createSpawnRunner({
+  output: (id, chunk) => mainWindow?.webContents.send('shell:output', id, chunk),
+  done:   (id, code)  => mainWindow?.webContents.send('shell:done', id, code),
+})
 
 // Every claude worker runs least-privilege. The renderer names the worker kind
 // with `--starpath-worker <kind>`; this swaps it for the flags derived from
@@ -1310,8 +1389,9 @@ ipcMain.handle('shell:spawn', async (_e, id: unknown, cmd: unknown, args: unknow
   const c = validateString(cmd, 'cmd')
   if (!Array.isArray(args) || !args.every(a => typeof a === 'string')) throw new Error('args must be string[]')
   let argv = args as string[]
-  if (c === 'claude') {
-    try {
+  const run = spawnRunner.open(sid)
+  try {
+    if (c === 'claude') {
       const repo = getRepoPath() ?? ''
       const caps = await workerCapabilities(repo)
       argv = caps.expandWorkerArgs(argv, { tmpdirs: caps.osTmpdirs(), cwds: caps.osCwds(repo) })
@@ -1320,53 +1400,23 @@ ipcMain.handle('shell:spawn', async (_e, id: unknown, cmd: unknown, args: unknow
       if (argv.includes('--append-system-prompt-file')) {
         argv = withCacheFlag(argv, await claudeHelpText(spawnEnv(await getDataRoot())))
       }
-    } catch (e) {
-      mainWindow?.webContents.send('shell:output', sid, `❌ Refused: ${e instanceof Error ? e.message : String(e)}\n`)
-      mainWindow?.webContents.send('shell:done', sid, 1)
+    }
+    const s = await getDataRoot()
+    // Streaming spawns are work (scans, evaluations, tailoring): the demo
+    // refuses them the same way a failed spawn reports, so the Activity panel
+    // shows why instead of hanging.
+    if (demoSpawnRefusal(s.kind)) {
+      spawnRunner.refuse(run, `${DEMO_READ_ONLY_TOOLTIP}: this action is disabled while the demo is shown.\n`)
       return
     }
+    spawnRunner.launch(run, c, argv, { cwd: getRepoPath() ?? app.getPath('home'), env: spawnEnv(s) })
+  } catch (e) {
+    spawnRunner.refuse(run, `❌ Refused: ${e instanceof Error ? e.message : String(e)}\n`)
   }
-  const s = await getDataRoot()
-  // Streaming spawns are work (scans, evaluations, tailoring): the demo
-  // refuses them the same way a failed spawn reports, so the Activity panel
-  // shows why instead of hanging.
-  const refusal = demoSpawnRefusal(s.kind)
-  if (refusal) {
-    mainWindow?.webContents.send('shell:output', sid, `${DEMO_READ_ONLY_TOOLTIP}: this action is disabled while the demo is shown.\n`)
-    mainWindow?.webContents.send('shell:done', sid, 1)
-    return
-  }
-  const repoPath = getRepoPath() ?? app.getPath('home')
-  // stdio: ['ignore', 'pipe', 'pipe'] closes stdin entirely — without this,
-  // `claude -p` waits 3s for stdin and emits a warning before proceeding.
-  const proc = spawn(c, argv, {
-    cwd: repoPath,
-    shell: false,
-    env: spawnEnv(s),
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  spawnedProcesses.set(sid, proc)
-  proc.on('error', (err: Error) => {
-    mainWindow?.webContents.send('shell:output', sid, `❌ Spawn error: ${err.message}`)
-    mainWindow?.webContents.send('shell:done', sid, -1)
-    spawnedProcesses.delete(sid)
-  })
-  proc.stdout?.on('data', (chunk: Buffer) => {
-    mainWindow?.webContents.send('shell:output', sid, chunk.toString())
-  })
-  proc.stderr?.on('data', (chunk: Buffer) => {
-    mainWindow?.webContents.send('shell:output', sid, chunk.toString())
-  })
-  proc.on('close', (code: number | null) => {
-    mainWindow?.webContents.send('shell:done', sid, code ?? 0)
-    spawnedProcesses.delete(sid)
-  })
 })
 
 ipcMain.handle('shell:kill', (_e, id: unknown) => {
-  const sid = validateString(id, 'id')
-  spawnedProcesses.get(sid)?.kill()
-  spawnedProcesses.delete(sid)
+  spawnRunner.stop(validateString(id, 'id'))
 })
 
 // ─── IPC: Logo cache ─────────────────────────────────────────────────────────
@@ -1509,6 +1559,23 @@ async function fetchCompanyLogo(name: string, base: string | null): Promise<stri
 // rebuilt from them, kept in sync via mtime checks + a chokidar watcher.
 // Schema bumps drop and rebuild — see electron/db/schema.ts.
 
+// Files the renderer reads directly, outside the cache: a scheduled scan or a
+// CLI edit that only touches these refreshes the app too. The reload they
+// trigger only reads, so the app's own Hide or status change costs one extra
+// reload and never loops. application-meta.yml sits beside the real
+// applications.md (with profiles, not in data/).
+const LISTING_LOGS = ['scan-history.tsv', 'hidden.tsv', 'discarded.tsv', 'status-log.tsv']
+let stopListingLogs: (() => void) | null = null
+
+function watchListingLogs(base: string): void {
+  stopListingLogs?.()
+  const data = path.join(base, 'data')
+  let appsDir = data
+  try { appsDir = path.dirname(fs.realpathSync(path.join(data, 'applications.md'))) } catch { /* no tracker yet */ }
+  const files = [...LISTING_LOGS.map(f => path.join(data, f)), path.join(appsDir, 'application-meta.yml')]
+  stopListingLogs = watchFiles(files, () => mainWindow?.webContents.send('db:changed', ['listing-logs']))
+}
+
 const watcherCallbacks = {
   onChanged: (sources: string[]) => mainWindow?.webContents.send('db:changed', sources),
 }
@@ -1622,6 +1689,7 @@ ipcMain.handle('profile:switch', async (_e, slug: unknown) => {
     } catch (e) {
       console.error('[profile] cache swap after switch failed:', e)
     }
+    watchListingLogs(base)
     // Existing data-refresh channel first (the data store re-pulls on it),
     // then the profile-specific event for the switcher/list surfaces.
     mainWindow?.webContents.send('db:changed', ALL_SOURCES)
@@ -1667,6 +1735,8 @@ interface NetworkLensModule {
     applicationsRaw: string | null
     scoutingRaw: string | null
     outreachRaw: string | null
+    discardedRaw: string | null
+    historyRaw: string | null
     today: string
   }) => unknown
 }
@@ -1677,15 +1747,17 @@ ipcMain.handle('network:overview', async () => {
   try {
     // Code from the repo, data through the data root (readPersonal).
     const lens = await importRepoModule<NetworkLensModule>(repoPath, 'scripts/lib/network-lens-core.mjs')
-    const [networkRaw, applicationsRaw, scoutingRaw, outreachRaw] = await Promise.all([
+    const [networkRaw, applicationsRaw, scoutingRaw, outreachRaw, discardedRaw, historyRaw] = await Promise.all([
       readPersonal('data/network.md'),
       readPersonal('data/applications.md'),
       readPersonal('data/scouting.md'),
       readPersonal('data/outreach.md'),
+      readPersonal('data/discarded.tsv'),
+      readPersonal('data/score-history.tsv'),
     ])
     return lens.buildNetworkOverview({
-      networkRaw, applicationsRaw, scoutingRaw, outreachRaw,
-      today: new Date().toISOString().slice(0, 10),
+      networkRaw, applicationsRaw, scoutingRaw, outreachRaw, discardedRaw, historyRaw,
+      today: localToday(),
     })
   } catch (e) {
     // Older repos without the lens core (or a genuinely broken file) must not
@@ -1747,17 +1819,16 @@ app.on('window-all-closed', () => {
 // (awaited), then exit hard once cleanup is actually done.
 let isCleaningUp = false
 app.on('before-quit', async (event) => {
-  if (isCleaningUp) return
   event.preventDefault()
+  if (isCleaningUp) return // a second ⌘Q while the first is still cleaning up
   isCleaningUp = true
-  for (const proc of spawnedProcesses.values()) {
-    try { proc.kill() } catch { /* already gone */ }
-  }
-  spawnedProcesses.clear()
+  // Workers and the scripts they started; waits a few seconds at most.
+  const workersGone = spawnRunner.stopAll().catch(e => { console.error('[shutdown] workers:', e) })
   // The chat child is tracked separately (electron/chat.ts owns it) — killing
   // it here also flushes the interrupted runtime so the next launch can show
   // the partial reply instead of losing it.
   try { killChatChild() } catch (e) { console.error('[shutdown] chat cleanup failed:', e) }
+  await workersGone
   try {
     await shutdownDb()
   } catch (e) {
@@ -1768,4 +1839,5 @@ app.on('before-quit', async (event) => {
 
 app.on('activate', () => {
   if (mainWindow === null) createWindow()
+  else if (!mainWindow.isVisible()) showMainWindow()
 })

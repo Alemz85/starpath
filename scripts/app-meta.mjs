@@ -21,7 +21,7 @@
 
 import { join } from 'node:path'
 import { dataRootFor, repoRootFrom } from './lib/data-root.mjs'
-import { findEntry, metaPathFor, readMeta, resolveApp, updateMeta } from './lib/app-meta.mjs'
+import { findEntry, metaPathFor, readMetaResult, resolveApp, updateMeta } from './lib/app-meta.mjs'
 
 const argv = process.argv.slice(2)
 const VALUE_FLAGS = new Set(['--by', '--contact', '--date', '--applied', '--closed', '--outcome'])
@@ -64,6 +64,16 @@ function render(app, entry) {
   return lines.join('\n')
 }
 
+/** The file's entries; a problem with the file goes to stderr and exit code 2. */
+function readEntries() {
+  const { entries, error } = readMetaResult(appsFile)
+  if (error) {
+    console.error(`error: ${error} (${metaPathFor(appsFile)})`)
+    process.exitCode = 2
+  }
+  return { entries, error }
+}
+
 function write(num, patch) {
   const out = updateMeta({ appsFile, target: { num }, patch })
   if (JSON_OUT) return console.log(JSON.stringify(out))
@@ -75,13 +85,16 @@ function main() {
   switch (command) {
     case 'show': {
       const app = resolveApp(appsFile, { num: numArg(first) })
-      const entry = findEntry(readMeta(appsFile), app)
-      if (JSON_OUT) return console.log(JSON.stringify({ app, entry }))
+      const { entries, error } = readEntries()
+      const entry = findEntry(entries, app)
+      if (JSON_OUT) return console.log(JSON.stringify(error ? { app, entry, error } : { app, entry }))
+      if (error && !entry) return
       return console.log(render(app, entry))
     }
     case 'list': {
-      const entries = readMeta(appsFile)
+      const { entries, error } = readEntries()
       if (JSON_OUT) return console.log(JSON.stringify(entries))
+      if (error && !entries.length) return
       if (!entries.length) return console.log(`No application context yet (${metaPathFor(appsFile)}).`)
       return console.log(entries.map((e) => render(e, e)).join('\n\n'))
     }

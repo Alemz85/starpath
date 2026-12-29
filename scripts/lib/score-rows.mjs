@@ -18,6 +18,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { lockPathFor, withLockSync } from './dir-lock.mjs'
 import { SCORE_HISTORY_HEADER } from './profile-core.mjs'
+import { cellSafe } from './scouting-core.mjs'
 import { writeFileAtomic } from './write-file-atomic.mjs'
 
 export const HISTORY_COLUMNS = SCORE_HISTORY_HEADER.split('\t')
@@ -29,6 +30,9 @@ const SUMMARY_REQUIRED = ['date', 'company', 'role', 'tier', 'verdict']
 /** One cell: nullish → '', and anything that would split the row (tab, CR, LF) → a space. */
 const cell = (v) => (v === null || v === undefined ? '' : String(v)).replace(/[\t\r\n]+/g, ' ').trim()
 
+// Spelled as the trackers spell them (a `|` becomes `/`), so names match across files.
+const NAME_COLUMNS = new Set(['company', 'role'])
+
 /**
  * A TSV line from an object keyed by column name. Unknown keys and missing
  * required keys are errors (a typo'd column would otherwise vanish silently).
@@ -39,7 +43,7 @@ export function buildRow(columns, obj, required, label) {
   if (unknown.length) throw new Error(`${label}: unknown column(s) ${unknown.join(', ')}`)
   const missing = required.filter((k) => !cell(obj[k]))
   if (missing.length) throw new Error(`${label}: missing required column(s) ${missing.join(', ')}`)
-  return columns.map((c) => cell(obj[c])).join('\t')
+  return columns.map((c) => (NAME_COLUMNS.has(c) ? cellSafe(cell(obj[c])) : cell(obj[c]))).join('\t')
 }
 
 /**

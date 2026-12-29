@@ -112,16 +112,31 @@ export function indexScoreHistory(text) {
   return out;
 }
 
+/** The index entry for a company + role on any date (every posting and city it was evaluated for). */
+function historyAnyDate(history, company, role) {
+  const prefix = historyKey(company, role, '');
+  const all = { keys: new Set(), cities: new Set() };
+  for (const [k, e] of history) {
+    if (!k.startsWith(prefix)) continue;
+    for (const v of e.keys) all.keys.add(v);
+    for (const v of e.cities) all.cities.add(v);
+  }
+  return all;
+}
+
 /**
  * Resolve one side's identity.
  *   { company, role, date }  the row or addition
  *   report                   parseReportHeader() of its report, or null
  *   history                  indexScoreHistory() result, or null
+ *   anyDate                  true for an applications.md row: its date is when it
+ *                            was promoted or applied to, not when it was evaluated,
+ *                            so with no hit on the date every date counts
  * → { key, city, ambiguous, source } — `ambiguous` when score-history holds
  * several listings for this company + role + date and nothing narrower said
  * which one this is.
  */
-export function resolveIdentity({ company, role, date } = {}, { report = null, history = null } = {}) {
+export function resolveIdentity({ company, role, date } = {}, { report = null, history = null, anyDate = false } = {}) {
   let key = '';
   let city = '';
   let source = '';
@@ -131,7 +146,7 @@ export function resolveIdentity({ company, role, date } = {}, { report = null, h
     city = cityKey(report.location);
     if (key) source = 'report';
   }
-  const h = history?.get(historyKey(company, role, date));
+  const h = history?.get(historyKey(company, role, date)) ?? (anyDate && history && !key ? historyAnyDate(history, company, role) : undefined);
   if (h) {
     if (!key) {
       if (h.keys.size === 1) { key = [...h.keys][0]; source = 'score-history'; }

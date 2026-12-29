@@ -42,6 +42,7 @@ import { dataRootFor, repoRootFrom } from './lib/data-root.mjs'
 import { lockPathFor, withLockSync } from './lib/dir-lock.mjs'
 import { writeFileAtomic } from './lib/write-file-atomic.mjs'
 import { SOURCES } from './lib/messages-core.mjs'
+import { todayLocal } from './lib/status-ledger.mjs'
 import { messagesPathFor, postMessage, readMessages, setMessageStatus } from './lib/messages-store.mjs'
 import {
   checkJdPath, closeInPipeline, flaggedBefore, messageKey, parkInPipeline, parkMessage, parkedEntries, requeueInPipeline, savedJdFor,
@@ -62,7 +63,6 @@ const ROOT = process.env.CAREER_OPS_ROOT || dataRootFor(REPO)
 const PIPELINE = join(ROOT, 'data/pipeline.md')
 const MESSAGES = messagesPathFor(ROOT)
 
-const today = () => new Date().toISOString().slice(0, 10)
 const readPipeline = () => (existsSync(PIPELINE) ? readFileSync(PIPELINE, 'utf-8') : '')
 
 function usage(msg) {
@@ -93,7 +93,7 @@ function assertJdFile(rel) {
 function park() {
   const source = (flag('--source') ?? 'eval').toLowerCase()
   if (!SOURCES.includes(source)) usage(`--source must be one of ${SOURCES.join(', ')}`)
-  const input = { url: flag('--url'), company: flag('--company'), role: flag('--role'), why: flag('--why'), date: today() }
+  const input = { url: flag('--url'), company: flag('--company'), role: flag('--role'), why: flag('--why'), date: todayLocal() }
   const result = editPipeline('browser-read park', (text) => parkInPipeline(text, input))
   const post = parkMessage({ url: input.url.trim(), company: result.company, role: result.role, why: input.why, source })
   // One alert per posting, whatever URL form or free-form message named it first.
@@ -107,7 +107,7 @@ function park() {
 function requeue() {
   const jdFile = checkJdPath(flag('--jd-file'))
   assertJdFile(jdFile)
-  const input = { url: flag('--url'), jdFile, company: flag('--company'), role: flag('--role'), date: today() }
+  const input = { url: flag('--url'), jdFile, company: flag('--company'), role: flag('--role'), date: todayLocal() }
   const result = editPipeline('browser-read requeue', (text) => requeueInPipeline(text, input))
   const key = messageKey(input.url.trim())
   const open = readMessages(MESSAGES).filter((m) => m.key === key && m.status === 'open')
@@ -118,7 +118,7 @@ function requeue() {
 }
 
 function close() {
-  const input = { url: flag('--url'), why: flag('--why'), company: flag('--company'), role: flag('--role'), date: today() }
+  const input = { url: flag('--url'), why: flag('--why'), company: flag('--company'), role: flag('--role'), date: todayLocal() }
   const result = editPipeline('browser-read close', (text) => closeInPipeline(text, input))
   const key = messageKey(input.url.trim())
   const open = readMessages(MESSAGES).filter((m) => m.key === key && m.status === 'open')

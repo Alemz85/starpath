@@ -140,3 +140,9 @@ export function normalizeUrl(raw: string): string {
     return raw.trim().toLowerCase()
   }
 }
+
+/** A posting URL as a join key, or '' when the cell holds no web address. */
+export function postingKey(url: string | null | undefined): string {
+  const u = (url ?? '').trim()
+  return /^https?:\/\//i.test(u) ? normalizeUrl(u) : ''
+}

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  mirroredPathCandidates, reportFileStem, reportIdentity, reportKey, reportLinkTarget,
+  applicationOfListing, isOtherPosting, mirroredPathCandidates, reportFileStem, reportIdentity, reportKey, reportLinkTarget,
   reportPathCandidates, reportTitle, resolveReport, sameReportListing, trackerReportLinks,
 } from './reportMatch'
 import { findReport } from '@/components/chat/cards/cardData'
@@ -173,4 +173,29 @@ test('reportNumberFor finds the row by a percent-encoded link to the report', ()
   assert.equal(reportNumberFor({ scouting, applications, reportPath: LYON.path, company: 'x', role: 'y' }), 11)
   // And by the file-name rule when there's no path yet.
   assert.equal(reportNumberFor({ scouting, applications, reportPath: null, company: 'Nimbus Robotics', role: 'Process Analyst Intern 2027 Lyon' }), 11)
+})
+
+// ─── applicationOfListing ────────────────────────────────────────────────────
+
+test('applicationOfListing: an application for another posting of the title is not this one', () => {
+  const lyon = { ...report('reports/tier-1/Nimbus Robotics - Data Graduate.md', 'Nimbus Robotics', 'Data Graduate'), url: 'https://jobs.nimbus.test/1' }
+  const app = { company: 'Nimbus Robotics', role: 'Data Graduate', report: `[#1](${lyon.path})` }
+  const ask = (url?: string) => applicationOfListing([app], [lyon], { company: 'nimbus robotics', role: 'Data Graduate', url })
+  assert.equal(ask('https://jobs.nimbus.test/1/'), app)
+  assert.equal(ask('https://jobs.nimbus.test/2'), null)
+  assert.equal(ask(undefined), app, 'no URL to compare: by name')
+  assert.equal(applicationOfListing([{ ...app, report: '—' }], [lyon], { ...app, url: 'https://jobs.nimbus.test/2' })?.role, 'Data Graduate')
+})
+
+test('resolveReport: the posting URL beats the name, and another city\'s report is never borrowed', () => {
+  const lyonUrl = 'https://jobs.nimbus.test/1'
+  const portoUrl = 'https://jobs.nimbus.test/2'
+  const lyon = { ...report('reports/tier-1/Nimbus Robotics - Data Graduate.md', 'Nimbus Robotics', 'Data Graduate'), url: lyonUrl }
+  const postings = [{ url: lyonUrl }, { url: portoUrl }]
+  const rows = [{ company: 'Nimbus Robotics', role: 'Data Graduate', report: `[#1](${lyon.path})` }]
+  const ask = (url: string, p = postings) => resolveReport([lyon], { company: 'Nimbus Robotics', role: 'Data Graduate', url }, rows, p)
+  assert.equal(ask(`${lyonUrl}?utm_source=x`), lyon)
+  assert.equal(ask(portoUrl), null)
+  assert.equal(ask('https://nimbus.test/new-link', [{ url: 'https://nimbus.test/new-link' }]), lyon, 'a changed link is still the same listing')
+  assert.equal(isOtherPosting(lyonUrl, '', postings), false)
 })

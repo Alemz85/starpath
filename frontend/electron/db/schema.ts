@@ -28,7 +28,10 @@ import type Database from 'better-sqlite3'
 // v11: the Want axis is renamed Match everywhere (score_history, scouting and
 // applications: `want` → `match`), so a cache built before it has the old
 // column name; rebuild.
-export const SCHEMA_VERSION = 11
+// v12: applications.num and scouting.num are plain columns, no longer the
+// primary key: a hand-edited tracker can repeat a number, and both rows must
+// load (verify-pipeline warns about it). Order by num, then rowid.
+export const SCHEMA_VERSION = 12
 
 const TABLES = [
   `CREATE TABLE IF NOT EXISTS _meta (
@@ -37,7 +40,7 @@ const TABLES = [
   )`,
 
   `CREATE TABLE IF NOT EXISTS applications (
-    num         INTEGER PRIMARY KEY,
+    num         INTEGER NOT NULL,
     date        TEXT NOT NULL,
     company     TEXT NOT NULL,
     role        TEXT NOT NULL,
@@ -62,7 +65,7 @@ const TABLES = [
   )`,
 
   `CREATE TABLE IF NOT EXISTS scouting (
-    num            INTEGER PRIMARY KEY,
+    num            INTEGER NOT NULL,
     date           TEXT NOT NULL,
     company        TEXT NOT NULL,
     role           TEXT NOT NULL,

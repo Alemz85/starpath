@@ -69,3 +69,30 @@ test('a row with an unusable rate is ignored, and append refuses to write one', 
   assert.deepEqual(JSON.parse(out), [null, 0, 5])
   assert.equal(file, tsv, 'nothing written')
 })
+
+test('append refuses a rate that falls as pay rises, against fresh rows of the same country and type only', () => {
+  const head = 'country\tgross_band_eur\teffective_rate\tsource\tlast_updated\temployment_type'
+  const tsv = [head,
+    `FR\t30000\t0.2\tcalc A\t${today}\temployee`,
+    `FR\t50000\t0.28\tcalc B\t${today}\temployee`,
+    `FR\t60000\t0.1\told calc\t2020-01-01\temployee`,
+    `FR\t60000\t0\tquoted net\t${today}\temployee`,
+    `FR\t35000\t0.05\tcalc C\t${today}\tintern`,
+    `PT\t45000\t0.1\tcalc D\t${today}\temployee`,
+  ].join('\n') + '\n'
+  const { out } = inDir(tsv, `
+    const say = async (gross, effective_rate) => t.append({ country: 'FR', gross, effective_rate, source: 'x' }).then(() => 'saved', (e) => e.message)
+    console.log(JSON.stringify([await say(40000, 0.3), await say(40000, 0.15), await say(40000, 0.24), await say(50000, 0.29)]))`)
+  const [high, low, fits, correction] = JSON.parse(out)
+  assert.match(high, /rate 0\.3 at €40000 is above the cached 0\.28 at €50000 \(calc B, .*Not saved\. Check the source again/)
+  assert.match(low, /rate 0\.15 at €40000 is below the cached 0\.2 at €30000/)
+  assert.equal(fits, 'saved')
+  assert.equal(correction, 'saved', 'a row of the same band is being corrected, not contradicted')
+})
+
+test('of two rows from one day the later one wins', () => {
+  const head = 'country\tgross_band_eur\teffective_rate\tsource\tlast_updated\temployment_type'
+  const tsv = [head, `FR\t30000\t0.25\tfirst\t${today}\temployee`, `FR\t30000\t0.21\tcorrected\t${today}\temployee`, `FR\t30000\t0.4\tolder\t2020-01-01\temployee`].join('\n') + '\n'
+  const { out } = inDir(tsv, `console.log((await t.lookup('FR', 30000)).source)`)
+  assert.equal(out, 'corrected')
+})

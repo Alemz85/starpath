@@ -412,3 +412,14 @@ test('renderSummary: no actionable entries → guidance line', () => {
   const out = renderSummary(r);
   assert.match(out, /No active applications to track/);
 });
+
+test('the clock starts when the application was sent, not when it was evaluated', () => {
+  const appsContent = '| 4 | 2031-03-01 | Contoso | Buyer | M8.0 E7.0 | Applied | ✅ | n/d | — |  |';
+  const move = { num: 4, company: 'Contoso', role: 'Buyer', from: 'Evaluated', to: 'Applied', date: '2031-03-28', source: 'cli', note: '' };
+  const run = (extra) => analyze({ appsContent, todayIso: '2031-03-29', ...extra }).entries[0];
+  assert.equal(run({}).daysSinceApplication, 28); // nothing better on record
+  const logged = run({ ledger: [move] });
+  assert.deepEqual([logged.daysSinceApplication, logged.urgency, logged.nextFollowupDate], [1, 'waiting', '2031-04-04']);
+  const byHand = run({ ledger: [move], meta: [{ num: 4, company: 'Contoso', role: 'Buyer', applied_at: '2031-03-20' }] });
+  assert.deepEqual([byHand.appliedDate, byHand.urgency], ['2031-03-20', 'overdue']);
+});

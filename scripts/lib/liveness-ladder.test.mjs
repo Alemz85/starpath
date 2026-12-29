@@ -8,7 +8,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HttpError } from './http.mjs';
-import { climbLadder, resolvePosting, judgePostingHtml, htmlToText, jobPostingsFromJsonLd, extractJd, allRungsFailed } from './liveness-ladder.mjs';
+import { climbLadder, resolvePosting, judgePostingHtml, htmlToText, jobPostingsFromJsonLd, extractJd, allRungsFailed, applicationFormAsks } from './liveness-ladder.mjs';
+import { jsonLdPay } from './posting-pay.mjs';
+import { render } from '../fetch-posting.mjs';
 import { parsePostingUrl, postingApiUrls, isSafeSegment } from './ats-url.mjs';
 import { checkPosting, toOutcome } from './liveness-check.mjs';
 
@@ -42,7 +44,7 @@ const page = (extra = '', status = 200, headers = {}) => ({ status, headers, tex
 test('posting URLs map to hard-coded API hosts, safe segments only', () => {
   const gh = parsePostingUrl('https://job-boards.greenhouse.io/nimbus-demo/jobs/4417');
   assert.deepEqual([gh.ats, gh.org, gh.id], ['greenhouse', 'nimbus-demo', '4417']);
-  assert.equal(postingApiUrls(gh, 'x').perJob, 'https://boards-api.greenhouse.io/v1/boards/nimbus-demo/jobs/4417');
+  assert.equal(postingApiUrls(gh, 'x').perJob, 'https://boards-api.greenhouse.io/v1/boards/nimbus-demo/jobs/4417?questions=true');
   const eu = parsePostingUrl('https://job-boards.eu.greenhouse.io/nimbus-demo/jobs/9');
   assert.equal(postingApiUrls(eu, 'x').board, 'https://boards-api.greenhouse.io/v1/boards/nimbus-demo/jobs', 'EU pages use the global API host: boards-api.eu.greenhouse.io does not resolve');
 
@@ -51,7 +53,7 @@ test('posting URLs map to hard-coded API hosts, safe segments only', () => {
 
   const ab = parsePostingUrl('https://jobs.ashbyhq.com/lumen-demo/0a1b2c3d-1111-2222-3333-444455556666');
   assert.equal(postingApiUrls(ab, 'x').perJob, null, 'Ashby has no single-posting endpoint');
-  assert.equal(postingApiUrls(ab, 'x').board, 'https://api.ashbyhq.com/posting-api/job-board/lumen-demo');
+  assert.equal(postingApiUrls(ab, 'x').board, 'https://api.ashbyhq.com/posting-api/job-board/lumen-demo?includeCompensation=true');
 
   const sr = parsePostingUrl('https://careers.smartrecruiters.com/Orchard/744000012345678-buyer');
   assert.equal(postingApiUrls(sr, 'x').perJob, 'https://api.smartrecruiters.com/v1/companies/Orchard/postings/744000012345678');
@@ -319,4 +321,76 @@ test('Ashby: a page that settles nothing stays undecided', async () => {
   assert.equal((await ashby(ashbyPage(200, null))).verdict, null, 'a 200 with no posting');
   assert.equal((await ashby(ashbyPage(200, { id: 'another', title: 'X' }))).verdict, null, 'another posting');
   assert.equal((await ashby({ status: 404, headers: {}, text: '<html>not found</html>' })).verdict, null, 'a bare 404');
+});
+
+// ── What the evaluator is given ─────────────────────────────────────────────
+
+test('extractJd keeps every city, the main one first, each once', () => {
+  const place = (ats, json) => extractJd(ats, json).location;
+  assert.equal(place('workday', { jobPostingInfo: { location: 'Lyon, France', additionalLocations: ['Porto, Portugal', 'Lyon, France'] } }), 'Lyon, France; Porto, Portugal');
+  assert.equal(place('lever', { categories: { location: 'Lyon', allLocations: ['Lyon', 'Porto'] } }), 'Lyon; Porto');
+  assert.equal(place('ashby', { location: 'Lyon', secondaryLocations: [{ location: 'Vienna' }, { location: 'Porto' }] }), 'Lyon; Vienna; Porto');
+  assert.equal(place('amazon', { normalized_location: 'Lyon, FRA', locations: ['{"normalizedLocation":"Lyon, FRA"}', '{"normalizedLocation":"Porto, PRT"}', '{oops'] }), 'Lyon, FRA; Porto, PRT');
+  assert.equal(place('greenhouse', { location: { name: 'Lyon, France' } }), 'Lyon, France');
+});
+
+test('extractJd builds a SmartRecruiters place from its parts when fullLocation is only punctuation', () => {
+  const place = (location) => extractJd('smartrecruiters', { location }).location;
+  assert.equal(place({ city: 'Porto', country: 'pt', fullLocation: ', ' }), 'Porto, PT');
+  assert.equal(place({ city: 'Porto', region: 'Norte', country: 'pt', fullLocation: '' }), 'Porto, Norte, PT');
+  assert.equal(place({ city: 'Porto', country: 'pt', fullLocation: 'Porto, Portugal' }), 'Porto, Portugal');
+  assert.equal(place(undefined), '');
+});
+
+test('a Pay line appears when the source states pay, and only then', () => {
+  assert.equal(extractJd('lever', { salaryRange: { currency: 'EUR', interval: 'per-year-salary', min: 32000, max: 38000 } }).pay, 'EUR 32,000–38,000 per year');
+  const compensation = { compensationTierSummary: '€32K – €38K', summaryComponents: [{ compensationType: 'Salary', interval: '1 YEAR', currencyCode: 'EUR', minValue: 32000, maxValue: 38000 }] };
+  assert.equal(extractJd('ashby', { compensation }).pay, '€32K – €38K (EUR per year)');
+  assert.equal(extractJd('ashby', { compensation, shouldDisplayCompensationOnJobPostings: false }).pay, '');
+  assert.equal(extractJd('workday', { jobPostingInfo: {} }).pay, '');
+  const shown = { url: 'u', exitCode: 0, verification: 'active', title: 'Analyst', location: 'Lyon', description: 'x' };
+  assert.match(render({ ...shown, pay: 'EUR 1,500 per month' }), /^Pay: EUR 1,500 per month$/m);
+  assert.doesNotMatch(render({ ...shown, pay: '' }), /^Pay:/m);
+});
+
+test('jsonLdPay reads the shapes sites use', () => {
+  assert.equal(jsonLdPay({ baseSalary: { currency: 'EUR', value: { value: 1600, unitText: 'MONTH' } } }), 'EUR 1,600 per month');
+  assert.equal(jsonLdPay({ baseSalary: { currency: 'EUR', value: { minValue: 30000 } } }), 'EUR from 30,000');
+  assert.equal(jsonLdPay({ baseSalary: 30000, salaryCurrency: 'EUR' }), 'EUR 30,000');
+  for (const none of [undefined, {}, { baseSalary: { currency: 'EUR', value: { minValue: 0, maxValue: 0 } } }, { baseSalary: null }]) assert.equal(jsonLdPay(none), '');
+});
+
+test('a Greenhouse JD ends with what its application form asks', async () => {
+  const yesNo = [{ label: 'Yes', value: 1 }, { label: 'No', value: 0 }];
+  const q = (label, over = {}) => ({ label, required: true, description: null, fields: [{ name: 'question_1', type: 'multi_value_single_select', values: yesNo }], ...over });
+  const job = {
+    id: 4417, title: 'Operations Working Student', location: { name: 'Lyon, France' }, content: '&lt;p&gt;Run the depot.&lt;/p&gt;',
+    questions: [
+      q('First Name', { fields: [{ name: 'first_name', type: 'input_text', values: [] }] }),
+      q('Cover Letter', { fields: [{ name: 'cover_letter', type: 'input_file', values: [] }] }),
+      q('I am enrolled at a university in Lyon until at least March 2032.'),
+      q('When can you start?', { fields: [{ name: 'question_2', type: 'multi_value_single_select', values: [{ label: '1 February 2031' }, { label: '1 March 2031' }] }] }),
+      q('Favourite colour?', { required: false, fields: [{ name: 'question_3', type: 'multi_value_single_select', values: [{ label: 'Red' }, { label: 'Blue' }] }] }),
+      q('Latitude', { fields: [{ name: 'latitude', type: 'input_hidden', values: [] }] }),
+    ],
+  };
+  const http = fakeHttp({ 'boards/nimbus-demo/jobs/4417?questions=true': job });
+  const { jd } = await resolvePosting('https://job-boards.greenhouse.io/nimbus-demo/jobs/4417', { http });
+  assert.equal(jd.description, [
+    'Run the depot.', '', 'Application form asks',
+    '- Cover Letter (required)',
+    '- I am enrolled at a university in Lyon until at least March 2032. (required)',
+    '- When can you start? (required) [choices: 1 February 2031 / 1 March 2031]',
+    '- Favourite colour? (optional)',
+  ].join('\n'));
+  assert.equal(applicationFormAsks(undefined), '');
+  assert.equal(extractJd('greenhouse', { ...job, questions: [] }).description, 'Run the depot.');
+});
+
+test('smartrecruiters: a posting its API calls inactive is closed, though it still answers 200', async () => {
+  const url = 'https://jobs.smartrecruiters.com/Orchard/744000012345678';
+  const answer = (o) => fakeHttp({ 'companies/Orchard/postings/744000012345678': { id: '744000012345678', name: 'Buyer', jobAd: { sections: {} }, ...o } });
+  assert.equal((await climbLadder(url, { http: answer({ active: false }) })).verdict.result, 'expired');
+  assert.equal((await climbLadder(url, { http: answer({ active: true }) })).verdict.result, 'active');
+  assert.equal((await climbLadder(url, { http: answer({}) })).verdict.result, 'active');
 });

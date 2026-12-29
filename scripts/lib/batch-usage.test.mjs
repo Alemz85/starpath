@@ -236,14 +236,34 @@ test('a posting parked for a browser read is "parked" (skipped until a person sa
   assert.equal(reportedOutcome({ status: 'failed', error: 'JD unreachable' }), 'failed')
 })
 
-test('skipped_duplicate is its own outcome; a normal completion and a log with no summary stay "completed"', () => {
+test('skipped_duplicate is its own outcome; a reported completion is "completed"', () => {
   assert.equal(parseWorkerLog(JSON.stringify(withSummary({ status: 'skipped_duplicate', error: null }))).outcome, 'duplicate')
   const ok = parseWorkerLog(JSON.stringify(RESULT_EVENT))
   assert.equal(ok.outcome, 'completed')
   assert.equal(ok.status, 'completed')
   assert.equal(ok.reportedError, null)
-  assert.equal(parseWorkerLog('not json at all').outcome, 'completed')
-  assert.equal(reportedOutcome(null), 'completed')
+})
+
+test('a worker that exits 0 without a reported status is failed, never completed', () => {
+  assert.equal(reportedOutcome(null), 'failed')
+  assert.equal(reportedOutcome({ status: null, error: null }), 'failed')
+  for (const log of ['', 'not json at all', JSON.stringify({ ...RESULT_EVENT, result: 'I will continue with scoring next.' })]) {
+    const p = parseWorkerLog(log)
+    assert.equal(p.outcome, 'failed', log)
+    assert.match(p.reportedError, /^no result/)
+  }
+  assert.equal(parseWorkerLog(JSON.stringify({ ...RESULT_EVENT, is_error: true })).outcome, 'failed', 'an errored run is not completed')
+})
+
+test('a dead Claude login is its own outcome, read only from runs that failed', () => {
+  const said = 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`.'
+  assert.equal(parseWorkerLog(JSON.stringify({ ...RESULT_EVENT, is_error: true, result: said })).outcome, 'auth')
+  assert.equal(parseWorkerLog(`${said}\n`).outcome, 'auth')
+  assert.equal(parseWorkerLog('API Error: 401 {"type":"error","error":{"type":"authentication_error"}}').outcome, 'auth')
+  // A finished evaluation of a job about logins, and "401(k)", are not auth failures.
+  const ok = { ...RESULT_EVENT, result: `They build "failed to authenticate" alerts. ${RESULT_EVENT.result}` }
+  assert.equal(parseWorkerLog(JSON.stringify(ok)).outcome, 'completed')
+  assert.equal(parseWorkerLog('benefits: 401(k)').outcome, 'failed')
 })
 
 test('the LAST status in the result wins, and flag objects with other words are ignored', () => {

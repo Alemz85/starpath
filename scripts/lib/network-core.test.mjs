@@ -30,6 +30,7 @@ import {
   matchNetworkToPipeline,
   pathsForCompany,
   pathLabel,
+  isRecentContact,
 } from './network-core.mjs';
 
 import { companyKey as scoutingCompanyKey } from './scouting-core.mjs';
@@ -195,7 +196,7 @@ test('parseScoreCellInfo: v2 cell → Priority rank key + label; legacy → the 
 });
 
 test('parsePipelineRow reads applications/scouting leading shape', () => {
-  const appRow = '| 1 | 2026-05-05 | Acme Corp | Data Analyst | 7.2/10 | SKIP | ❌ | n/d |  |';
+  const appRow = '| 1 | 2026-05-05 | Acme Corp | Data Analyst | 7.2/10 | Evaluated | ❌ | n/d |  |';
   const r = parsePipelineRow(appRow, 'application');
   assert.equal(r.company, 'Acme Corp');
   assert.equal(r.companyKey, 'acmecorp');
@@ -750,4 +751,28 @@ test('matchNetworkToPipeline / pathsForCompany role summaries carry match, ease 
   assert.equal(gap.roles[0].scoreLabel, 'M7 · E7');
   const paths = pathsForCompany('Acme', contacts, pipe, '2026-06-24');
   assert.equal(paths.roles[0].scoreLabel, 'M8.5 · E6');
+});
+
+/* ───── Only live targets, and recent contact ─────────────────────────────── */
+
+test('parsePipeline drops closed applications, T4 rows and listings already decided', () => {
+  const apps = [
+    '| 1 | 2031-03-01 | Contoso | Graduate Analyst | M8.1 E7.6 | Rejected | ✅ | n/d | — | |',
+    '| 2 | 2031-03-01 | Fabrikam | Ops Intern | M8.1 E7.6 | Applied | ✅ | n/d | — | |',
+    '| 3 | 2031-03-01 | Litware | Buyer | M8.1 E7.6 | Discarded | ✅ | n/d | — | |',
+  ].join('\n');
+  const row = (n, co, role, tier) => `| ${n} | 2031-02-20 | ${co} | ${role} | 8.1 | 7.6 | ${tier} | green | — | n/d | | |`;
+  const scouting = [
+    row(10, 'Contoso', 'Graduate Analyst', 'T1'), row(11, 'Contoso', 'Summer Intern', 'T1'), row(12, 'Tailspin', 'Clerk', 'T4'),
+    row(13, 'Fabrikam', 'Ops Intern', 'T1'), row(14, 'Proseware', 'Buyer', 'T1'),
+  ].join('\n');
+  const got = parsePipeline(apps, scouting, { discarded: 'company\trole\tdate\turl\nProseware\tBuyer\t2031-02-21\t' });
+  assert.deepEqual(got.map((t) => `${t.company}/${t.role}/${t.source}`), ['Fabrikam/Ops Intern/application', 'Contoso/Summer Intern/scouting']);
+});
+
+test('isRecentContact: 30 days either side of today, day or month precision', () => {
+  assert.ok(isRecentContact('2031-03-08', '2031-03-29'));
+  assert.ok(isRecentContact('2031-02', '2031-03-20'));
+  assert.ok(!isRecentContact('2031-01-08', '2031-03-29'));
+  assert.ok(!isRecentContact('', '2031-03-29'));
 });

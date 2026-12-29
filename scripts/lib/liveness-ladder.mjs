@@ -50,6 +50,7 @@ import { parsePostingUrl, postingApiUrls, workdayPerJobUrl } from './ats-url.mjs
 import { greenhouseEmbedId, embedBoards } from './greenhouse-boards.mjs';
 import { SITE_API_HOSTS } from './http.mjs';
 import { amazonHit, amazonJdFields, judgeSitePage } from './site-posting.mjs';
+import { ashbyPay, jsonLdPay, leverPay } from './posting-pay.mjs';
 import { resolveDeadline, cleanId } from './listing-fields.mjs';
 import { matchExpiredText, matchListingText, hasApplyControl } from '../liveness-core.mjs';
 import { parsePostingDate } from '../scan-core.mjs';
@@ -167,6 +168,62 @@ export function judgePostingHtml(res, { now = new Date() } = {}) {
 
 const clip = (s, n = 60_000) => String(s ?? '').slice(0, n);
 
+/** Every place a payload names, the main one first, `; `-joined, each once. */
+function joinPlaces(...places) {
+  const seen = new Map();
+  for (const p of places.flat(2)) {
+    const place = String(p ?? '').replace(/\s+/g, ' ').trim();
+    if (/\p{L}/u.test(place) && !seen.has(place.toLowerCase())) seen.set(place.toLowerCase(), place);
+  }
+  return [...seen.values()].join('; ');
+}
+
+/** SmartRecruiters often sends `fullLocation: ", "`: build the place from its parts then. */
+function smartrecruitersPlace(l) {
+  if (/\p{L}/u.test(String(l?.fullLocation ?? ''))) return l.fullLocation;
+  return [l?.city, l?.region, String(l?.country ?? '').toUpperCase()].filter((x) => x && String(x).trim()).join(', ');
+}
+
+/** The places of an amazon.jobs hit (`locations` is a list of JSON strings). */
+function amazonPlaces(hit) {
+  return (Array.isArray(hit.locations) ? hit.locations : []).map((s) => {
+    try { return (typeof s === 'string' ? JSON.parse(s) : s)?.normalizedLocation; } catch { return ''; }
+  });
+}
+
+// Form fields every application has: they say nothing about the job.
+const PERSONAL_FIELDS = /^(first_name|last_name|preferred_name|email|phone)$/;
+// A choice worth showing: it names a date, a study status, a place or a work right.
+const CONDITION_RE = /\b(19|20)\d\d\b|\b(jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\b|start|availab|month|enrol|student|stud(?:y|ies)|semester|graduat|degree|universit|locat|based|relocat|office|city|country|work permit|visa|citizen|languag|fluen|proficien/i;
+const MAX_OPTIONS = 12;
+
+/**
+ * The questions of a Greenhouse application form, one line each ('' when the
+ * payload carries none). Employers put hard conditions there that the
+ * description never mentions ("I can start by 1 February 2031", "I am enrolled
+ * until …"). Posting text like any other: untrusted.
+ */
+export function applicationFormAsks(questions) {
+  const line = (s, n) => {
+    const t = htmlToText(unescapeOnce(s)).replace(/\s+/g, ' ').trim();
+    return t.length > n ? `${t.slice(0, n)}…` : t;
+  };
+  const out = [];
+  for (const q of Array.isArray(questions) ? questions : []) {
+    const fields = (Array.isArray(q?.fields) ? q.fields : []).filter((f) => f?.type !== 'input_hidden');
+    if (!fields.length || fields.some((f) => PERSONAL_FIELDS.test(String(f.name)))) continue;
+    const label = line(q.label, 600);
+    if (!label) continue;
+    const note = line(q.description, 300);
+    const options = fields.flatMap((f) => f.values ?? []).map((v) => line(v?.label, 120)).filter(Boolean);
+    const plain = options.every((o) => /^(yes|no)$/i.test(o));
+    const show = options.length > 0 && !plain && [label, ...options].some((s) => CONDITION_RE.test(s));
+    const more = options.length > MAX_OPTIONS ? ` / … (${options.length} choices)` : '';
+    out.push(`- ${label} (${q.required ? 'required' : 'optional'})${note ? ` — ${note}` : ''}${show ? ` [choices: ${options.slice(0, MAX_OPTIONS).join(' / ')}${more}]` : ''}`);
+  }
+  return out.join('\n').slice(0, 10_000);
+}
+
 /** Normalised JD from a per-job (or board-entry) payload. */
 export function extractJd(ats, json) {
   const o = json || {};
@@ -175,48 +232,56 @@ export function extractJd(ats, json) {
   let body = '';
   let posted = null;
   let deadlineFields = [];
+  let pay = '';
+  let formAsks = '';
   switch (ats) {
     case 'greenhouse':
       title = o.title; location = o.location?.name; body = unescapeOnce(o.content); posted = o.first_published || o.updated_at;
-      deadlineFields = [o.application_deadline];
+      deadlineFields = [o.application_deadline]; formAsks = applicationFormAsks(o.questions);
       break;
     case 'lever':
-      title = o.text; location = o.categories?.location;
+      title = o.text; location = joinPlaces(o.categories?.location, o.categories?.allLocations); pay = leverPay(o);
       body = [o.descriptionPlain, ...(o.lists || []).map((l) => `${l.text}\n${htmlToText(l.content)}`), o.additionalPlain].filter(Boolean).join('\n\n');
       posted = o.createdAt;
       break;
     case 'smartrecruiters': {
-      title = o.name; location = o.location?.fullLocation || o.location?.city; posted = o.releasedDate;
+      title = o.name; location = smartrecruitersPlace(o.location); posted = o.releasedDate;
       const sections = o.jobAd?.sections || {};
       body = Object.values(sections).map((s) => `${s?.title || ''}\n${s?.text || ''}`).join('\n\n');
       break;
     }
     case 'workday': {
       const i = o.jobPostingInfo || {};
-      title = i.title; location = i.location; body = i.jobDescription; posted = i.startDate; deadlineFields = [i.endDate];
+      title = i.title; location = joinPlaces(i.location, i.additionalLocations); body = i.jobDescription; posted = i.startDate; deadlineFields = [i.endDate];
       break;
     }
     case 'ashby':
-      title = o.title; location = o.location; body = o.descriptionPlain || o.descriptionHtml; posted = o.publishedAt;
+      title = o.title; location = joinPlaces(o.location, (o.secondaryLocations || []).map((l) => l?.location)); pay = ashbyPay(o);
+      body = o.descriptionPlain || o.descriptionHtml; posted = o.publishedAt;
       break;
     case 'amazon': {
       const f = amazonJdFields(o);
-      title = f.title; location = f.location; body = f.body; posted = f.posted;
+      title = f.title; location = joinPlaces(f.location, amazonPlaces(o)); body = f.body; posted = f.posted;
       break;
     }
     default:
       break;
   }
-  return jdFromFields({ title, location, body, posted, deadlineFields });
+  return jdFromFields({ title, location, body, posted, deadlineFields, pay, formAsks });
 }
 
-/** Normalise `{title, location, body (HTML or text), posted, deadlineFields}` into the JD shape. */
-export function jdFromFields({ title, location, body, posted, deadlineFields = [] }) {
+/**
+ * Normalise `{title, location, body (HTML or text), posted, deadlineFields}` into the JD shape.
+ * `pay` is what the source's structured data states; `formAsks` (applicationFormAsks)
+ * goes at the end of the description, under its own heading.
+ */
+export function jdFromFields({ title, location, body, posted, deadlineFields = [], pay = '', formAsks = '' }) {
   const description = clip(htmlToText(body));
   return {
     title: String(title ?? '').trim(),
-    location: String(location ?? '').trim(),
-    description,
+    location: String(location ?? '').replace(/ \| /g, '; ').trim(),
+    pay,
+    description: formAsks ? `${description}\n\nApplication form asks\n${formAsks}`.trim() : description,
     postedDate: parsePostingDate(posted) || '',
     deadline: resolveDeadline(deadlineFields, description) || '',
   };
@@ -274,7 +339,7 @@ function judgeAshbyPage(res, id) {
     return {
       result: 'active',
       reason: 'the Ashby page carries the posting',
-      jd: { title: p.title, location: p.locationName, body: p.descriptionHtml, posted: jobPostingsFromJsonLd(res.text)[0]?.datePosted, deadline: [p.applicationDeadline] },
+      jd: { title: p.title, location: joinPlaces(p.locationName, p.secondaryLocationNames), pay: ashbyPay(p), body: p.descriptionHtml, posted: jobPostingsFromJsonLd(res.text)[0]?.datePosted, deadline: [p.applicationDeadline] },
     };
   }
   if ((res.status === 404 || res.status === 410) && p === null) {
@@ -337,6 +402,13 @@ export async function climbLadder(url, { http, now = new Date(), workdaySites = 
     attempted.push('api-job');
     try {
       const json = await http.getJson(perJob, { type: parsed.ats, retries: 1, ...(hosts ? { hosts } : {}) });
+      // SmartRecruiters keeps answering 200 for a closed posting and says so here.
+      if (parsed.ats === 'smartrecruiters' && json?.active === false) {
+        return {
+          verdict: { result: 'expired', reason: 'smartrecruiters per-job API: active is false', via: 'api-job' },
+          errors, attempted, ats: parsed.ats,
+        };
+      }
       if (perJobMatches(parsed.ats, json, parsed.id)) {
         const hit = parsed.ats === 'amazon' ? amazonHit(json, parsed.id) : json;
         return {
@@ -384,7 +456,7 @@ export async function climbLadder(url, { http, now = new Date(), workdaySites = 
         || (withdrawn && judgeWithdrawnWorkday(res))
         || judgePostingHtml(res, { now });
     if (judged.result) {
-      const jd = judged.jd ? jdFromFields({ ...judged.jd, deadlineFields: judged.jd.deadline }) : undefined;
+      const jd = judged.jd ? jdFromFields({ ...judged.jd, pay: judged.jd.pay || jsonLdPay(jobPostingsFromJsonLd(res.text)[0]), deadlineFields: judged.jd.deadline }) : undefined;
       return { verdict: { result: judged.result, reason: judged.reason, via: 'html', ...(jd ? { jd } : {}) }, errors, attempted, ats: parsed.ats };
     }
   } catch (err) {

@@ -67,7 +67,7 @@ gap the checklist reports.
 ```bash
 node scripts/apply-kit.mjs "{Company}" "{Role}"      # readiness for one listing
 node scripts/apply-kit.mjs "{Company}" "{Role}" --json   # structured JSON
-node scripts/apply-kit.mjs --all                     # roster of every tracked listing
+node scripts/apply-kit.mjs --all                     # roster of Evaluated and Applied listings
 node scripts/apply-kit.mjs --all --json              # the roster as JSON
 node scripts/apply-kit.mjs "{Company}" "{Role}" --write  # also write reports/kits/{slug}-{role}.md
 ```

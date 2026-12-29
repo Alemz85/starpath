@@ -21,9 +21,10 @@ import {
   parseWorkday,
   applyWorkdayDetail,
   filterHealth,
+  parseScanArgs,
 } from './scan.mjs';
 import { createHttp } from './lib/http.mjs';
-import workday, { PAGE_DELAY_MS, RATE_LIMIT_PAUSE_MS } from './providers/workday.mjs';
+import workday, { LIST_CAP, PAGE_DELAY_MS, RATE_LIMIT_PAUSE_MS } from './providers/workday.mjs';
 import { makeProviderCtx } from './lib/provider-registry.mjs';
 import { HISTORY_COLUMNS, getCell, parseHistoryFile } from './lib/scan-history.mjs';
 
@@ -271,9 +272,10 @@ test('multi-city: kept when ANY city is allowed, stored as separate locations; n
 test('a role in the tracker: a new city still gets in when the city it was scored in is known', async () => {
   const dir = sandbox('');
   const titles = async () => {
-    const { rankedOffers } = await inDir(dir, () => runScan({ argv: ['--dry-run'], http: fakeClient(TABLE), log: quiet }));
+    const { rankedOffers } = await inDir(dir, () => runScan({ argv: ['--dry-run'], http: fakeClient(TABLE), log: quiet, today }));
     return rankedOffers.map((o) => o.title);
   };
+  let today = '2026-05-20';
   try {
     writeFileSync(join(dir, 'data/applications.md'), [
       '| # | Date | Company | Role | Score | Status | PDF | Deadline | Report | Notes |', '|---|---|---|---|---|---|---|---|---|---|',
@@ -286,6 +288,8 @@ test('a role in the tracker: a new city still gets in when the city it was score
     assert.ok((await titles()).includes('Operations Analyst'), 'scored in Aldervale, posted in Larkspur and Rosewood');
     history('Larkspur, Germany');
     assert.ok(!(await titles()).includes('Operations Analyst'), 'the same city is still a duplicate');
+    today = '2027-02-01';
+    assert.ok((await titles()).includes('Operations Analyst'), 'next year the same programme is a new opening');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -626,4 +630,151 @@ test('a scan where every board failed is stamped ok:false, so it does not hold t
     assert.equal(m.ok, false);
     assert.equal(m.errors, m.boards);
   } finally { rmSync(dir, { recursive: true, force: true }) }
+});
+
+// ── arguments ──────────────────────────────────────────────────────────────
+
+test('an unknown or incomplete argument never starts a scan', async () => {
+  assert.deepEqual(parseScanArgs(['--company', 'Nimbus', '--dry-run']), { dryRun: true, company: 'Nimbus' });
+  for (const bad of [['--hepl'], ['--company'], ['--company', '--dry-run'], ['Nimbus']]) assert.throws(() => parseScanArgs(bad), { code: 'EUSAGE' });
+  const dir = sandbox('');
+  const client = fakeClient(TABLE);
+  try {
+    await assert.rejects(inDir(dir, () => runScan({ argv: ['--hepl'], http: client, log: quiet })), { code: 'EUSAGE' });
+    assert.equal(client.seen.length, 0, 'nothing was fetched');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ── postings that come back ────────────────────────────────────────────────
+
+const historyWith = (rows) => HISTORY_COLUMNS.join('\t') + '\n' + rows.map((r) => HISTORY_COLUMNS.map((c) => r[c] ?? '').join('\t')).join('\n') + '\n';
+const known = (o = {}) => ({ url: 'https://boards.example.com/nimbus/4420', first_seen: '2026-10-03', portal: 'greenhouse-api', title: 'Data Analyst',
+  company: 'Nimbus Robotics', location: 'Aldervale', status: 'added', scan_dates: '2026-10-03', posting_id: '4420', ...o });
+
+test('a posting written off as expired that is on its board again returns to the inbox, once', async () => {
+  const pending = (dir) => readFileSync(join(dir, 'data/pipeline.md'), 'utf-8').split('\n').filter((l) => l.startsWith('- [ ]') && l.includes('/nimbus/4420')).length;
+  const run = (dir, today) => inDir(dir, () => runScan({ argv: [], http: fakeClient(TABLE), log: quiet, today }));
+  for (const status of ['expired', 'skipped_expired']) {
+    const dir = sandbox(historyWith([known({ status })]));
+    try {
+      await run(dir, '2026-10-10');
+      assert.equal(pending(dir), 1, status);
+      const { columns, rows } = parseHistoryFile(readFileSync(join(dir, 'data/scan-history.tsv'), 'utf-8'));
+      const mine = rows.filter((r) => r.includes('/nimbus/4420'));
+      assert.equal(mine.length, 1, 'no second history row');
+      assert.equal(getCell(mine[0], columns, 'status'), 'added');
+      await run(dir, '2026-10-11');
+      assert.equal(pending(dir), 1, 'still one line on the next scan');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  // Already scored, or simply still open: not queued again.
+  const scored = sandbox(historyWith([known({ status: 'expired' })]));
+  const open = sandbox(historyWith([known()]));
+  try {
+    writeFileSync(join(scored, 'data/score-history.tsv'), 'date\tarchetype\tcompany\trole\turl\n2026-10-04\tAnalyst\tNimbus Robotics\tData Analyst\thttps://boards.example.com/nimbus/4420\n');
+    for (const dir of [scored, open]) { await run(dir, '2026-10-10'); assert.equal(pending(dir), 0); }
+  } finally { for (const d of [scored, open]) rmSync(d, { recursive: true, force: true }); }
+});
+
+test('rows another process wrote during the scan survive the save', async () => {
+  const dir = sandbox(historyWith([known()]));
+  const file = join(dir, 'data/scan-history.tsv');
+  const client = fakeClient(TABLE);
+  const getJson = client.getJson;
+  client.getJson = async (...a) => {
+    if (!readFileSync(file, 'utf-8').includes('late.example.com')) {
+      writeFileSync(file, readFileSync(file, 'utf-8') + HISTORY_COLUMNS.map((c) => ({ url: 'https://late.example.com/1', title: 'Late Row', company: 'Contoso', status: 'added' })[c] ?? '').join('\t') + '\n');
+    }
+    return getJson(...a);
+  };
+  try {
+    await inDir(dir, () => runScan({ argv: [], http: client, log: quiet, today: '2026-10-10' }));
+    const text = readFileSync(file, 'utf-8');
+    assert.match(text, /late\.example\.com/);
+    assert.match(text, /2026-10-03\|2026-10-10/);
+    assert.match(text, /Supply Planner/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ── Workday boards larger than the API serves ──────────────────────────────
+
+test('Workday: a board cut off at the API limit is read by target country and city', async () => {
+  const bodies = [];
+  const facets = [{ facetParameter: 'locationMainGroup', values: [
+    { facetParameter: 'locationCountry', descriptor: 'Country', values: [{ id: 'c-de', descriptor: 'Germany' }, { id: 'c-zz', descriptor: 'Zenithland' }] },
+    { facetParameter: 'locations', descriptor: 'City', values: [{ id: 'l-ald', descriptor: 'Aldervale, 9 Mill Street' }, { id: 'l-zz', descriptor: 'Zenith Bay' }] },
+  ] }];
+  const item = (city, id) => ({ title: 'Finance Analyst', externalPath: `/job/${city.replace(/[^A-Za-z0-9]+/g, '-')}/Finance-Analyst_${id}`, bulletFields: [id, city] });
+  const http = { getJson: async () => ({}), postJson: async (url, body) => {
+    bodies.push(body.appliedFacets);
+    if (body.appliedFacets.locationCountry) return { total: 1, jobPostings: [item('Rosewood, Mill Lane 4', 'R-1')] };
+    if (body.appliedFacets.locations) return { total: 2, jobPostings: [item('Aldervale, 9 Mill Street', 'R-2'), item('Rosewood, Mill Lane 4', 'R-1')] };
+    return { total: LIST_CAP, facets, jobPostings: [item('Zenith Bay', 'R-9')] };
+  } };
+  const entry = { name: 'Contoso Demo', careers_url: 'https://contoso.wd3.myworkdayjobs.com/ext' };
+  const allowed = (l) => /germany|aldervale/i.test(l);
+  const ctx = (locationAllowed) => makeProviderCtx(workday, { http, api: workday.detect(entry), entry, sleep: async () => {}, maxPages: 2, locationAllowed });
+  const jobs = await workday.fetch(entry, ctx(allowed));
+  assert.deepEqual(bodies, [{}, { locationCountry: ['c-de'] }, { locations: ['l-ald'] }]);
+  assert.deepEqual(jobs.map((j) => j.location), ['Rosewood, Germany', 'Aldervale, 9 Mill Street'], 'a bullet that matches the path is the place; the country search names the country');
+  // With no location filter there is nothing to narrow by: the old behaviour, said out loud.
+  const logs = [];
+  const plain = await workday.fetch(entry, { ...ctx(null), log: (l) => logs.push(l) });
+  assert.equal(plain[0].location, 'Zenith Bay');
+  assert.match(logs.join('\n'), /rest was not read/);
+});
+
+test('Workday detail: the country joins a bare city, so a country in the location list counts', () => {
+  const info = (o) => applyWorkdayDetail({ location: '' }, { jobPostingInfo: o }).location;
+  assert.equal(info({ location: 'Rosewood', country: { descriptor: 'Germany' } }), 'Rosewood, Germany');
+  assert.equal(info({ location: 'Rosewood, Germany', country: { descriptor: 'Germany' } }), 'Rosewood, Germany');
+  assert.equal(info({ location: 'Rosewood' }), 'Rosewood');
+});
+
+test('Workday: a refused later search of a cut-off board keeps what was read', async () => {
+  const facets = [{ facetParameter: 'locationCountry', values: [{ id: 'c1', descriptor: 'Germany' }, { id: 'c2', descriptor: 'Aldervale' }] }];
+  const item = (id) => ({ title: 'Finance Analyst', externalPath: `/job/X/Finance-Analyst_${id}`, locationsText: 'X' });
+  const http = { getJson: async () => ({}), postJson: async (url, body) => {
+    const c = body.appliedFacets.locationCountry?.[0];
+    if (c === 'c1') throw Object.assign(new Error('HTTP 429'), { retryable: true });
+    return c ? { total: 1, jobPostings: [item('R-2')] } : { total: LIST_CAP, facets, jobPostings: [item('R-9')] };
+  } };
+  const entry = { name: 'Contoso Demo', careers_url: 'https://contoso.wd3.myworkdayjobs.com/ext' };
+  const logs = [];
+  const jobs = await workday.fetch(entry, makeProviderCtx(workday, { http, api: workday.detect(entry), entry, sleep: async () => {}, log: (l) => logs.push(l), locationAllowed: () => true }));
+  assert.deepEqual(jobs.map((j) => j.requisitionId), ['R-2']);
+  assert.match(logs.join('\n'), /stopped at page 1/);
+});
+
+test('Workday: "N Locations" postings get their detail first, and stay open when they get none', async () => {
+  const asked = [];
+  const http = { getJson: async (url) => { asked.push(url); if (url.endsWith('/job/late')) throw new Error('HTTP 500'); return { jobPostingInfo: { location: 'Aldervale' } }; }, postJson: async () => ({}) };
+  const entry = { name: 'Contoso Demo', careers_url: 'https://contoso.wd3.myworkdayjobs.com/ext' };
+  const ctx = makeProviderCtx(workday, { http, api: workday.detect(entry), entry, locationAllowed: (l) => l === 'Aldervale' });
+  const job = (id, location) => ({ title: 'T', url: `u/${id}`, location, _workdayPath: `/job/${id}` });
+  const jobs = [...Array.from({ length: 70 }, (_, i) => job(`fill${i}`, 'Aldervale')), job('away', 'Zenith Bay'), job('multi', '2 Locations'), job('late', '3 Locations')];
+  const out = new Map((await workday.enrich(jobs, ctx)).map((j) => [j.url, j]));
+  assert.equal(out.get('u/multi').location, 'Aldervale');
+  assert.equal(out.get('u/late').location, '', 'unknown, which the location gate keeps');
+  assert.ok(!asked.some((u) => u.endsWith('/job/away')), 'no request for a place the user does not look at');
+});
+
+test('SmartRecruiters: the place carries its country; EU Lever boards are detected', () => {
+  const at = (location) => parseSmartRecruiters([{ id: 1, name: 'T', location }], 'Demo')[0].location;
+  assert.equal(at({ city: 'Rosewood', country: 'fr', fullLocation: ', ' }), 'Rosewood, France');
+  assert.equal(at({ fullLocation: 'Rosewood, , France' }), 'Rosewood, , France');
+  assert.equal(at({ country: 'fr', fullLocation: ', ' }), 'France');
+});
+
+test('a re-post under a new id keeps the known role fresh, so it is not "new" a month later', async () => {
+  const dir = sandbox(historyWith([known({ url: 'https://boards.example.com/nimbus/1', posting_id: '1' })]));
+  const titles = async (today) => (await inDir(dir, () => runScan({ argv: [], http: fakeClient(TABLE), log: quiet, today }))).rankedOffers.map((o) => o.title);
+  try {
+    assert.ok(!(await titles('2026-10-10')).includes('Data Analyst'));
+    assert.ok(!(await titles('2026-10-30')).includes('Data Analyst'));
+    assert.ok(!(await titles('2026-11-20')).includes('Data Analyst'), 'open all along under its new id');
+    assert.ok((await titles('2027-02-01')).includes('Data Analyst'), 'gone for months, then back');
+    const { columns, rows } = parseHistoryFile(readFileSync(join(dir, 'data/scan-history.tsv'), 'utf-8'));
+    assert.equal(getCell(rows[0], columns, 'posting_id'), '1', 'only the dates change');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
