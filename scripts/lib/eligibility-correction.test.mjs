@@ -24,7 +24,7 @@ test('red blocks the listing in all three files, and leaves the older score row 
   const f = files()
   const r = correctEligibility(f, { num: 7, status: 'red', check: 'start_date', reason: 'form asks for a March start; full-time' })
   assert.equal(last(r).eligibility_flags, 'start_date:red:form asks for a March start full-time')
-  assert.deepEqual([last(r).verdict, last(r).tier], ['blocked', 'T4'])
+  assert.deepEqual([last(r).verdict, last(r).tier, last(r).priority], ['blocked', 'T4', ''], 'a blocked row has no priority')
   const row = parseScoutingRow(r.files.scouting.split('\n')[2])
   assert.deepEqual([row.eligibilityStatus, row.tier, row.hint, row.notes], ['red', 'T4', '', 'note'])
   assert.match(r.files.summaries, /\tT4\t8\t7.5\tred\tn\/a\tblocked/)

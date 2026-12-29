@@ -416,7 +416,7 @@ A top-tier-brand internship the candidate is an exact persona match for typicall
 | **Católica Lisbon** | Portugal | Spain, Brazil, Angola | Yes |
 | **Warsaw School of Economics (SGH)** | Poland | CEE | Yes |
 
-**How to apply:** list the candidate's schools; if the role's country is in any school's **primary** column → +1; if the company is a CEMS Corporate Partner (per `https://cems.org/corporate-partners` — e.g. McKinsey, BCG, L'Oréal, Mastercard, Accenture, Allianz, AXA, Danone, Henkel, ING, LVMH, Procter & Gamble, Roland Berger, Telefónica, Generali, Hermès, Schroders, Swiss Re) AND the candidate has a CEMS school AND the role is in that school's primary market → +2 instead. Secondary markets give no bonus by default. The school boost lifts Competition only; it never moves Experience bar, so it cannot break the experience wall.
+**How to apply:** list the candidate's schools; if the role's country is in any school's **primary** column → +1; if the company is a CEMS Corporate Partner (per `https://cems.org/corporate-partners` — e.g. McKinsey, BCG, L'Oréal, Mastercard, Accenture, Allianz, AXA, Danone, Henkel, LVMH, Procter & Gamble, Roland Berger, Telefónica, Generali, Hermès, Schroders, Swiss Re) AND the candidate has a CEMS school AND the role is in that school's primary market → +2 instead. Secondary markets give no bonus by default. The school boost lifts Competition only; it never moves Experience bar, so it cannot break the experience wall.
 
 #### Ease formula (summary — the script is the source of the math)
 

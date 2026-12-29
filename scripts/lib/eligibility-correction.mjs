@@ -60,7 +60,7 @@ export function correctEligibility({ scouting, history, summaries = '' }, { num,
 
   const before = { eligibility: c[at.eligibility], ease: oldEase, verdict: c[at.verdict], tier: c[at.tier] }
   const set = (o) => { for (const [k, v] of Object.entries(o)) c[at[k]] = v === null ? '' : String(v) }
-  set({ eligibility: status, eligibility_flags: status === 'green' ? '' : `${check}:${status}:${why}`, ease, priority: computePriority(match, ease), verdict, tier })
+  set({ eligibility: status, eligibility_flags: status === 'green' ? '' : `${check}:${status}:${why}`, ease, priority: verdict === 'blocked' ? null : computePriority(match, ease), verdict, tier })
   hLines[h] = c.join('\t')
 
   const hint = /^PROMOTED/i.test(row.hint) ? row.hint : promotionHintForVerdict(verdict)

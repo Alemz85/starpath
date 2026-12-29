@@ -281,7 +281,7 @@ const REAL_BRANDS = [
   'Adyen', 'Datadog', 'Salesforce', 'Oracle', 'SAP', 'IBM', 'Nvidia', 'Tesla', 'Uber', 'Airbnb', 'Shopify', 'HubSpot',
   'Zalando', 'Booking.com', 'OpenAI', 'Anthropic', 'McKinsey', 'BCG', 'Boston Consulting', 'Bain', 'Deloitte',
   'Accenture', 'PwC', 'KPMG', 'Ernst & Young', 'Goldman Sachs', 'JPMorgan', 'J.P. Morgan', 'Morgan Stanley',
-  'Mastercard', 'L\'Oréal', 'LVMH', 'Danone', 'Nestlé', 'Unilever', 'Siemens', 'Allianz', 'AXA', 'ING Bank',
+  'Mastercard', 'L\'Oréal', 'LVMH', 'Danone', 'Nestlé', 'Unilever', 'Siemens', 'Allianz', 'AXA',
   'Glassdoor', 'LinkedIn', 'Levels.fyi', 'Numbeo', 'Indeed', 'Esade', 'IESE', 'INSEAD', 'HEC Paris', 'Bocconi', 'ESSEC', 'ESCP',
 ]
 
