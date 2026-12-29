@@ -29,9 +29,10 @@
  * skipped as stale. A PROMOTED-n hint is preserved.
  *
  * Applications refresh: when a merged listing is already in
- * data/applications.md (strict company + role match), that row's Score cell
- * becomes the new `M.. E..` and its Report link the new report, so an applied
- * role never keeps a stale score after a re-evaluation.
+ * data/applications.md, that row's Score cell becomes the new `M.. E..` and
+ * its Report link the new report, so an applied role never keeps a stale score
+ * after a re-evaluation. The row must be the same listing by the identity rule
+ * above; the same title in another city is left alone.
  *
  * Rejected lines: a line that cannot be read (bad score, bad eligibility, too
  * few columns) is kept in scouting-additions/rejected/, never archived as
@@ -177,8 +178,10 @@ const history = ids.history;
 const identityOf = ids.identityOf;
 const rowLabel = (e) => `#${e.num} ${e.company} — ${e.role} (${e.date})`;
 // Additions split off as a different listing from a same-company look-alike
-// are kept out of the applications refresh, which matches on company + role.
+// are kept out of the applications refresh: with no URL, only the company and
+// role would be left to match an application on.
 const noRefresh = new Set();
+const promotedNum = (hint) => { const m = /^PROMOTED-(\d+)/i.exec(String(hint ?? '')); return m ? Number(m[1]) : undefined; };
 
 // A file holds one addition per line: one per listing from a batch worker, or
 // a whole run's rows from an app run that scored many listings at once.
@@ -211,7 +214,7 @@ for (const item of additionLines) {
         Object.assign(dup, parseScoutingRow(newLine)); // keep `existing` in sync for later additions in this batch
         ids.setIdentity(dup, additionIdentity);
         updated++;
-        merged.push({ ...addition, scoutingNum: dup.num });
+        merged.push({ ...addition, scoutingNum: dup.num, identity: additionIdentity, appNum: promotedNum(dup.hint) });
         appendDedupIndex(addition.company, addition.role, addition.date);
       }
     } else {
@@ -226,7 +229,7 @@ for (const item of additionLines) {
     const report = /^\[\d+\]/.test(addition.report) ? addition.report.replace(/^\[\d+\]/, `[${entryNum}]`) : addition.report;
     newRows.push(formatScoutingRow({ ...addition, num: entryNum, report }));
     added++;
-    const entry = { ...addition, report, scoutingNum: entryNum };
+    const entry = { ...addition, report, scoutingNum: entryNum, identity: additionIdentity };
     merged.push(entry);
     console.log(`➕ Add #${entryNum}: ${addition.company} — ${addition.role} (M ${addition.match} · E ${addition.ease}, ${addition.tier}, ${addition.eligibility.split(':')[0]})`);
     for (const c of found.conflicts) {
@@ -264,9 +267,12 @@ if (merged.length > 0 && existsSync(APPLICATIONS_FILE)) withLockSync(lockPathFor
   const updates = merged.filter((m) => !noRefresh.has(m)).map(a => ({
     company: a.company, role: a.role,
     match: Number.parseFloat(a.match), ease: Number.parseFloat(a.ease),
-    report: a.report, scoutingNum: a.scoutingNum,
+    report: a.report, scoutingNum: a.scoutingNum, identity: a.identity, appNum: a.appNum,
   }));
-  const { lines, changed, matched } = refreshApplicationRows(appLines, updates);
+  const { lines, changed, matched, unsure } = refreshApplicationRows(appLines, updates, {
+    identityOf: (row, u) => ids.identityOf(row, reportPath(u.report), { anyDate: true }),
+  });
+  for (const u of unsure) console.log(`ℹ️  applications.md #${u.num} ${u.company} — ${u.role} not refreshed from scouting #${u.update.scoutingNum}: ${u.reason}`);
   for (const c of changed) console.log(`📝 applications.md #${c.num} ${c.company} — ${c.role}: ${c.from} → ${c.to}`);
   refreshed = changed.length;
   if (refreshed > 0 && !DRY_RUN) writeFileAtomic(APPLICATIONS_FILE, lines.join('\n'));

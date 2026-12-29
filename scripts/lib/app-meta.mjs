@@ -27,6 +27,10 @@
  * as a guard against a reused number. Dates are YYYY-MM-DD strings (loaded
  * with the YAML core schema, so they never turn into Date objects).
  *
+ * A file that cannot be read in full (a YAML typo from a hand edit) is never
+ * written over: updates throw EBADMETA and change nothing, and
+ * readMetaResult() reports the problem to a reader.
+ *
  * Every write takes the applications.md tracker lock (dir-lock.mjs) and writes
  * atomically. Used by scripts/app-meta.mjs and the app's main process (through
  * importRepoModule), so keep it free of process-wide side effects.
@@ -116,14 +120,30 @@ export function normalizeEntry(raw) {
   return entry
 }
 
-/** Parse the file's text → entries (missing, empty or unparseable → []). */
-export function parseMeta(text) {
-  if (!text || !String(text).trim()) return []
+/**
+ * Parse the file's text → { entries, error }. `error` is null, or says why part
+ * of the file could not be read (a YAML typo, no `applications:` list, an entry
+ * with no number); `entries` then holds whatever could be.
+ */
+export function parseMetaResult(text) {
+  if (!text || !String(text).trim()) return { entries: [], error: null }
   let doc
-  try { doc = yaml.load(String(text), { schema: yaml.CORE_SCHEMA }) } catch { return [] }
-  const list = Array.isArray(doc) ? doc : doc?.applications
-  if (!Array.isArray(list)) return []
-  return list.map(normalizeEntry).filter(Boolean)
+  try { doc = yaml.load(String(text), { schema: yaml.CORE_SCHEMA }) } catch (e) {
+    const line = Number.isInteger(e?.mark?.line) ? ` on line ${e.mark.line + 1}` : ''
+    return { entries: [], error: `${META_NAME} has a YAML error${line}: ${e?.reason ?? e?.message ?? e}` }
+  }
+  if (doc == null) return { entries: [], error: null }
+  const list = Array.isArray(doc) ? doc : doc.applications
+  if (list === null) return { entries: [], error: null }
+  if (!Array.isArray(list)) return { entries: [], error: `${META_NAME} has no \`applications:\` list` }
+  const all = list.map(normalizeEntry)
+  const bad = all.findIndex((e) => !e)
+  return { entries: all.filter(Boolean), error: bad === -1 ? null : `${META_NAME}: entry ${bad + 1} has no valid application number (num)` }
+}
+
+/** The readable entries only (missing, empty or unparseable → []); see parseMetaResult for the error. */
+export function parseMeta(text) {
+  return parseMetaResult(text).entries
 }
 
 /** Is there anything to keep in this entry? */
@@ -227,11 +247,15 @@ export function planMetaUpdate(entries, app, patch, { today } = {}) {
 
 /* ───── I/O ──────────────────────────────────────────────────────── */
 
-/** Every entry in the meta file beside this applications.md (missing → []). */
-export function readMeta(appsFile) {
+/** The meta file beside this applications.md → { entries, error } (missing → no entries, no error). */
+export function readMetaResult(appsFile) {
   const file = metaPathFor(appsFile)
-  if (!existsSync(file)) return []
-  return parseMeta(readFileSync(file, 'utf-8'))
+  return existsSync(file) ? parseMetaResult(readFileSync(file, 'utf-8')) : { entries: [], error: null }
+}
+
+/** Just the entries of readMetaResult(). */
+export function readMeta(appsFile) {
+  return readMetaResult(appsFile).entries
 }
 
 /** The tracker row for { num } or { company, role }; throws ENOAPP / EMISMATCH. */
@@ -257,7 +281,8 @@ function todayLocal(now) {
 export function updateMetaUnlocked({ appsFile, target, patch, now }) {
   const app = resolveApp(appsFile, target)
   const file = metaPathFor(appsFile)
-  const entries = existsSync(file) ? parseMeta(readFileSync(file, 'utf-8')) : []
+  const { entries, error } = readMetaResult(appsFile)
+  if (error) throw fail('EBADMETA', `${error}. Nothing was saved: fix ${file} first`)
   const out = planMetaUpdate(entries, app, patch, { today: todayLocal(now) })
   writeFileAtomic(file, serializeMeta(out.entries))
   return { app, entry: out.entry }

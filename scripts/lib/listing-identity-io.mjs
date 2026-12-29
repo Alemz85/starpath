@@ -18,11 +18,12 @@ import { parseReportHeader, indexScoreHistory, resolveIdentity } from './scoutin
  *   reportHeader(cell)  parseReportHeader() of the linked report, or null; reads
  *                       only the first 8 KB, never throws, never leaves reports/
  *   history             indexScoreHistory() of data/score-history.tsv (empty Map when missing)
- *   identityOf(row, additionPath)
+ *   identityOf(row, additionPath, { anyDate })
  *                       resolveIdentity() for an existing row, cached per row. When
  *                       the row links the addition's own report path, that file may
  *                       now hold the incoming listing (reports are named
  *                       `{Company} - {Role}.md`), so its header is ignored.
+ *                       `anyDate` is for applications.md rows (see resolveIdentity).
  *   setIdentity(row, identity)  a row this run rewrote takes the addition's identity
  */
 export function identityReader(root, { warn = console.warn } = {}) {
@@ -62,10 +63,10 @@ export function identityReader(root, { warn = console.warn } = {}) {
 
   const rowIdentity = new Map();
   const pinned = new Set();
-  function identityOf(row, additionPath) {
+  function identityOf(row, additionPath, { anyDate = false } = {}) {
     if (pinned.has(row)) return rowIdentity.get(row);
-    if (additionPath && reportPath(row.report) === additionPath) return resolveIdentity(row, { report: null, history });
-    if (!rowIdentity.has(row)) rowIdentity.set(row, resolveIdentity(row, { report: reportHeader(row.report), history }));
+    if (additionPath && reportPath(row.report) === additionPath) return resolveIdentity(row, { report: null, history, anyDate });
+    if (!rowIdentity.has(row)) rowIdentity.set(row, resolveIdentity(row, { report: reportHeader(row.report), history, anyDate }));
     return rowIdentity.get(row);
   }
   function setIdentity(row, identity) {

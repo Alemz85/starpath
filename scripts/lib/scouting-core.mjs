@@ -282,15 +282,24 @@ export function parseScoutingRow(line) {
   };
 }
 
-// A literal "|" inside a free-text cell would shift every later column.
-/** Table-cell text: a `|` inside a value (a job title "A | B") would shift every later column. */
+/**
+ * Table-cell text, for every cell written to scouting.md, applications.md and
+ * the company / role columns of the score logs: a `|` in a value (a job title
+ * "A | B") would shift every later column, a line break would split the row.
+ */
 export function cellSafe(v) {
-  return String(v ?? '').replace(/\|/g, '/');
+  return String(v ?? '').replace(/\|/g, '/').replace(/[\t\r\n]+/g, ' ').trim();
+}
+
+/** cellSafe for the Report cell: a `|` in a link's path becomes %7C, so the link still opens. */
+export function reportCellSafe(v) {
+  return cellSafe(String(v ?? '').replace(/\|/g, '%7C'));
 }
 
 /** Serialize a scouting entry to the canonical 12-column row. */
 export function formatScoutingRow(e) {
-  return `| ${e.num} | ${e.date} | ${cellSafe(e.company)} | ${cellSafe(e.role)} | ${e.match} | ${e.ease} | ${e.tier} | ${cellSafe(e.eligibility)} | ${e.report} | ${e.deadline || 'n/d'} | ${e.hint} | ${cellSafe(e.notes)} |`;
+  const cells = [e.num, e.date, e.company, e.role, e.match, e.ease, e.tier, e.eligibility].map(cellSafe);
+  return `| ${[...cells, reportCellSafe(e.report), cellSafe(e.deadline) || 'n/d', cellSafe(e.hint), cellSafe(e.notes)].join(' | ')} |`;
 }
 
 /* ───── TSV additions (merge-scouting input) ─────────────────────── */

@@ -3,7 +3,7 @@ import fs from 'fs'
 import BetterSqlite3 from 'better-sqlite3'
 import chokidar, { type FSWatcher } from 'chokidar'
 import { initSchema } from './schema'
-import { syncAll, syncApplications, syncScouting, syncScoreHistory, syncPipeline, syncReports } from './sync'
+import { runSource, syncAll, syncApplications, syncScouting, syncScoreHistory, syncPipeline, syncReports } from './sync'
 
 type Database = BetterSqlite3.Database
 
@@ -140,16 +140,15 @@ function processBatch(dataPath: string, files: Set<string>, cb: WatcherCallbacks
   const has = (suffix: string) => Array.from(files).some(f => f.endsWith(suffix))
   const hasReport = Array.from(files).some(f => f.includes(`${path.sep}reports${path.sep}`))
 
-  try {
-    if (has('applications.md')   && syncApplications(db, dataPath).changed)  changed.push('applications')
-    if (has('scouting.md')       && syncScouting(db, dataPath).changed)      changed.push('scouting')
-    if (has('pipeline.md')       && syncPipeline(db, dataPath).changed)      changed.push('pipeline')
-    if (has('score-history.tsv') && syncScoreHistory(db, dataPath).changed)  changed.push('score_history')
-    if (hasReport                && syncReports(db, dataPath).changed)       changed.push('reports')
-  } catch (e) {
-    console.error('[db] sync error:', e)
-    return
+  const conn = db
+  const sync = (name: string, wanted: boolean, fn: typeof syncApplications) => {
+    if (wanted && runSource(name, () => fn(conn, dataPath)).changed) changed.push(name)
   }
+  sync('applications',  has('applications.md'),   syncApplications)
+  sync('scouting',      has('scouting.md'),       syncScouting)
+  sync('pipeline',      has('pipeline.md'),       syncPipeline)
+  sync('score_history', has('score-history.tsv'), syncScoreHistory)
+  sync('reports',       hasReport,                syncReports)
 
   if (changed.length) cb.onChanged(changed)
 }
@@ -175,7 +174,7 @@ export function queryApplications(f: AppFilters = {}) {
     where.push('(company LIKE @q OR role LIKE @q OR notes LIKE @q)')
     params.q = `%${f.search}%`
   }
-  const sql = `SELECT * FROM applications ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY num`
+  const sql = `SELECT * FROM applications ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY num, rowid`
   return need().prepare(sql).all(params)
 }
 
@@ -187,7 +186,7 @@ export function queryScouting(f: ScoutingFilters = {}) {
     where.push('(company LIKE @q OR role LIKE @q OR notes LIKE @q)')
     params.q = `%${f.search}%`
   }
-  const sql = `SELECT * FROM scouting ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY num`
+  const sql = `SELECT * FROM scouting ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY num, rowid`
   return need().prepare(sql).all(params)
 }
 
@@ -308,7 +307,7 @@ export function queryApplicationsWithScores() {
     FROM applications a
     LEFT JOIN latest s
       ON s.company = a.company AND s.role = a.role AND s.rn = 1
-    ORDER BY a.num
+    ORDER BY a.num, a.rowid
   `).all()
 }
 

@@ -51,8 +51,8 @@ import {
   describeReEval,
   parseAppRow,
   parseTsvAddition,
+  formatAppRow,
 } from './lib/tracker-core.mjs';
-import { cellSafe } from './lib/scouting-core.mjs';
 import { acquireLockSync, lockPathFor } from './lib/dir-lock.mjs';
 import { writeFileAtomic } from './lib/write-file-atomic.mjs';
 import { isReserved, pickEntryNum, releaseNum } from './lib/report-nums.mjs';
@@ -60,6 +60,7 @@ import { appendLedger, ledgerPathFor } from './lib/status-ledger.mjs';
 import { resolveIdentity, findSameListing } from './lib/scouting-identity.mjs';
 import { identityReader } from './lib/listing-identity-io.mjs';
 import { archiveAdditions, readAdditionLines, rejectedReport } from './lib/addition-files.mjs';
+import { coalesceDeadline } from './lib/scouting-core.mjs';
 
 const CAREER_OPS = process.env.CAREER_OPS_ROOT || dirname(dirname(fileURLToPath(import.meta.url)));
 // Support both layouts: data/applications.md (boilerplate) and applications.md (original)
@@ -164,7 +165,7 @@ for (const item of additionLines) {
   // overwrote a different application's company, role and report.
   const path = ids.reportPath(addition.report);
   const additionIdentity = resolveIdentity(addition, { report: ids.reportHeader(addition.report), history: ids.history });
-  const candidates = existingApps.map((app) => ({ num: app.num, company: app.company, role: app.role, date: app.date, identity: ids.identityOf(app, path), entry: app }));
+  const candidates = existingApps.map((app) => ({ num: app.num, company: app.company, role: app.role, date: app.date, identity: ids.identityOf(app, path, { anyDate: true }), entry: app }));
   const found = findSameListing({ ...addition, identity: additionIdentity }, candidates);
   const duplicate = found.row ? found.row.entry : null;
 
@@ -176,7 +177,12 @@ for (const item of additionLines) {
       console.log(`🔄 Update: #${duplicate.num} ${addition.company} — ${addition.role} ${change}`);
       const lineIdx = appLines.indexOf(duplicate.raw);
       if (lineIdx >= 0) {
-        const updatedLine = `| ${duplicate.num} | ${addition.date} | ${cellSafe(addition.company)} | ${cellSafe(addition.role)} | ${addition.score} | ${duplicate.status} | ${duplicate.pdf} | ${addition.deadline || duplicate.deadline || 'n/d'} | ${addition.report} | Re-eval ${addition.date} ${change}. ${addition.notes} |`;
+        // The row keeps its company and role text: the status log and the
+        // application context are matched on them.
+        const updatedLine = formatAppRow({
+          ...addition, num: duplicate.num, company: duplicate.company, role: duplicate.role, status: duplicate.status, pdf: duplicate.pdf,
+          deadline: coalesceDeadline(addition.deadline, duplicate.deadline), notes: `Re-eval ${addition.date} ${change}. ${addition.notes}`,
+        });
         appLines[lineIdx] = updatedLine;
         Object.assign(duplicate, parseAppRow(updatedLine) ?? {}, { raw: updatedLine }); // later additions see the new row
         ids.setIdentity(duplicate, additionIdentity);
@@ -193,7 +199,7 @@ for (const item of additionLines) {
     takenNums.add(entryNum);
     if (entryNum > maxNum) maxNum = entryNum;
 
-    const newLine = `| ${entryNum} | ${addition.date} | ${cellSafe(addition.company)} | ${cellSafe(addition.role)} | ${addition.score} | ${addition.status} | ${addition.pdf} | ${addition.deadline || 'n/d'} | ${addition.report} | ${addition.notes} |`;
+    const newLine = formatAppRow({ ...addition, num: entryNum });
     newLines.push(newLine);
     added++;
     console.log(`➕ Add #${entryNum}: ${addition.company} — ${addition.role} (${addition.score})`);
@@ -201,7 +207,7 @@ for (const item of additionLines) {
       const other = c.row.entry;
       const prefix = c.verdict === 'ambiguous' ? '⚠️  Possible duplicate' : 'ℹ️  Kept apart';
       console.warn(`${prefix}: new #${entryNum} ${addition.company} — ${addition.role} (${addition.date}) vs existing #${other.num} ${other.company} — ${other.role} (${other.date}): ${c.reason}.` +
-        (c.verdict === 'ambiguous' ? ' Added as its own row; if they are one listing, run node scripts/dedup-tracker.mjs.' : ''));
+        (c.verdict === 'ambiguous' ? ' Added as its own row; if they are one listing, delete the extra row in data/applications.md.' : ''));
     }
     // Later additions in this run can match the new row too.
     const added_ = parseAppRow(newLine);

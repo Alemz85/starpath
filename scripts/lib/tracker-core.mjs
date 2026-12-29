@@ -17,8 +17,9 @@
 // `parseAppRow` detects the deadline column by width and exposes the correct
 // report/notes indices so every consumer agrees.
 
-import { verdictFromCells } from './scouting-core.mjs';
+import { cellSafe, reportCellSafe, verdictFromCells } from './scouting-core.mjs';
 import { normalizeCompany } from './dedup-index.mjs';
+import { findSameListing } from './scouting-identity.mjs';
 
 /* ───── Canonical states ─────────────────────────────────────────── */
 
@@ -391,7 +392,13 @@ export function parseAppRow(line) {
 
 /** Rebuild a table row from a trimmed cells array (drops the leading/trailing empties). */
 export function serializeAppRow(cells) {
-  return '| ' + cells.slice(1, -1).join(' | ') + ' |';
+  return '| ' + cells.slice(1, -1).map(cellSafe).join(' | ') + ' |';
+}
+
+/** A new 10-column applications.md row; every cell is made table-safe. */
+export function formatAppRow(e) {
+  const cells = [e.num, e.date, e.company, e.role, e.score, e.status, e.pdf].map(cellSafe);
+  return `| ${[...cells, cellSafe(e.deadline) || 'n/d', reportCellSafe(e.report), cellSafe(e.notes)].join(' | ')} |`;
 }
 
 /* ───── TSV additions (merge-tracker input) ──────────────────────── */
@@ -473,6 +480,9 @@ export function parseTsvAddition(content, filename = 'addition', warn = console.
     return null;
   }
 
+  // As the row will spell them, so the status log and dedup index agree with it.
+  addition.company = cellSafe(addition.company);
+  addition.role = cellSafe(addition.role);
   addition.report = rewriteReportPathForOfertaTier(addition.report, addition.score, addition.status);
   return addition;
 }
@@ -501,45 +511,55 @@ export function validateScoreCell(cell) {
 /**
  * When a listing that is already in applications.md gets re-scored, its row
  * should show the new Match/Ease and link the new report instead of keeping a
- * stale score. Matching is deliberately strict — same company key AND
- * (identical normalized role OR roleMatchStrict) — because a loose match would
- * rewrite a different application at the same company (e.g. a student event
- * next to a graduate role).
+ * stale score. The row must be the SAME listing (findSameListing, the check
+ * merge-tracker uses: posting URL / id, else the application the scouting row
+ * was promoted to, else company + role + city): a look-alike is another
+ * application, e.g. the same title in another city.
  *
  *   lines    applications.md split on '\n'
- *   updates  [{ company, role, match, ease, report }]; match/ease numbers, or
+ *   updates  [{ company, role, match, ease, report, identity?, appNum? }]:
+ *            identity from resolveIdentity(), appNum the n of a PROMOTED-n
+ *            hint on the scouting row; match/ease numbers, or
  *            null for a Blocked re-eval (the row is then left untouched —
  *            blocked listings are never promoted, and its score stays as a
  *            record of the earlier evaluation). report '—' keeps the old link.
  *
- * Returns { lines, changed: [{ num, company, role, from, to }], matched } —
+ *   identityOf(row, update)  the identity of an application row (default: none known)
+ *
+ * Returns { lines, changed: [{ num, company, role, from, to }], matched, unsure } —
  * `matched` lists every application row an update matched (even when its
  * cells were already current) as { num, update }, so the caller can mark the
- * scouting row as promoted. Pure.
+ * scouting row as promoted. `unsure` lists look-alike rows left alone, as
+ * { num, company, role, update, reason }. Pure.
  */
-export function refreshApplicationRows(lines, updates) {
+export function refreshApplicationRows(lines, updates, { identityOf = () => ({}) } = {}) {
   const out = [...lines];
   const changed = [];
   const matched = [];
+  const unsure = [];
+  const rows = lines.map((line, i) => ({ i, row: parseAppRow(line) })).filter((r) => r.row);
+  const refreshedAs = new Map(); // line index → identity of the update that landed there
   for (const u of updates) {
     if (!Number.isFinite(u.match) || !Number.isFinite(u.ease)) continue;
-    const key = companyKey(u.company);
-    const roleKey = normalizeRoleForIndex(u.role);
-    for (let i = 0; i < out.length; i++) {
-      const row = parseAppRow(out[i]);
-      if (!row || companyKey(row.company) !== key) continue;
-      if (normalizeRoleForIndex(row.role) !== roleKey && !roleMatchStrict(row.role, u.role)) continue;
-      matched.push({ num: row.num, update: u });
-      const to = formatScoreCell(u.match, u.ease);
-      const from = row.score;
-      row.cells[row.cols.score] = to;
-      if (u.report && u.report !== '—') row.cells[row.cols.report] = u.report;
-      const line = serializeAppRow(row.cells);
-      if (line !== out[i]) {
-        out[i] = line;
-        changed.push({ num: row.num, company: row.company, role: row.role, from, to });
-      }
+    const found = findSameListing(
+      { num: u.appNum ?? NaN, company: u.company, role: u.role, identity: u.identity },
+      rows.map(({ i, row }) => ({ num: row.num, company: row.company, role: row.role, i, identity: refreshedAs.get(i) ?? identityOf(row, u) })),
+    );
+    for (const c of found.conflicts) unsure.push({ num: c.row.num, company: c.row.company, role: c.row.role, update: u, reason: c.reason });
+    if (!found.row) continue;
+    const { i } = found.row;
+    if (u.identity) refreshedAs.set(i, u.identity);
+    const row = parseAppRow(out[i]);
+    matched.push({ num: row.num, update: u });
+    const to = formatScoreCell(u.match, u.ease);
+    const from = row.score;
+    row.cells[row.cols.score] = to;
+    if (u.report && u.report !== '—') row.cells[row.cols.report] = reportCellSafe(u.report);
+    const line = serializeAppRow(row.cells);
+    if (line !== out[i]) {
+      out[i] = line;
+      changed.push({ num: row.num, company: row.company, role: row.role, from, to });
     }
   }
-  return { lines: out, changed, matched };
+  return { lines: out, changed, matched, unsure };
 }

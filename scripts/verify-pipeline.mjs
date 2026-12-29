@@ -11,14 +11,19 @@
  * 4. Scores are a v2 "M8.3 E5.6" cell, a legacy "7.4/10" cell, or N/A / DUP
  *    (docs/scoring-v2.md §8.3)
  * 5. All rows have proper pipe-delimited format
- * 6. No pending TSVs in tracker-additions/ (only in merged/ or archived/)
+ * 6. No pending TSVs in tracker-additions/ (only in merged/ or archived/), and
+ *    none refused by the merge (rejected/)
+ * 7. No row number used twice
  *
  * scouting.md checks (lighter — landscape inventory, not active applications):
  * 1. The table has the v2 12-column header and every row has 12 columns
  * 2. Tier is T1-T4; Match/Ease are numbers 1-10 or "—"; Eligibility is
  *    green | amber: … | red: …; a red row is blocked (— / — / T4)
  * 3. All report links resolve (— is allowed for T4 skips / blocked rows)
- * 4. No pending TSVs in scouting-additions/
+ * 4. No pending or rejected TSVs in scouting-additions/
+ * 5. No row number used twice
+ * 6. Every evaluation in score-history.tsv from the last 30 days that has a
+ *    posting URL has a row in scouting.md (or applications.md)
  *
  * score-history.tsv checks (by header name): the v2 required columns exist,
  * eligibility/tier values are valid, blocked rows carry no scores.
@@ -46,6 +51,9 @@ import { describeMissing } from './check-jd-archive.mjs';
 import { reportLinkTarget } from './lib/report-link.mjs';
 import { malformedParkedLines, parkedEntries, savedJdEntries } from './lib/browser-read-core.mjs';
 import { scoredButPending, scoresByUrl } from './lib/pipeline-ticks.mjs';
+import { rejectedFiles } from './lib/addition-files.mjs';
+import { identityReader } from './lib/listing-identity-io.mjs';
+import { cityKey, findSameListing, postingKey } from './lib/scouting-identity.mjs';
 
 const CAREER_OPS = process.env.CAREER_OPS_ROOT || dirname(dirname(fileURLToPath(import.meta.url)));
 // Support both layouts: data/applications.md (boilerplate) and applications.md (original)
@@ -123,6 +131,23 @@ let warnings = 0;
 function error(msg) { console.log(`❌ ${msg}`); errors++; }
 function warn(msg) { console.log(`⚠️  ${msg}`); warnings++; }
 function ok(msg) { console.log(`✅ ${msg}`); }
+
+/** Warn for every row number that two rows share. */
+function warnDuplicateNums(rows, label) {
+  const byNum = new Map();
+  for (const e of rows) byNum.set(e.num, [...(byNum.get(e.num) ?? []), e]);
+  const dup = [...byNum].filter(([, group]) => group.length > 1);
+  for (const [num, group] of dup) {
+    warn(`${label} #${num} is used by ${group.length} rows (${group.map(e => `${e.company} — ${e.role}`).join('; ')}): give all but one a new number`);
+  }
+  if (dup.length === 0) ok(`No repeated row numbers in ${label}`);
+}
+
+/** Warn when the merge refused lines and they are still waiting to be fixed. */
+function warnRejected(dir, label) {
+  const files = rejectedFiles(dir);
+  if (files.length > 0) warn(`${files.length} file${files.length === 1 ? '' : 's'} in ${label}/rejected/ the merge could not read: fix the line, move the file back to batch/${label}/ and merge again (${files.slice(0, 5).join(', ')})`);
+}
 
 // --- Read applications.md ---
 const hasAppsFile = existsSync(APPS_FILE);
@@ -244,6 +269,8 @@ if (existsSync(ADDITIONS_DIR)) {
   }
 }
 if (pendingTsvs === 0) ok('No pending TSVs');
+warnRejected(ADDITIONS_DIR, 'tracker-additions');
+if (hasAppsFile) warnDuplicateNums(entries, 'applications.md');
 
 // --- Check 7: Bold in scores ---
 let boldScores = 0;
@@ -323,6 +350,38 @@ if (existsSync(SCOUTING_FILE)) {
     }
   }
   if (pendingScoutTsvs === 0) ok('No pending scouting TSVs');
+  warnRejected(SCOUTING_ADDITIONS_DIR, 'scouting-additions');
+  warnDuplicateNums(scoutingEntries, 'scouting.md');
+  if (v2Header && existsSync(SCORE_HISTORY_FILE)) warnLostEvaluations(scoutingEntries);
+}
+
+/**
+ * A recent evaluation with a posting URL that has no tracker row was lost on
+ * the way in (a refused addition line, a worker that never wrote its TSV).
+ * Rows are matched like the merge does; a row that only might be the listing
+ * counts as found, so this never cries wolf over older rows with no URL.
+ */
+function warnLostEvaluations(scoutingEntries) {
+  const historyLines = readFileSync(SCORE_HISTORY_FILE, 'utf-8').split(/\r?\n/);
+  const header = historyLines[0].split('\t');
+  const [di, ci, ri, ui, li] = ['date', 'company', 'role', 'url', 'location'].map(c => header.indexOf(c));
+  if (di < 0 || ci < 0 || ri < 0 || ui < 0) return;
+  const cutoff = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+  const ids = identityReader(CAREER_OPS);
+  const rows = [...scoutingEntries, ...entries].map(e => ({ num: e.num, company: e.company, role: e.role, date: e.date, identity: ids.identityOf(e) }));
+  const seen = new Set();
+  let lost = 0;
+  for (const line of historyLines.slice(1)) {
+    const c = line.split('\t');
+    const key = postingKey(c[ui]);
+    if (!key || !(c[di] >= cutoff) || seen.has(key)) continue;
+    seen.add(key);
+    const found = findSameListing({ num: NaN, company: c[ci], role: c[ri], date: c[di], identity: { key, city: li < 0 ? '' : cityKey(c[li]) } }, rows);
+    if (found.row || found.conflicts.some(x => x.verdict === 'ambiguous')) continue;
+    warn(`${c[ci]} — ${c[ri]} (evaluated ${c[di]}, ${c[ui]}) is in score-history.tsv but has no row in scouting.md`);
+    lost++;
+  }
+  if (lost === 0) ok('Every recent evaluation has a tracker row');
 }
 
 // --- URL quality: report headers + score-history.tsv ---
