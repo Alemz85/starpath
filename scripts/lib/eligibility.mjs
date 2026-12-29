@@ -11,12 +11,12 @@
 //   red   → the listing is Blocked (no Match / Ease / Priority)
 //   amber → scored normally, Ease −0.5 per amber (max −1.0), and every
 //           amber carries the one question to ask the recruiter
-//   green → no effect
+//   green → no effect; may still carry a question worth asking
 //
-// Pure: no I/O, no clock. The caller passes `today` (needed only for the
-// "permanent role, no stated start" rule). JD facts come from the agent;
-// `null` / missing = the JD doesn't say, and **unknown is not green** for
-// the facts a check depends on.
+// Pure: no I/O, no clock. The caller passes `today` (needed only to judge an
+// "as soon as possible" start). JD facts come from the agent; `null` /
+// missing = the JD doesn't say, and **silence is a question, not a doubt**:
+// amber needs something the posting states that may rule the candidate out.
 //
 // Profile fields that are absent mean "no constraint": a check whose
 // profile data is missing is green with a "not checked" reason. So an
@@ -49,10 +49,6 @@ export const EEA_NON_EU = Object.freeze(['IS', 'LI', 'NO'])
 export const EU_EEA_COUNTRIES = Object.freeze(new Set([...EU27, ...EEA_NON_EU]))
 
 export const CHECK_ORDER = Object.freeze(['start_date', 'duration', 'graduation', 'language', 'work_auth', 'other'])
-
-// Permanent role, no stated start: amber only if a blocked window lies
-// within this many months of today.
-export const PERMANENT_LOOKAHEAD_MONTHS = 9
 
 const RANK = { green: 0, amber: 1, red: 2 }
 const COUNTRY_ALIASES = { UK: 'GB', EL: 'GR' }
@@ -105,10 +101,34 @@ const normCountry = (c) => {
   return COUNTRY_ALIASES[u] ?? u
 }
 
+/**
+ * One check's outcome. An amber always carries its question; a green may carry
+ * one too: a detail the posting leaves open, worth asking but no reason to
+ * doubt the listing. It changes neither the status nor the score.
+ */
 function result(check, status, reason, question) {
   const out = { check, status, reason }
   if (status === 'amber') out.question = question ?? `Can you clarify: ${reason}?`
+  else if (status === 'green' && question) out.question = question
   return out
+}
+
+// "As soon as possible": a stated start, though it names no date.
+const ASAP_RE = /\basap\b|as soon as possible|\bimmediate(?:ly)?\b|right away|ab sofort/i
+// Words that leave a stated date open ("from March", "by June or later").
+const OPEN_START_RE = /\b(?:from|as of|after|onwards?|earliest|latest|later|by|between|rolling|flexib\w*|negotiable|approx\w*|around|or|ab|dal|desde)\b|[–—]|\d\s*-\s*\d/i
+
+/**
+ * The last start date the posting allows. When it quotes one plain date
+ * ("starting March 2031") and the agent left `latest` empty, that date is
+ * fixed: the end of its month. Any wording that leaves it open stays unknown.
+ */
+function latestStart(start) {
+  const latest = parseDate(start.latest)
+  const earliest = parseDate(start.earliest)
+  if (latest != null || earliest == null || !start.text || OPEN_START_RE.test(start.text) || ASAP_RE.test(start.text)) return latest
+  const d = new Date(earliest)
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)
 }
 
 const EMPLOYMENT_NOUN = {
@@ -160,42 +180,31 @@ export function checkStartDate(facts, profile, { today } = {}) {
 
   const start = facts?.start ?? {}
   const earliest = parseDate(start.earliest)
-  const latest = parseDate(start.latest)
+  const latest = latestStart(start)
   const flexible = start.flexible === true
   const employment = facts?.employment ?? null
   const permanent = employment === 'permanent'
   const noun = EMPLOYMENT_NOUN[employment] ?? 'role'
   const blockLabel = (b) => `${iso(b.from)}–${iso(b.to)}${b.reason ? ` (${b.reason})` : ''}`
 
-  // Window closes before the candidate is free — nothing to negotiate.
+  // Window closes before the candidate is free: nothing to negotiate, unless
+  // the posting itself calls the start flexible.
   if (latest != null && avail != null && latest < avail) {
-    return result('start_date', 'red',
-      `Latest start ${iso(latest)} is before you are available (${iso(avail)})`)
+    const msg = `Latest start ${iso(latest)} is before you are available (${iso(avail)})`
+    return flexible
+      ? result('start_date', 'amber', `${msg}, but the start is flexible`, `Could the start move to ${iso(avail)}?`)
+      : result('start_date', 'red', msg)
   }
 
-  // No stated start.
+  // No stated start: silence is a question, not a doubt. "As soon as possible"
+  // is a statement, and one that may not wait for the candidate.
   if (earliest == null) {
-    if (!permanent) {
-      return result('start_date', 'amber',
-        `Start date not stated for this ${noun}`,
-        `What is the start date for this ${noun}, and is it flexible?`)
+    const question = `When does this ${noun} start?${avail != null ? ` You can start from ${iso(avail)}.` : ''}`
+    const ref = parseDate(today)
+    if (avail != null && (ref == null || ref < avail) && ASAP_RE.test(start.text ?? '')) {
+      return result('start_date', 'amber', `They want someone as soon as possible; you are available from ${iso(avail)}`, question)
     }
-    const ref = parseDate(today) ?? avail
-    if (ref == null) {
-      // No reference date: any blocked window could be in range.
-      return blocks.length > 0
-        ? result('start_date', 'amber', 'Start date not stated and you have blocked windows',
-            `When would this role start? You are unavailable ${blocks.map(blockLabel).join('; ')}.`)
-        : result('start_date', 'green', 'Start date not stated; no blocked windows')
-    }
-    const horizon = addMonths(ref, PERMANENT_LOOKAHEAD_MONTHS)
-    const soon = blocks.filter(b => overlaps(ref, horizon, b.from, b.end))
-    if (soon.length > 0) {
-      return result('start_date', 'amber',
-        `Start date not stated; blocked window ${soon.map(blockLabel).join('; ')} within ${PERMANENT_LOOKAHEAD_MONTHS} months`,
-        `When would this role start? You are unavailable ${soon.map(blockLabel).join('; ')}.`)
-    }
-    return result('start_date', 'green', `Start date not stated; no blocked window in the next ${PERMANENT_LOOKAHEAD_MONTHS} months`)
+    return result('start_date', 'green', `Start date not stated for this ${noun}`, question)
   }
 
   const ambers = []
@@ -204,12 +213,10 @@ export function checkStartDate(facts, profile, { today } = {}) {
   if (avail != null && earliest < avail) {
     // latest ≥ avail (red case returned above), or latest unknown.
     effStart = avail
-    if (latest != null) {
-      ambers.push(`Earliest start ${iso(earliest)} is before you are available (${iso(avail)}); latest start ${iso(latest)} allows it`)
-    } else {
+    if (latest == null) {
       ambers.push(`Start ${iso(earliest)} is before you are available (${iso(avail)})`)
+      questions.push(`Could the start move to ${iso(avail)}?`)
     }
-    questions.push(`Could the start move to ${iso(avail)}?`)
   }
 
   // Role period: the full run for internships / fixed-term / graduate
@@ -237,6 +244,9 @@ export function checkStartDate(facts, profile, { today } = {}) {
 
   if (ambers.length > 0) {
     return result('start_date', 'amber', ambers.join('; '), questions.join(' '))
+  }
+  if (effStart !== earliest) {
+    return result('start_date', 'green', `Start window ${iso(earliest)}–${iso(latest)} includes dates you can do (from ${iso(avail)})`)
   }
   return result('start_date', 'green', `Starts ${iso(effStart)}, clear of blocked windows`)
 }
@@ -287,7 +297,7 @@ export function checkDuration(facts, profile) {
   const forType = type !== 'default' ? ` for a ${EMPLOYMENT_NOUN[type]}` : ''
   if (d == null) {
     if (employment === 'internship') {
-      return result('duration', 'amber', 'Internship length not stated',
+      return result('duration', 'green', 'Internship length not stated',
         `How long is the internship? You can do ${rangeLabel}.`)
     }
     return result('duration', 'green', 'Length not stated (not required for this employment type)')
@@ -371,7 +381,7 @@ export function checkWorkAuth(facts, profile) {
 
   const country = normCountry(facts?.country)
   if (!country) {
-    return result('work_auth', 'amber', 'Work location country not stated',
+    return result('work_auth', 'green', 'Work location country not stated',
       'Which country is this role based in, and do you sponsor work visas there?')
   }
   if (country === 'REMOTE-EU') {
@@ -381,13 +391,15 @@ export function checkWorkAuth(facts, profile) {
   }
 
   // Switzerland for an EU/EEA national: free movement applies but a permit
-  // is still needed. Always amber, whatever the sponsorship facts say.
+  // is still needed. The employer files it, so it is a formality to confirm,
+  // unless the posting says it won't.
+  const wa = facts?.work_auth ?? {}
   if (country === 'CH' && hasEU) {
-    return result('work_auth', 'amber', 'Switzerland: EU nationals need a Swiss work permit',
+    const refuses = wa.requires_existing_right === true || wa.sponsorship === 'not_offered'
+    return result('work_auth', refuses ? 'amber' : 'green', 'Switzerland: EU nationals need a Swiss work permit',
       'Will you arrange the Swiss work permit (L/B) for an EU national?')
   }
 
-  const wa = facts?.work_auth ?? {}
   const where = country === 'REMOTE-EU' ? 'the EU' : country
   const reds = []
   if (wa.requires_existing_right === true) reds.push(`requires an existing right to work in ${where}`)
@@ -397,7 +409,7 @@ export function checkWorkAuth(facts, profile) {
     return result('work_auth', 'red', `Not authorised to work in ${where}: ${reds.join('; ')}`)
   }
   if (wa.sponsorship === 'offered') {
-    return result('work_auth', 'amber', `Not authorised to work in ${where}; sponsorship offered`,
+    return result('work_auth', 'green', `Not authorised to work in ${where}, but sponsorship is offered`,
       `Can you confirm visa sponsorship for ${where} is available for this role?`)
   }
   return result('work_auth', 'amber', `Not authorised to work in ${where}; sponsorship unknown`,
@@ -407,15 +419,20 @@ export function checkWorkAuth(facts, profile) {
 /**
  * other — agent-judged items the five structured checks don't model (degree
  * field, enrolment status, clearances…). Each entry is
- * { status: "amber"|"red", reason, question, text }. Any red → red; any
- * amber → amber. Entries with an unrecognised status count as amber
- * (unknown is not green); `green` entries are ignored.
- * Returns the check plus `entries` (the non-green items, each with its own
+ * { status: "note"|"amber"|"red", reason, question, text }. Any red → red; any
+ * amber → amber. A `note` is a small point to confirm: its question is kept,
+ * the check stays green. Entries with an unrecognised status count as amber;
+ * `green` entries are ignored.
+ * Returns the check plus `entries` (the red and amber items, each with its own
  * question); each amber entry counts once toward amber_count.
  */
 export function checkOther(facts) {
-  const items = (facts?.other ?? []).filter(i => i && i.status !== 'green')
-  if (items.length === 0) return { ...result('other', 'green', 'No other requirements flagged'), entries: [] }
+  const all = (facts?.other ?? []).filter(i => i && i.status !== 'green')
+  const items = all.filter(i => i.status !== 'note')
+  if (items.length === 0) {
+    const reason = all.map(i => i.reason ?? i.text).filter(Boolean).join('; ') || 'No other requirements flagged'
+    return { ...result('other', 'green', reason, all.map(i => i.question).filter(Boolean).join(' ')), entries: [] }
+  }
   const entries = items.map(i => {
     const status = i.status === 'red' ? 'red' : 'amber'
     const reason = i.reason ?? i.text ?? 'unspecified requirement'

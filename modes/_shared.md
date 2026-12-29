@@ -103,13 +103,13 @@ Fill one object per listing. `null` means **the JD doesn't say** — never guess
 | Field | How to fill it |
 |-------|----------------|
 | `employment` | `internship` · `graduate_programme` · `fixed_term` · `permanent` · `working_student`. A working-student contract is `working_student`, never `fixed_term`. |
-| `start` | `{ earliest, latest, flexible, text }`. ISO dates. "Starting September 2028" → `earliest: "2028-09-01"`, `latest: "2028-09-30"`. "Start date flexible" / "rolling start" → `flexible: true`. **Several intakes the candidate picks between** ("March or September 2028 intake") → extract the intake that fits the candidate's availability and name the choice in `text`; it is green, not amber. Only when no offered intake fits, or the employer assigns the intake, does the clash count. `text` = the verbatim JD line, or `null`. |
+| `start` | `{ earliest, latest, flexible, text }`. ISO dates. "Starting September 2028" → `earliest: "2028-09-01"`, `latest: "2028-09-30"`. "Start date flexible" / "rolling start" → `flexible: true`. "From March 2028" / "March 2028 or later" → `latest: null`. "As soon as possible" → both dates `null`, the words in `text` (the script reads them). **Several intakes the candidate picks between** ("March or September 2028 intake") → extract the intake that fits the candidate's availability and name the choice in `text`; it is green, not amber. Only when no offered intake fits, or the employer assigns the intake, does the clash count. `text` = the verbatim JD line, or `null`. |
 | `duration_months` | Internship / fixed-term length as an integer. "6-month internship" → `6`. `null` if not stated. |
 | `graduation` | `{ from, to, soft, text }` (`YYYY-MM`). Set `soft: false` **only** when the JD words the window as mandatory ("must", "only", "required"). "Penultimate year", "graduating in 2028", "ideally", "preferably" → `soft: true` (amber, flagged, never an auto-reject). |
 | `languages[]` | `{ language, level, required, text }`. `level` = A1–C2 or `native` / `fluent` / `professional` / `business` / `conversational` / `basic`. `required: false` for "a plus", "nice to have", "is an advantage". |
 | `country` | ISO-3166 alpha-2 of the work location (`DE`, `GB`). Remote within the EU → `REMOTE-EU`. |
 | `work_auth` | `requires_existing_right` — the JD says "must already have the right to work in X". `sponsorship` — `offered` / `not_offered` / `unknown`. `below_sponsorship_salary_floor` — see § Filling `work_auth` below. |
-| `other[]` | Agent-judged requirements the five structured checks don't model: degree field ("STEM degree required"), enrolment status ("at least one term remaining after the internship"), citizenship-grade clearances. Each `{ status, reason, question, text }`. `status: red` **only** when the JD states the requirement as mandatory AND the CV clearly fails it; otherwise `amber`. Every amber needs a recruiter `question`. **Only requirements the posting actually states**, quoted in `text`. A suspicion the posting doesn't voice ("they don't mention Danish, but the clients are Danish") is not an eligibility flag: it belongs in Competition and, if it matters, in the prose. |
+| `other[]` | Agent-judged requirements the five structured checks don't model: degree field ("STEM degree required"), enrolment status ("at least one term remaining after the internship"), citizenship-grade clearances. Each `{ status, reason, question, text }`. `status`: `note` for a small point to confirm that wouldn't stop the application (a formality or document, a preferred degree field the CV's own is close to, "excellent grades"); `amber` **only** when the answer could realistically rule the candidate out; `red` **only** when the JD states the requirement as mandatory AND the CV clearly fails it. A note or amber needs a recruiter `question`. **Only requirements the posting actually states**, quoted in `text`. A suspicion the posting doesn't voice ("they don't mention Danish, but the clients are Danish") is not an eligibility flag: it belongs in Competition and, if it matters, in the prose. |
 
 **Worked extraction** (fictional JD, fictional candidate):
 
@@ -139,22 +139,22 @@ A candidate at French B2 is **red** on `language` here (C1+ bar, any gap blocks)
 
 #### The six checks
 
-The script runs `start_date`, `duration`, `graduation`, `language`, `work_auth` and `other`. Each returns `{ check, status, reason, question? }`; every amber carries the one `question` to ask the recruiter.
+The script runs `start_date`, `duration`, `graduation`, `language`, `work_auth` and `other`. Each returns `{ check, status, reason, question? }`; every amber carries the one `question` to ask the recruiter, and a green check may carry one too.
 
 | Check | Red | Amber | Green |
 |-------|-----|-------|-------|
-| `start_date` | The role's period overlaps a `blocked_windows` entry and `start.flexible` is false (permanent roles run open-ended unless `permanent_start_ok_before_block`); or `start.latest` is before `available_from`. With `start.intakes` (cohorts the candidate picks between, e.g. a March or a September start), each intake is checked as its own start and the best one counts. | Start not stated for an internship / fixed-term / graduate programme; an overlap exists but the start is flexible; or the earliest start is before `available_from` but the latest isn't. Permanent role, no stated start → amber only if a blocked window lies in the next 9 months. | Known start, no overlap, on/after `available_from`. |
-| `duration` | — | `duration_months` outside the candidate's `[min, max]` for that `employment` type, or null for an internship. | In range, or not applicable. |
+| `start_date` | The role's period overlaps a `blocked_windows` entry and `start.flexible` is false (permanent roles run open-ended unless `permanent_start_ok_before_block`); or `start.latest` is before `available_from`. With `start.intakes` (cohorts the candidate picks between, e.g. a March or a September start), each intake is checked as its own start and the best one counts. | They want someone as soon as possible and the candidate isn't free yet; the dates clash but the start is flexible; or the earliest start is before `available_from` and the posting doesn't say how late it can be. | A start the candidate can do: on/after `available_from` or a window that includes such a date, with no overlap. Start not stated (its question is kept). |
+| `duration` | — | `duration_months` outside the candidate's `[min, max]` for that `employment` type. | In range, not stated, or not applicable. |
 | `graduation` | Hard window (`soft: false`) and no candidate graduation date inside it. | Same, but `soft: true`. | No requirement, or a candidate date falls inside. |
 | `language` | A required language the candidate lacks; ≥2 CEFR steps below; or **any** gap when the required level is C1+ (fluent / C2 / native — a fluency bar is tested in interviews). | 1 step below a required level of B2 or lower. | All required languages met. `required: false` never blocks. |
-| `work_auth` | Country not covered by `work_authorisation` AND (`requires_existing_right` OR `sponsorship: not_offered` OR `below_sponsorship_salary_floor`). | Country not covered and sponsorship `offered` / `unknown`; or CH for an "EU" candidate. | Country covered (or `REMOTE-EU` with EU authorisation). |
-| `other` | Any `other` entry with `status: red`. | Any `other` entry with `status: amber`. | No entries. |
+| `work_auth` | Country not covered by `work_authorisation` AND (`requires_existing_right` OR `sponsorship: not_offered` OR `below_sponsorship_salary_floor`). | Country not covered and sponsorship `unknown`; or CH for an "EU" candidate when the posting refuses to sponsor. | Country covered (or `REMOTE-EU` with EU authorisation); sponsorship `offered`; CH for an "EU" candidate (the permit is a question). |
+| `other` | Any `other` entry with `status: red`. | Any `other` entry with `status: amber`. | No entries, or only notes. |
 
 The duration range depends on the listing's `employment` type (the profile can set one per type, e.g. a longer one for graduate programmes), so set `employment` from what the posting says the role is.
 
 CEFR ladder: A1=1 · A2/`basic`=2 · B1/`conversational`=3 · B2/`professional`/`business`=4 · C1/`fluent`=5 · C2=6 · `native`=7. A candidate's `native` meets anything.
 
-**Unknown is not green.** A JD silent on an internship's start date is amber — that is where most hand-caught misses came from. The listing's eligibility is the worst of its checks.
+**Silence is a question, not a doubt.** Amber needs something the posting states that may rule the candidate out. A detail it leaves out (start date, internship length, country) keeps the check green and only adds its question to the report. The listing's eligibility is the worst of its checks.
 
 #### Run it first
 
@@ -167,7 +167,7 @@ It reads the candidate's `eligibility:` block from `user/profile.yml` and return
 - **red, `scored: true` → Blocked but scored.** When `user/profile.yml` › `eligibility.score_through_red` allows every red check (by check; a language red only for the languages it lists; never for its `except_employment` types), the eligibility result says `scored: true`: the verdict stays `blocked`, tier `T4`, no Priority and no report file, but Match and Ease are scored as usual and written to score-history and the scouting row, so the Database keeps a picture of the market behind walls the candidate may clear later.
 - **red → Blocked.** Verdict `blocked`, tier `T4`, no Match / Ease / Priority, **no report file**. The listing is still logged — a `data/score-history.tsv` row (dimension and score columns empty) and a scouting TSV row whose Eligibility cell carries the reason — so it shows in the app with its reason instead of silently vanishing. If the company is in `calibration.dream_companies` / `lower_tier_dream_companies` / `brand_affinity_companies`, the note starts `Revisit next cycle:`.
 - **amber → scored normally**, Ease −0.5 per amber check (max −1.0, applied by the script). Every amber `question` goes into the report's `## Eligibility` block.
-- **green → no effect.**
+- **green → no effect.** A question on a green check goes into the same "Ask the recruiter" list, after the amber ones.
 
 #### Filling `work_auth` — sponsorship reference
 
@@ -176,7 +176,7 @@ Read the candidate's `work_authorisation` from `user/profile.yml` → `eligibili
 | Role's country (candidate not authorised there) | Typical `sponsorship` | Salary floor to check |
 |-------|-----------------------|-----------------------|
 | EU / EEA member state, candidate has non-EU status | `unknown` unless the JD says otherwise; entry-level sponsorship varies by employer | National highly-skilled / Blue Card thresholds where the JD's comp is disclosed |
-| Switzerland, EU candidate | — (the script makes CH amber for an "EU" candidate) | — |
+| Switzerland, EU candidate | — (the script keeps CH green for an "EU" candidate and asks about the permit) | — |
 | UK, candidate without UK status | `offered` only for structured graduate cohorts at established sponsors or when the JD says so; `unknown` for ad-hoc entry-level hires; `not_offered` when the JD says "no sponsorship" | Skilled Worker: **£38,700/year** (or the SOC going rate, if higher); new-entrant rate ~£30,960 only when the JD signals it |
 | US / Canada | `not_offered` unless the JD opens the door (entry-level H-1B / TN sponsorship is rare) | — |
 | Other (Singapore, UAE, …) | `unknown` unless stated | Local employment-pass salary floors |
@@ -480,7 +480,7 @@ Optional `scoring_weights: { match: {...}, ease: {...} }` overrides `user/profil
 
 Everything else is judgment (see § Report Voice): one or two plain sentences per cell, quote the posting when the quote carries the point, mention a CV item only when it changes the score, no backticks, no bracketed tokens, at most an occasional bold. When the posting is silent, say so in words (*"they don't say how big the intake is"*).
 
-- **Eligibility rows** (each non-green check): name the posting line behind it in plain words (*"they ask for a June start; your term runs to July"*), or say it's not stated. Every amber carries its recruiter question.
+- **Eligibility rows:** for each non-green check, name the posting line behind it in plain words (*"they ask for a June start; your term runs to July"*). A detail the posting leaves out is a green row that says so. Every question the script returns goes in the list.
 - **Salary Adj for City:** paste the script's `salary_adj_for_city.summary` (e.g. *"About €150 a month left after living costs in Lyon (estimated pay)"*). The full `salary_adj_for_city.math` chain goes in the report's footer line, never in the cell. When the comp is an estimate, pass `comp_source: "estimate"` so both say so.
 - **Rollup rows** (`**Match (rollup)**`, `**Ease (rollup)**`): the number plus a few plain words (*"carried by brand and the work itself"*, *"held down by the experience ask"*) — never the formula.
 
@@ -512,9 +512,9 @@ Sibling roles still differ on **Skills Match** (different stacks), **Role conten
 
 ```markdown
 **Match:** 8.25/10 · **Ease:** 5.6/10
-**Eligibility:** amber — start date not stated
+**Eligibility:** amber — 18 months is longer than you can take
 **Verdict:** Competitive — prepare first
-**TL;DR:** The role fits on skills; the start date is the open question, so ask first.
+**TL;DR:** The role fits on skills; the 18-month length is the catch, so ask first.
 **Tier:** T2
 **URL:** {listing-specific url or "—"}
 ```
@@ -529,15 +529,16 @@ Sibling roles still differ on **Skills Match** (different stacks), **Role conten
 ## Eligibility
 | Check | Status | Reason |
 |-------|--------|--------|
-| start_date | amber | They don't say when the internship starts |
-| duration | green | Six months, inside the length you can take |
+| start_date | green | They don't say when it starts |
+| duration | amber | 18 months; you can take 12 |
 | graduation | green | No graduation window |
 | language | green | They want fluent English; you're beyond that |
 | work_auth | green | Germany is covered by your EU work rights |
 | other | green | Nothing else they require |
 
 **Ask the recruiter:**
-- When does the internship start, and is the start date flexible?
+- Is the 18-month length negotiable?
+- When does the role start?
 
 ## Dimensional scoring
 | Dimension | Score | Reasoning |
@@ -553,7 +554,7 @@ Sibling roles still differ on **Skills Match** (different stacks), **Role conten
 | Skills Match (ease) | X/10 | ... |
 | Experience bar (ease) | X/10 | ... |
 | Competition (ease) | X/10 | ... |
-| **Ease (rollup)** | **5.6/10** | Held down by the open start date |
+| **Ease (rollup)** | **5.6/10** | Held down by the 18-month length |
 | Best-fit Early-career Roles (context) | text | 1–4 alternative roles at this company |
 
 {the tier's prose sections — modes/scouting.md § Output Behavior}
@@ -561,7 +562,7 @@ Sibling roles still differ on **Skills Match** (different stacks), **Role conten
 Salary math: {salary_adj_for_city.math}
 ```
 
-Row order and the `(match)` / `(hygiene)` / `(ease)` / `(context)` tags are fixed — the frontend parser splits the groups on them. Omit the "Ask the recruiter" list when nothing is amber. The `Salary math:` line is the **last line of every report**, plain text, exactly once.
+Row order and the `(match)` / `(hygiene)` / `(ease)` / `(context)` tags are fixed — the frontend parser splits the groups on them. Omit the "Ask the recruiter" list when no check has a question. The `Salary math:` line is the **last line of every report**, plain text, exactly once.
 
 ### Using the `explanation` object
 

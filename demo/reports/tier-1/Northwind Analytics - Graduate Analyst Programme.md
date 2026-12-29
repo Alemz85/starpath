@@ -1,6 +1,6 @@
 # Scouting: Northwind Analytics — Graduate Analyst Programme
 
-**Date:** 2026-09-18
+**Date:** 2026-11-27
 **Location:** Lyon, France · hybrid
 **Archetype:** Graduate / Rotational Programme
 **Match:** 8.5/10 · **Ease:** 7.63/10
@@ -13,7 +13,7 @@
 ## Eligibility
 | Check | Status | Reason |
 |-------|--------|--------|
-| start_date | green | It starts on 29 November 2026, after you are free to begin |
+| start_date | green | It starts on 7 February 2027, after you are free to begin |
 | duration | green | 24 months, inside the length you can take |
 | graduation | green | They want graduates from the last two years, ideally; your MSc is well inside that |
 | language | green | They ask for English at C1 and French at B2; you have English C2 and French native |
@@ -54,7 +54,7 @@ The case round is the other thing to prepare for, but that is preparation, not a
 ## C) Comp & demand
 | Source | Band | Note |
 |--------|------|------|
-| Disclosed in the posting, 2026-09-18 | €41K gross a year plus a 5% bonus | About €970 a month left after Lyon living costs; the programme also pays for one certification a year. |
+| Disclosed in the posting, 2026-11-27 | €41K gross a year plus a 5% bonus | About €970 a month left after Lyon living costs; the programme also pays for one certification a year. |
 
 ## D) Recommendation
 Apply now, through Inès’s referral rather than the portal, and say in your note which rotation you would pick first. You match the profile they describe, so what decides this is the case round: practise a pricing case and a forecasting case out loud before the first interview.

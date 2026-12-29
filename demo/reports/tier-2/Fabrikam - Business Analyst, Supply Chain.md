@@ -1,6 +1,6 @@
 # Scouting: Fabrikam — Business Analyst, Supply Chain
 
-**Date:** 2026-10-05
+**Date:** 2026-12-14
 **Location:** Munich, Germany · hybrid, three office days
 **Archetype:** Business / Data Analyst
 **Match:** 8.25/10 · **Ease:** 6.13/10
@@ -20,6 +20,7 @@
 | other | green | Nothing else they require |
 
 **Ask the recruiter:**
+- When does this permanent role start? You can start from 2026-07-01.
 - Is German at B1 (vs. B2 required) acceptable for this role?
 
 ## Dimensional scoring

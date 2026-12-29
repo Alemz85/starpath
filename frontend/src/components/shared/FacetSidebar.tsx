@@ -29,8 +29,10 @@ export interface FacetFilters {
   easeMax: number
 }
 
-// Default filter shows only Active listings — stale/closed are kept on disk
-// for historical knowledge but hidden from the day-to-day applying view.
+// The default view hides only Closed listings. A stale one may well be open:
+// web-search finds are never seen twice, so it shows, with a label.
+const DEFAULT_LIVENESS: readonly Liveness[] = ['active', 'stale']
+
 export const EMPTY_FILTERS: FacetFilters = {
   companies: new Set(),
   locations: new Set(),
@@ -39,7 +41,7 @@ export const EMPTY_FILTERS: FacetFilters = {
   verdicts: new Set(),
   eligibilities: new Set(),
   employmentTypes: new Set(),
-  liveness: new Set<Liveness>(['active']),
+  liveness: new Set<Liveness>(DEFAULT_LIVENESS),
   matchMin: 0,
   matchMax: 10,
   easeMin: 0,
@@ -57,7 +59,7 @@ export function hasActiveFilters(f: FacetFilters): boolean {
     f.verdicts.size > 0 ||
     f.eligibilities.size > 0 ||
     f.employmentTypes.size > 0 ||
-    f.liveness.size !== 1 || !f.liveness.has('active') ||
+    f.liveness.size !== DEFAULT_LIVENESS.length || !DEFAULT_LIVENESS.every(l => f.liveness.has(l)) ||
     rangeOn(f.matchMin, f.matchMax) ||
     rangeOn(f.easeMin, f.easeMax)
   )
@@ -129,7 +131,7 @@ export function FacetSidebar({ filters, onChange, options, counts }: FacetSideba
             size="xs"
             onClick={clearAll}
             icon={<X size={12} aria-hidden />}
-            title={`Clear ${activeCount} ${activeCount === 1 ? 'filter' : 'filters'} (Liveness goes back to Active)`}
+            title={`Clear ${activeCount} ${activeCount === 1 ? 'filter' : 'filters'} (Liveness goes back to its default)`}
           >
             Clear {activeCount}
           </Button>
@@ -146,8 +148,8 @@ export function FacetSidebar({ filters, onChange, options, counts }: FacetSideba
             const next = new Set(filters.liveness)
             const lv = v as Liveness
             if (next.has(lv)) next.delete(lv); else next.add(lv)
-            // Don't allow zero-selection — fall back to active only.
-            if (next.size === 0) next.add('active')
+            // Don't allow zero-selection: fall back to the default.
+            if (next.size === 0) DEFAULT_LIVENESS.forEach(l => next.add(l))
             onChange({ ...filters, liveness: next })
           }}
           renderItem={lv => <LivenessLabel liveness={lv as Liveness} />}
@@ -418,7 +420,7 @@ function ScoreRangeGroup({ label, min, max, onChange }: { label: string; min: nu
 
 const LIVENESS_LABEL: Record<Liveness, string> = {
   active: 'Active',
-  stale:  'Stale',
+  stale:  'Not seen lately',
   closed: 'Closed',
 }
 

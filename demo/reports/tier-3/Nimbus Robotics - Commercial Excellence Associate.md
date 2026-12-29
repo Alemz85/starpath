@@ -1,6 +1,6 @@
 # Gap & Growth: Nimbus Robotics — Commercial Excellence Associate
 
-**Date:** 2026-10-02
+**Date:** 2026-12-11
 **Location:** Lyon, France · hybrid
 **Archetype:** Pricing & Commercial Analytics
 **Mode:** scouting (gap & growth)
@@ -19,6 +19,9 @@
 | language | green | They ask for English at C1 and French at C1; you have English C2 and French native |
 | work_auth | green | France is covered by your EU work rights |
 | other | green | Nothing else they require |
+
+**Ask the recruiter:**
+- When does this permanent role start? You can start from 2026-07-01.
 
 ## Dimensional scoring
 | Dimension | Score | Reasoning |

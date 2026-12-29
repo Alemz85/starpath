@@ -51,13 +51,14 @@ import {
   describeReEval,
   parseAppRow,
   parseTsvAddition,
+  distinctRole,
   formatAppRow,
 } from './lib/tracker-core.mjs';
 import { acquireLockSync, lockPathFor } from './lib/dir-lock.mjs';
 import { writeFileAtomic } from './lib/write-file-atomic.mjs';
 import { isReserved, pickEntryNum, releaseNum } from './lib/report-nums.mjs';
 import { appendLedger, ledgerPathFor } from './lib/status-ledger.mjs';
-import { resolveIdentity, findSameListing } from './lib/scouting-identity.mjs';
+import { resolveIdentity, findSameListing, readCityRole } from './lib/scouting-identity.mjs';
 import { identityReader } from './lib/listing-identity-io.mjs';
 import { archiveAdditions, readAdditionLines, rejectedReport } from './lib/addition-files.mjs';
 import { coalesceDeadline } from './lib/scouting-core.mjs';
@@ -142,6 +143,7 @@ tsvFiles.sort((a, b) => {
 
 console.log(`📥 Found ${tsvFiles.length} pending additions`);
 
+const titleCase = (s) => String(s ?? '').replace(/(^|[\s-])(\p{L})/gu, (m) => m.toUpperCase());
 const mergedNums = []; // TSV numbers to release from the reservation folder
 let added = 0;
 let updated = 0;
@@ -165,7 +167,7 @@ for (const item of additionLines) {
   // overwrote a different application's company, role and report.
   const path = ids.reportPath(addition.report);
   const additionIdentity = resolveIdentity(addition, { report: ids.reportHeader(addition.report), history: ids.history });
-  const candidates = existingApps.map((app) => ({ num: app.num, company: app.company, role: app.role, date: app.date, identity: ids.identityOf(app, path, { anyDate: true }), entry: app }));
+  const candidates = existingApps.map((app) => ({ num: app.num, company: app.company, role: app.role, date: app.date, identity: ids.identityOf(app, path, { anyDate: true }), entry: app })).map((c) => readCityRole(c, additionIdentity.city));
   const found = findSameListing({ ...addition, identity: additionIdentity }, candidates);
   const duplicate = found.row ? found.row.entry : null;
 
@@ -199,10 +201,11 @@ for (const item of additionLines) {
     takenNums.add(entryNum);
     if (entryNum > maxNum) maxNum = entryNum;
 
-    const newLine = formatAppRow({ ...addition, num: entryNum });
+    const role = distinctRole(addition.company, addition.role, titleCase(additionIdentity.city), existingApps);
+    const newLine = formatAppRow({ ...addition, role, num: entryNum });
     newLines.push(newLine);
     added++;
-    console.log(`➕ Add #${entryNum}: ${addition.company} — ${addition.role} (${addition.score})`);
+    console.log(`➕ Add #${entryNum}: ${addition.company} — ${role} (${addition.score})`);
     for (const c of found.conflicts) {
       const other = c.row.entry;
       const prefix = c.verdict === 'ambiguous' ? '⚠️  Possible duplicate' : 'ℹ️  Kept apart';
@@ -213,7 +216,7 @@ for (const item of additionLines) {
     const added_ = parseAppRow(newLine);
     if (added_) { existingApps.push(added_); ids.setIdentity(added_, additionIdentity); }
     origins.push({
-      num: entryNum, date: addition.date, company: addition.company, role: addition.role,
+      num: entryNum, date: addition.date, company: addition.company, role,
       from: '', to: addition.status, stage: '', source: 'merge-tracker', note: '', logged_at: new Date().toISOString(),
     });
     appendDedupIndex(addition.company, addition.role, addition.date);

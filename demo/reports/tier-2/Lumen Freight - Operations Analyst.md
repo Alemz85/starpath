@@ -1,6 +1,6 @@
 # Scouting: Lumen Freight — Operations Analyst
 
-**Date:** 2026-10-09
+**Date:** 2026-12-18
 **Location:** Lyon, France · four office days
 **Archetype:** Strategy & Operations
 **Match:** 7.13/10 · **Ease:** 8/10
@@ -18,6 +18,9 @@
 | language | green | They ask for French at C1 and English at B2; you have French native and English C2 |
 | work_auth | green | France is covered by your EU work rights |
 | other | green | Nothing else they require |
+
+**Ask the recruiter:**
+- When does this permanent role start? You can start from 2026-07-01.
 
 ## Dimensional scoring
 | Dimension | Score | Reasoning |

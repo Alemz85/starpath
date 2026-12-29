@@ -1,6 +1,6 @@
 # Scouting: Proseware — Revenue Operations Analyst
 
-**Date:** 2026-10-16
+**Date:** 2026-12-25
 **Location:** Prague, Czechia · hybrid
 **Archetype:** Strategy & Operations
 **Match:** 6.75/10 · **Ease:** 6.33/10
@@ -18,6 +18,9 @@
 | language | green | They ask for English at C1; you have English C2 |
 | work_auth | green | Czechia is covered by your EU work rights |
 | other | green | Nothing else they require |
+
+**Ask the recruiter:**
+- When does this permanent role start? You can start from 2026-07-01.
 
 ## Dimensional scoring
 | Dimension | Score | Reasoning |

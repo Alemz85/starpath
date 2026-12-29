@@ -346,6 +346,12 @@ test('merge-tracker: the same title in another city (different posting URL) gets
     assert.equal(apps.length, 2, out);
     assert.equal(apps.find((a) => a.num === 1).score, 'M6 E5');
     assert.match(out, /Kept apart/);
+    assert.equal(apps.find((a) => a.num !== 1).role, 'Strategy Analyst (Porto)', 'a name of its own, for its status and notes');
+    // Scored again, higher: the Porto row is found under its new name.
+    writeFileSync(join(root, 'reports/tier-1/Nimbus Porto.md'), '# Nimbus\n\n**Date:** 2026-06-23\n**URL:** https://jobs.lever.co/nimbus/bbbb2222-0000-0000-0000-000000000002\n**Location:** Porto, Portugal\n');
+    addTracker(root, '10-nimbus.tsv', '10', '2026-06-23', 'Nimbus Robotics', 'Strategy Analyst', 'Evaluated', 'M9.5 E8', '❌', 'n/d', '[#9](reports/tier-1/Nimbus%20Porto.md)', 'Porto again');
+    assert.equal(run('merge-tracker.mjs', [], root).code, 0);
+    assert.deepEqual(appRows(root).map((a) => `${a.role} ${a.score}`).sort(), ['Strategy Analyst (Porto) M9.5 E8', 'Strategy Analyst M6 E5']);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -905,5 +911,29 @@ test('dedup-tracker: another posting or city is never removed; unknown identity 
     assert.match(out, /Kept apart: #3 and #4/);
     assert.match(out, /Remove #5/);
     assert.match(out, /Possible duplicate, not removed: #6 and #6/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('promote: a second city of an applied title gets its own row; the same posting is refused', () => {
+  const root = makeRoot();
+  try {
+    const row = { tier: 'T1', verdict: 'go', eligibility: 'green', company: 'Nimbus Robotics', role: 'Graduate Analyst', match: '8', ease: '7' };
+    historyFile(root, [
+      { ...row, date: '2031-06-01', url: NIMBUS_URL(1), location: 'Lyon' },
+      { ...row, date: '2031-06-05', url: NIMBUS_URL(2), location: 'Porto' },
+    ]);
+    writeFileSync(join(root, 'data/scouting.md'), SCOUTING_SCAFFOLD +
+      '| 1 | 2031-06-01 | Nimbus Robotics | Graduate Analyst | 8 | 7 | T1 | green | — | n/d | READY |  |\n' +
+      '| 2 | 2031-06-05 | Nimbus Robotics | Graduate Analyst | 8 | 7 | T1 | green | — | n/d | READY |  |\n');
+    assert.equal(run('promote-to-applications.mjs', ['1'], root).code, 0);
+    const second = run('promote-to-applications.mjs', ['2'], root);
+    assert.equal(second.code, 0, second.out);
+    assert.deepEqual(appRows(root).map((a) => a.role).sort(), ['Graduate Analyst', 'Graduate Analyst (Porto)']);
+    const again = run('promote-to-applications.mjs', ['2'], root);
+    assert.equal(again.code, 1, again.out);
+    assert.equal(appRows(root).length, 2);
+    // Each keeps a status of its own.
+    assert.equal(run('set-status.mjs', ['--company', 'Nimbus Robotics', '--role', 'Graduate Analyst (Porto)', 'Applied'], root).code, 0);
+    assert.deepEqual(appRows(root).map((a) => `${a.role}: ${a.status}`).sort(), ['Graduate Analyst (Porto): Applied', 'Graduate Analyst: Evaluated']);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

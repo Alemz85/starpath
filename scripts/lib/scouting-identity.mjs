@@ -75,6 +75,17 @@ export function cityKey(location) {
   return NO_CITY.has(k) ? '' : k;
 }
 
+/**
+ * An application of a title's second city is written "Role (City)". Read back
+ * for a comparison with a listing in `city`, it is that title in that city.
+ * Any other row comes back unchanged.
+ */
+export function readCityRole(row, city) {
+  const m = city ? /^(.*\S)\s+\(([^()]+)\)$/.exec(String(row?.role ?? '')) : null;
+  if (!m || cityKey(m[2]) !== city) return row;
+  return { ...row, role: m[1], identity: { ...row.identity, city } };
+}
+
 /** `**URL:**`, `**Location:**` and `**Date:**` from the top of a report ('' when absent). */
 export function parseReportHeader(text) {
   const t = String(text ?? '');

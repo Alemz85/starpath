@@ -1,13 +1,13 @@
 'use client'
 
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { useDataStore } from '@/store/data'
 import { useWriteGate } from '@/store/dataRoot'
 import { ChevronDown, Check, Plus, Loader2 } from 'lucide-react'
 import { clsx } from 'clsx'
-import { livenessKey } from '@/lib/scanHistory'
+import { applicationOfListing } from '@/lib/reportMatch'
 import { Button, Tip } from '@/components/ui'
-import type { AppStatus, ScoreEntry, ApplicationEntry } from '@/types'
+import type { AppStatus, ScoreEntry } from '@/types'
 
 const STATUSES: AppStatus[] = [
   'Evaluated', 'Applied', 'Responded', 'Interview', 'Offer',
@@ -30,7 +30,12 @@ export function ApplyAction({ company, role, scoreEntry, size = 'md' }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const existing = findApplication(applications, company, role)
+  const reports = useDataStore(s => s.reports)
+  const scoreHistory = useDataStore(s => s.scoreHistory)
+  const existing = useMemo(
+    () => applicationOfListing(applications, reports, { company, role, url: scoreEntry?.url, location: scoreEntry?.location }, scoreHistory),
+    [applications, reports, scoreHistory, company, role, scoreEntry?.url, scoreEntry?.location],
+  )
 
   if (!existing) {
     const handleApply = async () => {
@@ -46,6 +51,7 @@ export function ApplyAction({ company, role, scoreEntry, size = 'md' }: Props) {
           ease: scoreEntry?.ease ?? null,
           tier: scoreEntry?.tier ?? 'T4',
           url: scoreEntry?.url,
+          location: scoreEntry?.location,
         })
         if (result && !result.ok) setError(result.error)
       } catch (e) {
@@ -252,13 +258,4 @@ function statusDotClass(s: AppStatus): string {
     case 'Evaluated': return 'bg-text-3'
     default:          return 'bg-text-4'
   }
-}
-
-function findApplication(
-  apps: ApplicationEntry[],
-  company: string,
-  role: string,
-): ApplicationEntry | undefined {
-  const key = livenessKey(company, role)
-  return apps.find(a => livenessKey(a.company, a.role) === key)
 }

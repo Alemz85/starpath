@@ -197,9 +197,9 @@ export function splitEligibility(md: string): { eligibility: ParsedEligibility |
   }
 
   // Attach each question to the amber check it resolves when the counts line
-  // up (the engine writes one question per amber, in table order).
+  // up (one question per amber, in table order, then those of green checks).
   const ambers = checks.filter(c => c.status === 'amber')
-  if (ambers.length === questions.length) ambers.forEach((c, i) => { c.question = questions[i] })
+  if (questions.length >= ambers.length) ambers.forEach((c, i) => { c.question = questions[i] })
 
   const rest = `${head.trimEnd()}\n\n${afterBlock}`.replace(/\n{3,}/g, '\n\n').trim()
   return { eligibility: { checks, questions }, rest }

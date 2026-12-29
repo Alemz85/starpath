@@ -33,7 +33,7 @@ Don't edit these files by hand. Change the seed and rebuild:
 
 ```bash
 npm run demo:build                           # as of today
-npm run demo:build -- --as-of 2026-10-20     # reproduce this exact build
+npm run demo:build -- --as-of 2026-12-29     # reproduce this exact build
 node --test scripts/demo/build-demo.test.mjs # reproducibility + parser checks
 ```
 

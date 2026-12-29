@@ -1,6 +1,6 @@
 # Scouting: Woodgrove Bank — Data & Strategy Graduate Programme
 
-**Date:** 2026-09-11
+**Date:** 2026-11-20
 **Location:** Brussels, Belgium · hybrid, two office days
 **Archetype:** Graduate / Rotational Programme
 **Match:** 8.25/10 · **Ease:** 6.5/10
@@ -12,7 +12,7 @@
 ## Eligibility
 | Check | Status | Reason |
 |-------|--------|--------|
-| start_date | green | It starts on 3 January 2027, after you are free to begin |
+| start_date | green | It starts on 14 March 2027, after you are free to begin |
 | duration | green | 24 months, inside the length you can take |
 | graduation | green | They take graduates from the last two years; your MSc is inside that window |
 | language | green | They ask for English at C1 and French at B2; you have English C2 and French native |

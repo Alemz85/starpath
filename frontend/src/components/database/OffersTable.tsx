@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useMemo, useRef, useState } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
@@ -23,7 +23,7 @@ import { formatAge, formatDay } from '@/lib/utils'
 import { livenessKey } from '@/lib/scanHistory'
 import { useDataStore } from '@/store/data'
 import { useWriteGate } from '@/store/dataRoot'
-import { normalizeReportPath, reportKey, reportLinkTarget } from '@/lib/reportMatch'
+import { applicationOfListing, normalizeReportPath, reportKey, reportLinkTarget } from '@/lib/reportMatch'
 import { ipc } from '@/lib/ipc'
 import { canonicalizeArchetype } from '@/lib/archetype'
 import { tierVerdict } from '@/lib/tier'
@@ -101,7 +101,7 @@ const FOCUS_LAST  = 'group-focus-visible:shadow-[inset_-1px_0_0_0_theme(colors.a
 // Liveness → chip tone (process state, so semantic hues are allowed).
 const LIVENESS_CHIP: Record<'active' | 'stale' | 'closed', { tone: ChipTone; label: string }> = {
   active: { tone: 'success', label: 'Active' },
-  stale:  { tone: 'warning', label: 'Stale' },
+  stale:  { tone: 'warning', label: 'Not seen lately' },
   closed: { tone: 'muted',   label: 'Closed' },
 }
 
@@ -339,6 +339,7 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
   // (liveness was used for the row-fading rule that's now gone — kept the
   // store unsubscribed since nothing in this table needs it anymore.)
   const reports = useDataStore(s => s.reports)
+  const scoreHistory = useDataStore(s => s.scoreHistory)
   const applications = useDataStore(s => s.applications)
   // Hidden listings only reach the table with "Show hidden" on: dimmed, with
   // Unhide in place of Hide.
@@ -400,20 +401,11 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
     return reportSet.byKey.has(reportKey(entry.company, entry.role))
   }
 
-  // Listing → application status, keyed company|role (same key the liveness /
-  // discard maps use). Drives the per-row StatusChip. Last row wins if the
-  // same listing somehow appears twice in applications.md.
-  const statusByKey = useMemo(() => {
-    const m = new Map<string, AppStatus>()
-    for (const a of applications) {
-      m.set(livenessKey(a.company, a.role), a.status)
-    }
-    return m
-  }, [applications])
-  const statusOf = (entry: ScoreEntry): AppStatus | undefined => {
-    const status = statusByKey.get(livenessKey(entry.company, entry.role))
+  // Listing → application status, for the per-row StatusChip.
+  const statusOf = useCallback((entry: ScoreEntry): AppStatus | undefined => {
+    const status = applicationOfListing(applications, reports, entry, scoreHistory)?.status
     return status != null && ENGAGED_STATUSES.has(status) ? status : undefined
-  }
+  }, [applications, reports, scoreHistory])
 
   // Secondary click on a row: the row popover's actions, reachable without
   // opening it. Items the row can't use are left out (no report → no "View
@@ -542,7 +534,9 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
       cell: info => {
         const status = statusOf(info.row.original)
         if (status) return <StatusChip status={status} />
-        return isHiddenRow(info.row.original) ? <Chip tone="muted" pill>Hidden</Chip> : null
+        if (isHiddenRow(info.row.original)) return <Chip tone="muted" pill>Hidden</Chip>
+        const live = info.row.original.livenessState
+        return live && live !== 'active' ? <Chip tone={LIVENESS_CHIP[live].tone} pill>{LIVENESS_CHIP[live].label}</Chip> : null
       },
     }),
     col.accessor(sortScore, {
@@ -649,7 +643,7 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
         )
       },
     }),
-  ], [reportSet, onOpenReport, statusByKey, hidden])
+  ], [reportSet, onOpenReport, statusOf, hidden])
 
   const table = useReactTable({
     data: rows,

@@ -24,6 +24,8 @@ import { latestEntryFor } from '@/lib/reportsList'
 import { EyeOff } from 'lucide-react'
 import { Button, PageHeader } from '@/components/ui'
 import type { ScoreEntry } from '@/types'
+import { ENGAGED_STATUSES } from '@/types'
+import { applicationOfListing } from '@/lib/reportMatch'
 
 export function DatabaseView() {
   const scoreHistoryRaw = useDataStore(s => s.scoreHistory)
@@ -32,6 +34,7 @@ export function DatabaseView() {
   const discarded = useDataStore(s => s.discarded)
   const hidden = useDataStore(s => s.hidden)
   const applications = useDataStore(s => s.applications)
+  const reports = useDataStore(s => s.reports)
   const databaseFilter = useNavStore(s => s.databaseFilter)
 
   // "Untapped only" — hide listings already engaged (applied / interviewing /
@@ -92,6 +95,10 @@ export function DatabaseView() {
   // canonicalizeArchetype so the chips stay readable.
   const options   = useMemo(() => buildFacetOptions(scoreHistory), [scoreHistory])
   const actedKeys = useMemo(() => buildActedKeys(applications),     [applications])
+  const isActed = useCallback((r: ScoreEntry) => {
+    const app = applicationOfListing(applications, reports, r, scoreHistory)
+    return app != null && ENGAGED_STATUSES.has(app.status)
+  }, [applications, reports, scoreHistory])
 
   // Parse token query
   // Committed token chips plus the text still being typed.
@@ -103,10 +110,10 @@ export function DatabaseView() {
   // shows if ANY sibling matches the chip set). See lib/databaseRows.
   const filtered = useMemo(
     () => filterAndGroupEntities(entities, {
-      filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, liveness,
+      filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, isActed, liveness,
       isHidden: e => hidden.covers(e),
     }),
-    [entities, filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, liveness, hidden],
+    [entities, filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, isActed, liveness, hidden],
   )
 
   // Per-option facet counts (Amazon-style): each dimension counted with every
@@ -115,9 +122,9 @@ export function DatabaseView() {
   // with the visible rows.
   const facetCounts = useMemo(
     () => computeFacetCounts(entities, {
-      filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, liveness,
+      filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, isActed, liveness,
     }),
-    [entities, filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, liveness],
+    [entities, filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, isActed, liveness],
   )
 
   const visibleRows = filtered

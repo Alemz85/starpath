@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  applicationOfListing, isOtherPosting, mirroredPathCandidates, reportFileStem, reportIdentity, reportKey, reportLinkTarget,
+  applicationOfListing, applicationRole, isOtherPosting, mirroredPathCandidates, reportFileStem, reportIdentity, reportKey, reportLinkTarget,
   reportPathCandidates, reportTitle, resolveReport, sameReportListing, trackerReportLinks,
 } from './reportMatch'
 import { findReport } from '@/components/chat/cards/cardData'
@@ -185,6 +185,28 @@ test('applicationOfListing: an application for another posting of the title is n
   assert.equal(ask('https://jobs.nimbus.test/2'), null)
   assert.equal(ask(undefined), app, 'no URL to compare: by name')
   assert.equal(applicationOfListing([{ ...app, report: '—' }], [lyon], { ...app, url: 'https://jobs.nimbus.test/2' })?.role, 'Data Graduate')
+})
+
+test('a second city of a title is tracked under its own name', () => {
+  const posting = (n: number, location: string, match: number) =>
+    ({ company: 'Nimbus Robotics', role: 'Data Graduate', url: `https://jobs.nimbus.test/${n}`, location, match, ease: 7 })
+  const [lyon, porto] = [posting(1, 'Lyon, France', 8.5), posting(2, 'Porto', 8)]
+  const history = [lyon, porto]
+  const row = (role: string, score: string) => ({ company: 'Nimbus Robotics', role, report: '—', score })
+  const first = row('Data Graduate', 'M8.5 E7')
+
+  // No report to say which city the row is for: its scores do.
+  assert.equal(applicationOfListing([first], [], lyon, history), first)
+  assert.equal(applicationOfListing([first], [], porto, history), null)
+  assert.equal(applicationRole([first], [], porto, history), 'Data Graduate (Porto)')
+  assert.equal(applicationRole([], [], porto, history), 'Data Graduate')
+
+  const second = row('Data Graduate (Porto)', 'M8 E7')
+  assert.equal(applicationOfListing([first, second], [], porto, history), second)
+  assert.equal(applicationOfListing([first, second], [], lyon, history), first)
+  assert.equal(applicationRole([first, second], [], porto, history), 'Data Graduate (Porto)', 'applying again finds its row')
+  // Nothing tells the postings apart: one row, as before.
+  assert.equal(applicationOfListing([{ ...first, score: '—' }], [], porto, history)?.role, 'Data Graduate')
 })
 
 test('resolveReport: the posting URL beats the name, and another city\'s report is never borrowed', () => {
