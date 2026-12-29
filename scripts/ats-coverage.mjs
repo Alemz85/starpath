@@ -21,6 +21,7 @@
  *   --jd-stdin       read the JD from stdin instead of a file
  *   --cv <path>      CV file; .html/.htm is stripped to text automatically
  *   --json           emit the full structured result as JSON
+ *   --company <name> the employer, so its own name is not counted as a missing keyword
  *   --limit <n>      max keywords to extract (default 24)
  *
  * Exit codes: 0 always on a successful analysis (the coverage number is the
@@ -29,7 +30,7 @@
 
 import { readFileSync, existsSync } from 'fs';
 import { extname } from 'path';
-import { analyzeCoverage, htmlToText } from './lib/ats-keywords.mjs';
+import { ATS_OK_PCT, ATS_STRONG_PCT, analyzeCoverage, htmlToText } from './lib/ats-keywords.mjs';
 
 function parseArgs(argv) {
   const out = { json: false, jdStdin: false, limit: 24 };
@@ -39,6 +40,7 @@ function parseArgs(argv) {
     else if (a === '--jd-stdin') out.jdStdin = true;
     else if (a === '--jd') out.jd = argv[++i];
     else if (a === '--cv') out.cv = argv[++i];
+    else if (a === '--company') out.company = argv[++i];
     else if (a === '--limit') out.limit = parseInt(argv[++i], 10) || 24;
     else if (a === '-h' || a === '--help') out.help = true;
   }
@@ -61,7 +63,7 @@ function loadCv(path) {
 
 const HELP = `ats-coverage — measure JD keyword coverage of a CV
 
-  node scripts/ats-coverage.mjs --jd <jd.txt> --cv <cv.html> [--json] [--limit N]
+  node scripts/ats-coverage.mjs --jd <jd.txt> --cv <cv.html> [--company NAME] [--json] [--limit N]
   cat jd.txt | node scripts/ats-coverage.mjs --jd-stdin --cv <cv.html>
 
 Prints overall coverage %, weighted coverage, and the missing-keyword gap list.`;
@@ -105,7 +107,7 @@ function main() {
   }
   const cvText = loadCv(args.cv);
 
-  const result = analyzeCoverage(jdText, cvText, { limit: args.limit });
+  const result = analyzeCoverage(jdText, cvText, { limit: args.limit, company: args.company });
 
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
@@ -118,9 +120,9 @@ function main() {
     return '█'.repeat(filled) + '░'.repeat(20 - filled);
   };
   const verdict =
-    result.coveragePct >= 75 ? '✅ strong' :
-    result.coveragePct >= 55 ? '🟡 acceptable — close the gaps below' :
-    '🔴 weak — the CV is under-keyworded for this JD';
+    result.coveragePct >= ATS_STRONG_PCT ? '✅ strong' :
+    result.coveragePct >= ATS_OK_PCT ? '🟢 normal for a tailored CV — check the gaps below' :
+    '🔴 low — the CV shares almost nothing with this JD';
 
   console.log('');
   console.log('  ATS keyword coverage');

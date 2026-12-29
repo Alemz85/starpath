@@ -71,10 +71,10 @@
     c. **¿Es un bigram cuyas palabras ya aparecen por separado?** (e.g., JD "stakeholder management", CV ya tiene "stakeholder" y "management") — el ATS suele reconocerlo, pero si `count ≥ 2` en el JD, inyecta la phrase completa en Summary o un bullet.
 
     Vuelve a medir tras cada ronda de reformulaciones. **Para cuando:**
-    - `coveragePct ≥ 75` → strong, procede.
+    - `coveragePct ≥ 35` → strong, procede.
     - `coveragePct` no sube entre iteraciones → has reformulado todo lo que puedes sin inventar; procede con la cobertura actual y reporta las keywords sin cubrir como "fuera del perfil".
-    - `coveragePct ≥ 55` con todos los restantes marcados "genuinamente ajenos" → aceptable; procede.
-    - `coveragePct < 55` con múltiples keywords core sin cubrir → señal de fit bajo; repórtalo en el output final.
+    - `coveragePct ≥ 10` → lo normal en un CV bien adaptado (un JD es sobre todo prosa); procede. Lo útil es la lista `missing[]`, no el porcentaje.
+    - `coveragePct < 10` con múltiples keywords core sin cubrir → señal de fit bajo; repórtalo en el output final.
 
 11. Ejecuta: `node scripts/generate-pdf.mjs /tmp/cv-{candidate}-{company}-{role-slug}.html output/cv-{candidate}-{company}-{role-slug}-{YYYY-MM-DD}.pdf --format={letter|a4}`
 
@@ -164,7 +164,7 @@ cat jd.txt | node scripts/ats-coverage.mjs --jd-stdin --cv /tmp/cv-...html
 
 El `--cv` acepta el HTML generado (lo convierte a texto automáticamente) o `user/cv.md`. Lectura del informe:
 
-- **`coveragePct`** — % de keywords del JD presentes en el CV. Veredicto: ≥75 % fuerte, 55–74 % aceptable, <55 % débil.
+- **`coveragePct`** — % de keywords del JD presentes en el CV. Veredicto: ≥35 % fuerte, 10–34 % normal, <10 % débil. Pasa `--company` para que el nombre de la empresa no cuente.
 - **`weightedCoverage`** — pondera por `count` en el JD; cubrir un término que se repite mucho pesa más.
 - **`missing`** — la lista accionable: keywords del JD que el CV aún no surface. Para cada una, decide si es reformulable (§ estrategia) o genuinamente ajena al perfil.
 - **`keywords[]`** — el set completo (covered + missing) con `term`, `count` y `type` — úsalo para priorizar qué inyectar primero.

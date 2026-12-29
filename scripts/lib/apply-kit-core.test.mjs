@@ -80,9 +80,9 @@ test('cvCheck: present but not ATS-checked → stale (re-tailor)', () => {
 })
 
 test('cvCheck: low ATS coverage → stale with percentage', () => {
-  const c = cvCheck({ exists: true, path: 'output/cv.pdf', atsCoverage: 0.4 })
+  const c = cvCheck({ exists: true, path: 'output/cv.pdf', atsCoverage: 0.05 })
   assert.equal(c.status, 'stale')
-  assert.match(c.detail, /40%/)
+  assert.match(c.detail, /5%/)
 })
 
 test('cvCheck: existing CV with unknown ATS is NOT held against it', () => {
@@ -271,7 +271,7 @@ test('assembleKit: blocking artifacts present but secondary gaps → sendable-wi
 test('assembleKit: a stale blocking artifact does NOT block (present + usable)', () => {
   // CV present-but-low-ATS is stale, not missing → still readyToSend.
   const kit = assembleKit({ company: 'Acme', role: 'Analyst' }, readyFacts({
-    cv: { exists: true, path: 'output/cv.pdf', atsCoverage: 0.3 },
+    cv: { exists: true, path: 'output/cv.pdf', atsCoverage: 0.05 },
   }))
   assert.equal(kit.readyToSend, true)
   assert.equal(kit.verdict, 'sendable-with-gaps')
@@ -387,15 +387,15 @@ test('reportCheck: present with tier 0 → treated as a finite tier', () => {
 
 /* ───── cvCheck: boundary / edge cases ──────────────────────────────────────*/
 
-test('cvCheck: atsCoverage exactly 0.6 is NOT stale (threshold is < 0.6)', () => {
-  const c = cvCheck({ exists: true, path: 'output/cv.pdf', atsCoverage: 0.6 })
+test('cvCheck: atsCoverage exactly 0.1 is NOT stale (what a tailored CV really scores)', () => {
+  const c = cvCheck({ exists: true, path: 'output/cv.pdf', atsCoverage: 0.1 })
   assert.equal(c.status, 'ready')
 })
 
-test('cvCheck: atsCoverage 0.59 (just below threshold) → stale', () => {
-  const c = cvCheck({ exists: true, path: 'output/cv.pdf', atsCoverage: 0.59 })
+test('cvCheck: atsCoverage 0.09 (just below threshold) → stale', () => {
+  const c = cvCheck({ exists: true, path: 'output/cv.pdf', atsCoverage: 0.09 })
   assert.equal(c.status, 'stale')
-  assert.match(c.detail, /59%/)
+  assert.match(c.detail, /9%/)
 })
 
 test('cvCheck: empty facts object → missing + blocking', () => {
@@ -500,7 +500,7 @@ test('assembleKit: storyBank=null → info note (same as missing)', () => {
 test('pickTopAction: stale blocking (tier=2) loses to missing non-blocking (tier=1)', () => {
   // stale → tier 2 in the sort; missing non-blocking → tier 1; missing wins.
   const kit = assembleKit({ company: 'Acme', role: 'Analyst' }, readyFacts({
-    cv: { exists: true, path: 'output/cv.pdf', atsCoverage: 0.3 }, // stale, blocking
+    cv: { exists: true, path: 'output/cv.pdf', atsCoverage: 0.05 }, // stale, blocking
     answers: { exists: false },                                       // missing, non-blocking
   }))
   // missing (non-blocking, tier=1) outranks stale (blocking, tier=2)
@@ -672,12 +672,12 @@ test('cvFactsFromFiles: CV + low-coverage sidecar → cvCheck downgrades to stal
   const facts = cvFactsFromFiles({
     exists: true,
     path: 'output/cv.pdf',
-    sidecarText: JSON.stringify({ coveragePct: 40 }),
+    sidecarText: JSON.stringify({ coveragePct: 5 }),
   })
-  assert.equal(facts.atsCoverage, 0.4)
+  assert.equal(facts.atsCoverage, 0.05)
   const c = cvCheck(facts)
   assert.equal(c.status, 'stale')
-  assert.match(c.detail, /40%/)
+  assert.match(c.detail, /5%/)
 })
 
 test('cvFactsFromFiles: CV but NO sidecar → atsChecked:false → cvCheck stale (re-tailor)', () => {
