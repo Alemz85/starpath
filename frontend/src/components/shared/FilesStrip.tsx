@@ -101,7 +101,7 @@ export function FilesStrip({ company, role, size = 'md', className }: FilesStrip
       setAts(readinessFromInputs(cvFound, text))
     }).catch(() => { if (alive) { setCvPath(null); setAts(null) } })
     return () => { alive = false }
-  }, [company, legacyCvPath])
+  }, [company, role, legacyCvPath])
 
   const open = (relPath: string) => {
     if (!repoPath) return
