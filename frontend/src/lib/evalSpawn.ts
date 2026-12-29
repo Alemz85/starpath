@@ -209,9 +209,31 @@ const MANY_LISTINGS =
   '`node scripts/append-score-rows.mjs --input` call, and their scouting lines into ONE ' +
   '`batch/scouting-additions/<batch id>.tsv` (one 12-column line per listing). '
 
+/**
+ * Bundle steps the prompts below point at, by title. Never by number: the bundle
+ * is renumbered now and then, and "skip Step 5" once came to mean the scoring
+ * step. evalSpawn.test.ts checks that each is a heading of batch-prompt.md.
+ */
+export const BUNDLE_STEPS = {
+  duplicate: 'Duplicate check',
+  report: 'Write the report',
+  writes: 'Data writes',
+} as const
+
 const NO_REPORT_DEVIATION =
-  'DEVIATION — score only: skip the bundle’s Step 5 entirely (write NO report file under reports/); ' +
-  'the report column in the scouting TSV is `—`. All Step 6 data writes still apply. '
+  `DEVIATION — score only: skip the bundle’s “${BUNDLE_STEPS.report}” step entirely (write NO report file under reports/ and no jds/ copy); ` +
+  `the report column in the scouting TSV is \`—\`. Every other step still applies, the score-listing.mjs computation and all of “${BUNDLE_STEPS.writes}” included. `
+
+// The bundle's rule, restated short: triage is where a listing would otherwise
+// be thrown away on a company + title match alone.
+const DUPLICATES =
+  `skip duplicates by the bundle’s “${BUNDLE_STEPS.duplicate}” rule: only the same posting scored less than 6 months ago, ` +
+  'or the same company + role + city scored less than 30 days ago (a data/dedup-index.tsv hit is only the cue to compare ' +
+  'url, location and date in data/score-history.tsv); another city, or a role that came back after 30 days under a new URL, is evaluated'
+
+// The words the bundle's duplicate check and re-score anchoring look for.
+const REEVALUATE =
+  'Notes: Re-evaluation requested by the user. This listing was scored before: do not skip it as a duplicate, score it again now. '
 
 const MERGE_STEP =
   'After the last evaluation, run `node scripts/merge-scouting.mjs` to fold the scouting TSVs into ' +
@@ -222,11 +244,17 @@ const MERGE_STEP =
 /**
  * AddListingModal fast path: score one pasted URL into the Database, no
  * prose report. (Reports are opt-in later from the Database row popover.)
+ * `reevaluate`: the user asked to score an already-evaluated listing again;
+ * without it the bundle skips a known listing as a duplicate.
  */
-export function scoreOnlyEvalPrompt(url: string, today: string = todayISO()): string {
+export function scoreOnlyEvalPrompt(
+  url: string,
+  { today = todayISO(), reevaluate = false }: { today?: string; reevaluate?: boolean } = {},
+): string {
   return (
     preamble(runBatchId('add-listing'), today) +
     `Evaluate this single listing: ${url}. ` +
+    (reevaluate ? REEVALUATE : '') +
     NO_REPORT_DEVIATION +
     MERGE_STEP +
     'If the URL is queued in data/pipeline.md, mark it [x] done there. ' +
@@ -242,7 +270,7 @@ export function inboxEvalPrompt(url: string, today: string = todayISO()): string
   return (
     preamble(runBatchId('inbox-eval'), today) +
     `Triage this single inbox URL: ${url}. ` +
-    'First apply the user/portals.yml title filters and dedup against data/dedup-index.tsv, then ' +
+    `First apply the user/portals.yml title filters and ${DUPLICATES}. Then ` +
     RELEVANCE_GATE +
     'If it survives, evaluate it through the system-prompt pipeline. ' +
     NO_REPORT_DEVIATION +
@@ -264,7 +292,7 @@ export function filterAllPrompt(today: string = todayISO()): string {
     'Process EVERY pending URL in data/pipeline.md, one listing at a time: ' +
     UNREADABLE +
     MANY_LISTINGS +
-    '(1) apply the user/portals.yml title filters and dedup against data/dedup-index.tsv; ' +
+    `(1) apply the user/portals.yml title filters and ${DUPLICATES}; ` +
     '(2) ' + RELEVANCE_GATE +
     '(3) evaluate each SURVIVING listing through the system-prompt pipeline. ' +
     NO_REPORT_DEVIATION +
@@ -286,9 +314,9 @@ export function top5ReportsPrompt(today: string = todayISO()): string {
     'Process EVERY pending URL in data/pipeline.md: ' +
     UNREADABLE +
     MANY_LISTINGS +
-    '(1) apply the user/portals.yml title filters and dedup against data/dedup-index.tsv; ' +
+    `(1) apply the user/portals.yml title filters and ${DUPLICATES}; ` +
     '(2) ' + RELEVANCE_GATE +
-    '(3) evaluate each SURVIVING listing through the system-prompt pipeline, but DEFER Step 5: ' +
+    '(3) evaluate each SURVIVING listing through the system-prompt pipeline, but DEFER the bundle’s “' + BUNDLE_STEPS.report + '” step (never the score computation): ' +
     'write the score-history + report-summaries rows and the scouting TSV for ALL survivors first. ' +
     '(4) Identify the 5 highest-Priority survivors (Priority = sqrt(Match × Ease); never a Blocked listing); ' +
     'for those 5 ONLY, write the per-listing report ' +

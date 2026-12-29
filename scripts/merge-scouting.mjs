@@ -33,6 +33,13 @@
  * becomes the new `M.. E..` and its Report link the new report, so an applied
  * role never keeps a stale score after a re-evaluation.
  *
+ * Rejected lines: a line that cannot be read (bad score, bad eligibility, too
+ * few columns) is kept in scouting-additions/rejected/, never archived as
+ * merged, and named at the end of the run. The exit code stays 0 on purpose:
+ * batch-runner.sh runs under `set -e`, so a non-zero exit would skip the other
+ * merge, the pipeline tick and the health check. verify-pipeline.mjs warns
+ * while rejected/ holds a file.
+ *
  * Row numbers: a TSV's own number stands when it is free and either above the
  * current max or reserved (scripts/reserve-report-num.mjs); otherwise max + 1.
  * Merged numbers are released from the reservation folder.
@@ -48,7 +55,7 @@
  * Run: node career-ops/merge-scouting.mjs [--dry-run] [--verify]
  */
 
-import { readFileSync, writeFileSync, readdirSync, mkdirSync, renameSync, existsSync, appendFileSync } from 'fs';
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync, appendFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { execFileSync } from 'child_process';
@@ -70,6 +77,7 @@ import { writeFileAtomic } from './lib/write-file-atomic.mjs';
 import { isReserved, pickEntryNum, releaseNum } from './lib/report-nums.mjs';
 import { resolveIdentity, findSameListing } from './lib/scouting-identity.mjs';
 import { identityReader } from './lib/listing-identity-io.mjs';
+import { archiveAdditions, readAdditionLines, rejectedReport } from './lib/addition-files.mjs';
 
 const CAREER_OPS = process.env.CAREER_OPS_ROOT || dirname(dirname(fileURLToPath(import.meta.url)));
 const SCOUTING_FILE = join(CAREER_OPS, 'data/scouting.md');
@@ -77,7 +85,6 @@ const APPLICATIONS_FILE = join(CAREER_OPS, 'data/applications.md');
 const DEDUP_INDEX_FILE = join(CAREER_OPS, 'data/dedup-index.tsv');
 const DEDUP_INDEX_HEADER = 'company_normalized\trole_normalized\tlast_seen_date';
 const ADDITIONS_DIR = join(CAREER_OPS, 'batch/scouting-additions');
-const MERGED_DIR = join(ADDITIONS_DIR, 'merged');
 const DRY_RUN = process.argv.includes('--dry-run');
 const VERIFY = process.argv.includes('--verify');
 
@@ -175,14 +182,13 @@ const noRefresh = new Set();
 
 // A file holds one addition per line: one per listing from a batch worker, or
 // a whole run's rows from an app run that scored many listings at once.
-const additionLines = tsvFiles.flatMap((file) => {
-  const lines = readFileSync(join(ADDITIONS_DIR, file), 'utf-8').split(/\r?\n/).filter((l) => l.trim());
-  return lines.map((line, n) => ({ line, label: lines.length > 1 ? `${file} line ${n + 1}` : file }));
-});
+const additionLines = readAdditionLines(ADDITIONS_DIR, tsvFiles);
+const rejected = []; // lines that could not be read, kept in rejected/
 
-for (const { line, label } of additionLines) {
-  const addition = parseScoutingTsv(line, label);
-  if (!addition) { skipped++; continue; }
+for (const item of additionLines) {
+  let reason = 'could not be read';
+  const addition = parseScoutingTsv(item.line, item.label, (m) => { reason = m.replace(/^⚠️\s*/, ''); console.warn(m); });
+  if (!addition) { rejected.push({ ...item, item, reason }); continue; }
   mergedNums.push(addition.num);
 
   // Update a row only when this is the SAME listing: same posting URL / id,
@@ -281,15 +287,13 @@ if (merged.length > 0 && existsSync(APPLICATIONS_FILE)) withLockSync(lockPathFor
 
 if (!DRY_RUN) {
   writeFileAtomic(SCOUTING_FILE, fileLines.join('\n'));
-  if (!existsSync(MERGED_DIR)) mkdirSync(MERGED_DIR, { recursive: true });
-  for (const file of tsvFiles) {
-    renameSync(join(ADDITIONS_DIR, file), join(MERGED_DIR, file));
-  }
+  const moved = archiveAdditions(ADDITIONS_DIR, tsvFiles, additionLines, rejected.map((x) => x.item));
   for (const n of mergedNums) releaseNum(SCOUTING_FILE, n);
-  console.log(`\n✅ Moved ${tsvFiles.length} TSVs to merged/`);
+  console.log(`\n✅ Moved ${moved.merged} TSVs to merged/${moved.rejected ? `, ${moved.rejected} to rejected/` : ''}`);
 }
 
-console.log(`\n📊 Summary: +${added} added, 🔄${updated} updated, ⏭️${skipped} skipped, 📝${refreshed} application row(s) refreshed`);
+console.log(`\n📊 Summary: +${added} added, 🔄${updated} updated, ⏭️${skipped} skipped, ❌${rejected.length} rejected, 📝${refreshed} application row(s) refreshed`);
+for (const l of rejectedReport(rejected, 'batch/scouting-additions')) console.warn(l);
 if (DRY_RUN) console.log('(dry-run — no changes written)');
 
 if (VERIFY && !DRY_RUN) {

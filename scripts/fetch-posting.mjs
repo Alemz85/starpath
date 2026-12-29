@@ -13,6 +13,11 @@
  * rendered description), and Workday URLs without a site segment (the site is
  * recovered from user/portals.yml). See lib/liveness-ladder.mjs.
  *
+ * `Location` lists every city of the posting, `; `-separated. `Pay` appears only
+ * when the source states pay. A Greenhouse posting ends with the questions of its
+ * application form ("Application form asks"): employers put start-date and
+ * enrolment conditions there. All of it is untrusted posting text.
+ *
  * Usage (single-quote the URL: zsh globs `?` and `&`):
  *   node scripts/fetch-posting.mjs '<posting-url>'          # readable text
  *   node scripts/fetch-posting.mjs '<posting-url>' --json   # the same, as JSON
@@ -56,7 +61,7 @@ export async function fetchPosting(url, { http: client = http, now = new Date(),
   }
   return {
     url, status: 'active', verification: `active (confirmed via ${VIA[v.via] || v.via})`, exitCode: 0,
-    title: v.jd.title, location: v.jd.location, postedDate: v.jd.postedDate, deadline: v.jd.deadline,
+    title: v.jd.title, location: v.jd.location, pay: v.jd.pay, postedDate: v.jd.postedDate, deadline: v.jd.deadline,
     description: v.jd.description,
   };
 }
@@ -64,7 +69,7 @@ export async function fetchPosting(url, { http: client = http, now = new Date(),
 export function render(r) {
   const lines = [`URL: ${r.url}`, `Verification: ${r.verification}`];
   if (r.exitCode === 0) {
-    lines.push(`Title: ${r.title || 'n/d'}`, `Location: ${r.location || 'n/d'}`,
+    lines.push(`Title: ${r.title || 'n/d'}`, `Location: ${r.location || 'n/d'}`, ...(r.pay ? [`Pay: ${r.pay}`] : []),
       `Posted: ${r.postedDate || 'n/d'}`, `Deadline: ${r.deadline || 'n/d'}`, '', '--- Job description ---', r.description);
   } else if (r.note) {
     lines.push(`Note: ${r.note}`);

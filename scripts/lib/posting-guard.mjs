@@ -1,6 +1,6 @@
 /**
  * posting-guard.mjs — detect prompt-injection tricks in a job posting before
- * a Claude worker reads it. Pure: no IO, no deps.
+ * a Claude worker reads it. Pure: no IO.
  *
  * A posting is untrusted internet text. The usual attacks aimed at an LLM that
  * evaluates it are (a) text a human never sees (display:none, white-on-white,
@@ -17,6 +17,8 @@
  *   caution  only low-severity signals
  *   suspect  at least one high-severity signal
  */
+
+import { jsonLdPay } from './posting-pay.mjs';
 
 // ── Character helpers ───────────────────────────────────────────────────────
 
@@ -764,7 +766,7 @@ function descriptionText(html) {
 }
 
 /**
- * The job text a page's JSON-LD carries (title, employer, place, description
+ * The job text a page's JSON-LD carries (title, employer, place, pay, description
  * as plain text), or '' when it has none. Client-rendered ATS pages (Ashby,
  * some careers sites) have almost no visible text but a full JobPosting here.
  */
@@ -774,11 +776,13 @@ export function jobPostingText(html) {
     const place = [].concat(n.jobLocation ?? []).map((l) => {
       const a = l?.address ?? {};
       return [a.addressLocality, a.addressRegion, a.addressCountry?.name ?? a.addressCountry].filter((x) => typeof x === 'string').join(', ');
-    }).filter(Boolean).join(' · ');
+    }).filter(Boolean).join('; ');
+    const pay = jsonLdPay(n);
     const lines = [
       typeof n.title === 'string' ? `Title: ${n.title}` : '',
       typeof n.hiringOrganization?.name === 'string' ? `Employer: ${n.hiringOrganization.name}` : '',
       place ? `Location: ${place}` : '',
+      pay ? `Pay: ${pay}` : '',
       n.employmentType ? `Employment: ${[].concat(n.employmentType).join(', ')}` : '',
       typeof n.description === 'string' ? descriptionText(n.description) : '',
     ].filter(Boolean);

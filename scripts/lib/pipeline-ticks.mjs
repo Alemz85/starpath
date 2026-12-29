@@ -12,11 +12,15 @@
  *   duplicate → - [x] DUPE | <url> | <Company> | <Role> | → already evaluated
  *   closed    → moved to `## Filtered Out` as `posting closed — …`
  *
- * URLs are compared canonically, so tracking params don't matter. No fs and no
+ * `evaluated` needs a row in data/score-history.tsv: a job marked completed that
+ * wrote none was not evaluated, and its line stays Pending.
+ *
+ * URLs are compared by posting (evaluated-before.mjs › postingKey), so tracking
+ * params and other links to the same posting id don't matter. No fs and no
  * clock here; tested in pipeline-ticks.test.mjs.
  */
 
-import { canonicalizeUrl } from './merge-staging-core.mjs'
+import { postingKey } from './evaluated-before.mjs'
 import { cell, closeInPipeline, jdSavedPath, namesFromPending, parsePendingLine } from './browser-read-core.mjs'
 import { parseScoreHistory } from './targeting-core.mjs'
 
@@ -36,12 +40,12 @@ export function marksFromBatchState(tsv) {
   return marks
 }
 
-/** The latest score-history row per canonical URL. */
+/** The latest score-history row per posting. */
 export function scoresByUrl(historyTsv) {
   const map = new Map()
   for (const r of parseScoreHistory(historyTsv)) {
-    if (!/^https?:\/\//.test(r.url ?? '')) continue
-    const key = canonicalizeUrl(r.url)
+    const key = postingKey(r.url)
+    if (!key) continue
     const old = map.get(key)
     if (!old || r.date >= old.date) map.set(key, r)
   }
@@ -63,20 +67,22 @@ function outcomeFields(score) {
  * Returns `{ text, ticked: [{ url, kind, line }] }`.
  */
 export function tickPipeline(text, marks, { scores = new Map(), hasNum = () => true, date }) {
-  const byUrl = new Map((marks ?? []).map((m) => [canonicalizeUrl(m.url), m]))
+  const byUrl = new Map((marks ?? []).map((m) => [postingKey(m.url), m]))
   const ticked = []
   const closed = []
   const lines = String(text ?? '').split('\n').map((line) => {
     const p = parsePendingLine(line)
-    const mark = p && byUrl.get(canonicalizeUrl(p.url))
+    const mark = p && byUrl.get(postingKey(p.url))
     if (!mark) return line
+    const score = scores.get(postingKey(p.url))
+    if (mark.kind === EVALUATED && !score) return line
     if (mark.kind === 'closed') { closed.push(p); return line }
     const { company, role } = namesFromPending(p.fields)
     const names = [cell(company), cell(role)].filter(Boolean)
     const num = mark.num && hasNum(Number(mark.num), company) ? `#${mark.num}` : ''
     const parts = mark.kind === 'duplicate'
       ? ['DUPE', p.url, ...names, '→ already evaluated']
-      : [num, p.url, ...names, ...outcomeFields(scores.get(canonicalizeUrl(p.url)))].filter(Boolean)
+      : [num, p.url, ...names, ...outcomeFields(score)].filter(Boolean)
     const out = `- [x] ${parts.join(' | ')}`
     ticked.push({ url: p.url, kind: mark.kind, line: out })
     return out
@@ -100,6 +106,6 @@ export function tickPipeline(text, marks, { scores = new Map(), hasNum = () => t
 export function scoredButPending(text, scores) {
   return String(text ?? '').split('\n').flatMap((line) => {
     const p = parsePendingLine(line)
-    return p && !jdSavedPath(line) && scores.has(canonicalizeUrl(p.url)) ? [p.url] : []
+    return p && !jdSavedPath(line) && scores.has(postingKey(p.url)) ? [p.url] : []
   })
 }

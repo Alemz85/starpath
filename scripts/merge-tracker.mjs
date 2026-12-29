@@ -20,6 +20,10 @@
  * update report link
  * Validates status against states.yml (rejects non-canonical, logs warning)
  *
+ * One addition per line. A line that cannot be read is kept in
+ * tracker-additions/rejected/ and named at the end of the run, with exit code
+ * 0 so the caller's later steps still run (see merge-scouting.mjs).
+ *
  * Row numbers: a TSV's own number stands when it is free and either above the
  * current max or reserved (scripts/reserve-report-num.mjs), so an evaluation
  * that reserved early but finishes late keeps its number; otherwise the row
@@ -36,7 +40,7 @@
  * Run: node career-ops/merge-tracker.mjs [--dry-run] [--verify]
  */
 
-import { readFileSync, writeFileSync, readdirSync, mkdirSync, renameSync, existsSync, appendFileSync } from 'fs';
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync, appendFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { execFileSync } from 'child_process';
@@ -55,6 +59,7 @@ import { isReserved, pickEntryNum, releaseNum } from './lib/report-nums.mjs';
 import { appendLedger, ledgerPathFor } from './lib/status-ledger.mjs';
 import { resolveIdentity, findSameListing } from './lib/scouting-identity.mjs';
 import { identityReader } from './lib/listing-identity-io.mjs';
+import { archiveAdditions, readAdditionLines, rejectedReport } from './lib/addition-files.mjs';
 
 const CAREER_OPS = process.env.CAREER_OPS_ROOT || dirname(dirname(fileURLToPath(import.meta.url)));
 // Support both layouts: data/applications.md (boilerplate) and applications.md (original)
@@ -64,7 +69,6 @@ const APPS_FILE = existsSync(join(CAREER_OPS, 'data/applications.md'))
 const DEDUP_INDEX_FILE = join(CAREER_OPS, 'data/dedup-index.tsv');
 const DEDUP_INDEX_HEADER = 'company_normalized\trole_normalized\tlast_seen_date';
 const ADDITIONS_DIR = join(CAREER_OPS, 'batch/tracker-additions');
-const MERGED_DIR = join(ADDITIONS_DIR, 'merged');
 const DRY_RUN = process.argv.includes('--dry-run');
 const VERIFY = process.argv.includes('--verify');
 
@@ -144,10 +148,13 @@ let skipped = 0;
 const newLines = [];
 const origins = []; // status-log origin rows for the new entries
 
-for (const file of tsvFiles) {
-  const content = readFileSync(join(ADDITIONS_DIR, file), 'utf-8').trim();
-  const addition = parseTsvAddition(content, file);
-  if (!addition) { skipped++; continue; }
+const additionLines = readAdditionLines(ADDITIONS_DIR, tsvFiles);
+const rejected = []; // lines that could not be read, kept in rejected/
+
+for (const item of additionLines) {
+  let reason = 'could not be read';
+  const addition = parseTsvAddition(item.line, item.label, (m) => { reason = m.replace(/^⚠️\s*/, ''); console.warn(m); });
+  if (!addition) { rejected.push({ ...item, item, reason }); continue; }
   mergedNums.push(addition.num);
 
   // Update a row only when this is the SAME listing (lib/scouting-identity.mjs,
@@ -229,16 +236,14 @@ if (!DRY_RUN) {
   writeFileAtomic(APPS_FILE, appLines.join('\n'));
   appendLedger(ledgerPathFor(APPS_FILE), origins);
 
-  // Move processed files to merged/
-  if (!existsSync(MERGED_DIR)) mkdirSync(MERGED_DIR, { recursive: true });
-  for (const file of tsvFiles) {
-    renameSync(join(ADDITIONS_DIR, file), join(MERGED_DIR, file));
-  }
+  // Move processed files to merged/ (lines that could not be read: rejected/)
+  const moved = archiveAdditions(ADDITIONS_DIR, tsvFiles, additionLines, rejected.map((x) => x.item));
   for (const n of mergedNums) releaseNum(APPS_FILE, n);
-  console.log(`\n✅ Moved ${tsvFiles.length} TSVs to merged/`);
+  console.log(`\n✅ Moved ${moved.merged} TSVs to merged/${moved.rejected ? `, ${moved.rejected} to rejected/` : ''}`);
 }
 
-console.log(`\n📊 Summary: +${added} added, 🔄${updated} updated, ⏭️${skipped} skipped`);
+console.log(`\n📊 Summary: +${added} added, 🔄${updated} updated, ⏭️${skipped} skipped, ❌${rejected.length} rejected`);
+for (const l of rejectedReport(rejected, 'batch/tracker-additions')) console.warn(l);
 if (DRY_RUN) console.log('(dry-run — no changes written)');
 
 // Optional verify

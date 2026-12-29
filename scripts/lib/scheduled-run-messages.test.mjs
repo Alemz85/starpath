@@ -83,3 +83,32 @@ test('scan-only run: says the queue waits in Scout', () => {
   assert.match(m.title, /^Weekly run: 3 new listings/)
   assert.match(m.body, /3 listings are queued; evaluations are off/)
 })
+
+test('evaluations that all failed are an alert, even when the scan found nothing new', () => {
+  for (const outcome of ['failed', 'completed-with-errors']) {
+    const r = run(outcome, { summary: { scanNew: 0, evalCompleted: 0, evalFailed: 15, evaluations: true } })
+    const m = messageForRun({ outcome, run: r }, { trigger: 'scheduled' })
+    assert.equal(m.kind, 'alert')
+    assert.equal(m.title, 'Weekly run: no evaluation finished')
+    assert.match(m.body, /15 evaluations failed and none finished\. Each listing is tried twice/)
+    assert.doesNotThrow(() => buildPost(m, { id: 'm-x', now: new Date() }))
+  }
+})
+
+test('a signed-out Claude: the alert names the fix and says no attempt was used up', () => {
+  const r = run('failed', { error: 'the Claude login expired', summary: { scanNew: 3, evalCompleted: 2, loginExpired: true, evaluations: true } })
+  const m = messageForRun({ outcome: 'failed', run: r }, { trigger: 'scheduled' })
+  assert.match(m.title, /signed out/)
+  assert.match(m.body, /`claude auth login`/)
+  assert.match(m.body, /stay queued, with no attempt used up/)
+  assert.match(m.body, /every 2 hours today, then at the next weekly slot/)
+  assert.doesNotMatch(messageForRun({ outcome: 'failed', run: r }, { trigger: 'manual' }).body, /every 2 hours/)
+})
+
+test('some failures beside finished evaluations: the summary does not promise endless retries', () => {
+  const r = run('completed-with-errors', { summary: { scanNew: 1, evalCompleted: 3, evalFailed: 1, evaluations: true } })
+  const m = messageForRun({ outcome: 'completed-with-errors', run: r })
+  assert.equal(m.kind, 'fyi')
+  assert.match(m.body, /tried twice in all/)
+  assert.doesNotMatch(m.body, /stay pending for the next run/)
+})

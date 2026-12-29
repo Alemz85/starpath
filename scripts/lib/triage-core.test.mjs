@@ -15,6 +15,7 @@ import {
   normalizeBrand,
   buildCompanyBrands,
 } from './triage-core.mjs'
+import { indexEvaluations } from './evaluated-before.mjs'
 import { triageOptsFromConfig } from './triage-config.mjs'
 
 const PIPELINE_MD = `# Pipeline — Pending Evaluations
@@ -148,6 +149,23 @@ test('already-evaluated (company, role) pairs are demoted via dedup keys', () =>
   const { score, reasons } = scorePendingEntry(BASE_ENTRY, { dedupKeys })
   assert.equal(score, 4.0 + DEFAULT_WEIGHTS.alreadyEvaluated)
   assert.match(reasons.join(' '), /already evaluated/)
+})
+
+test('a new city or a reopened role is not demoted; the same posting or role and city is', () => {
+  const evaluations = indexEvaluations([
+    { date: '2031-06-20', company: 'Acme', role: 'Strategy Analyst', location: 'Lyon, France', url: 'https://boards.greenhouse.io/acme/jobs/100' },
+  ])
+  const scanIndex = buildScanIndex([
+    'url\tfirst_seen\tportal\ttitle\tcompany\tlocation\tstatus\tscan_dates\tlocations',
+    'https://boards.greenhouse.io/acme/jobs/101\t2031-05-20\tg\tStrategy Analyst\tAcme\tPorto, Portugal\tadded\t\t',
+    'https://boards.greenhouse.io/acme/jobs/102\t2031-05-20\tg\tStrategy Analyst\tAcme\t2 Locations\tadded\t\tVienna, Austria|Lyon, France',
+  ].join('\n'))
+  const dedupKeys = buildDedupKeySet('h\nacme\tstrategy analyst\t2031-06-20')
+  const score = (id, today) => scorePendingEntry({ ...BASE_ENTRY, url: `https://boards.greenhouse.io/acme/jobs/${id}` }, { evaluations, scanIndex, dedupKeys, today, weights: { freshWithin21d: 0, staleBeyond90d: 0 } })
+  assert.equal(score(101, '2031-06-30').score, 4.0, 'another city')
+  assert.match(score(102, '2031-06-30').reasons.join(' '), /already evaluated, same role and city/)
+  assert.equal(score(102, '2031-07-20').score, 4.0, 'back after 30 days')
+  assert.match(score(100, '2031-07-20').reasons.join(' '), /already evaluated, same posting/)
 })
 
 // ─── triagePending ───────────────────────────────────────────────────────────

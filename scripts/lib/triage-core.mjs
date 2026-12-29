@@ -15,10 +15,13 @@
 //     demoted, and one company can fill at most `perCompanyCap` deep-eval
 //     slots, so a noisy board can't crowd out the rest of the inbox
 //   - entry-level vs senior title signals (safety net behind the scan filter)
-//   - already-evaluated (company, role) hits against data/dedup-index.tsv
+//   - already evaluated, by the duplicate rule (evaluated-before.mjs) over
+//     data/score-history.tsv: the same posting, or the same role and city
+//     scored lately. A new city or a reopened role is not demoted.
 //
 // Everything here is pure — the CLI (scripts/triage-pipeline.mjs) does I/O.
 
+import { findDuplicate } from './evaluated-before.mjs'
 import { canonicalizeUrl } from './merge-staging-core.mjs'
 import { normalizeCompany, normalizeRole } from './dedup-index.mjs'
 
@@ -76,18 +79,21 @@ export function parsePendingEntries(text) {
 }
 
 /**
- * Index scan-history.tsv by canonical URL → { firstSeen, status }.
- * Tolerates short rows (pre-metadata era) — only columns 0/1/6 are read.
+ * Index scan-history.tsv by canonical URL → { firstSeen, status, locations }.
+ * Tolerates short rows (pre-metadata era): columns 0/1/5/6, plus the
+ * `|`-joined `locations` column when the header has one.
  */
 export function buildScanIndex(tsvText) {
   const index = new Map()
   const lines = (tsvText || '').split('\n')
+  const listCol = lines[0].split('\t').indexOf('locations')
   for (let i = 1; i < lines.length; i++) {
     const cols = lines[i].split('\t')
     if (cols.length < 2 || !cols[0].startsWith('http')) continue
     index.set(canonicalizeUrl(cols[0]), {
       firstSeen: cols[1] || null,
       status: cols[6] || null,
+      locations: [cols[listCol] || cols[5]].filter(Boolean),
     })
   }
   return index
@@ -172,7 +178,9 @@ function daysBetween(fromIso, toIso) {
  * @param entry   parsed pending entry
  * @param opts    {
  *   scanIndex:        Map from buildScanIndex (optional),
- *   dedupKeys:        Set from buildDedupKeySet (optional),
+ *   evaluations:      index from evaluated-before.mjs › indexEvaluations (optional),
+ *   dedupKeys:        Set from buildDedupKeySet: company + title only, so it also
+ *                     demotes new cities. Used only when `evaluations` is absent,
  *   dreamCompanies:   [{ name, priority }] from user/profile.yml (optional),
  *   affinityCompanies:[string] from profile.yml calibration (optional),
  *   companyBrands:    Map from buildCompanyBrands (optional),
@@ -227,7 +235,13 @@ export function scorePendingEntry(entry, opts = {}) {
     reasons.push(`entry-level title (+${w.entryTitle})`)
   }
 
-  if (opts.dedupKeys && entry.company && entry.title) {
+  if (opts.evaluations) {
+    const why = opts.today && findDuplicate(opts.evaluations, { ...entry, locations: hit?.locations }, opts.today)
+    if (why) {
+      score += w.alreadyEvaluated
+      reasons.push(`already evaluated, ${why} (${w.alreadyEvaluated})`)
+    }
+  } else if (opts.dedupKeys && entry.company && entry.title) {
     const key = `${normalizeCompany(entry.company)}\t${normalizeRole(entry.title)}`
     if (opts.dedupKeys.has(key)) {
       score += w.alreadyEvaluated

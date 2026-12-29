@@ -53,7 +53,8 @@ import { parseNetwork, parsePipeline } from '../lib/network-core.mjs'
 import { warmOutreachOpportunities } from '../lib/warm-outreach-core.mjs'
 import { positioningIntel } from '../lib/positioning-core.mjs'
 import { parseApplicationsDeadlines, parseScoutingDeadlines, classifyDeadlines } from '../lib/deadlines-core.mjs'
-import { parsePendingEntries, buildScanIndex, buildDedupKeySet, triagePending } from '../lib/triage-core.mjs'
+import { parsePendingEntries, buildScanIndex, triagePending } from '../lib/triage-core.mjs'
+import { indexEvaluations } from '../lib/evaluated-before.mjs'
 import { assembleBrief, renderBrief } from '../lib/daily-brief-core.mjs'
 import { countPendingPipelineLines } from '../lib/profile-core.mjs'
 import { parseAppRow } from '../lib/tracker-core.mjs'
@@ -608,7 +609,7 @@ function renderDailyBrief(files, asOf) {
     triage: triagePending(parsePendingEntries(f('data/pipeline.md')), {
       today: asOf,
       scanIndex: buildScanIndex(f('data/scan-history.tsv')),
-      dedupKeys: buildDedupKeySet(f('data/dedup-index.tsv')),
+      evaluations: indexEvaluations(parseScoreHistory(f('data/score-history.tsv'))),
       dreamCompanies: [{ name: 'Northwind Analytics', priority: 'top' }, { name: 'Contoso', priority: 'lower' }, { name: 'Tailspin Toys', priority: 'lower' }],
       affinityCompanies: seed.calibration.brand_affinity_companies,
     }),

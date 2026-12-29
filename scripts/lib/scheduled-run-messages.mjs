@@ -2,8 +2,8 @@
  * scheduled-run-messages.mjs — what the weekly scheduled run tells the user
  * in the app's Messages view (data/agent-messages.jsonl, messages-core.mjs).
  *
- * Sparing on purpose: an alert when a run fails (or a scheduled run is
- * blocked or stopped), and an fyi with the summary only when a run found or
+ * Sparing on purpose: an alert when a run fails, its evaluations all failed
+ * included (or a scheduled run is blocked or stopped), and an fyi with the summary only when a run found or
  * evaluated something. Quiet runs, skips, dry runs and lock clashes post
  * nothing. Same-day retries share one alert key, so a failing slot that
  * retries every 2 hours leaves one alert, not five.
@@ -38,6 +38,10 @@ export function topPicksSince(scoreHistoryTsv, sinceDate, max = MAX_PICKS) {
 
 const fmt = (n) => (Number.isFinite(n) ? n.toFixed(1) : '?')
 
+// batch-runner.sh tries a listing twice (MAX_RETRIES); its line in the inbox
+// stays Pending until it has a score, so Scout keeps showing it.
+const RETRY_NOTE = 'Each listing is tried twice in all. After that the weekly run skips it, and it stays in Scout for you to evaluate.'
+
 /**
  * The message for one `runScheduled` result, or null for none.
  * `picks` from topPicksSince; `trigger` is 'scheduled' | 'manual'.
@@ -57,6 +61,25 @@ export function messageForRun(result, { picks = [], trigger = 'manual', now = Da
   }
   if (!run) return null
   const day = (run.startedAt ?? '').slice(0, 10)
+  const s = run.summary ?? {}
+
+  // Every evaluation failed: say so, whatever the scan found.
+  const nothingEvaluated = s.loginExpired === true || ((s.evalFailed ?? 0) > 0 && (s.evalCompleted ?? 0) === 0)
+  if (nothingEvaluated && outcome !== 'interrupted') {
+    const again = scheduled ? 'The run tries again every 2 hours today, then at the next weekly slot.' : 'Run it again from Settings › Scheduled runs.'
+    return {
+      source: 'scheduler', kind: 'alert', key: `scheduler:failed:${day || run.id}`,
+      title: s.loginExpired ? 'Weekly run stopped: Claude is signed out' : 'Weekly run: no evaluation finished',
+      body: [
+        s.loginExpired
+          ? 'The Claude login expired, so the evaluations stopped. Run `claude auth login` in a terminal. The listings that were not evaluated stay queued, with no attempt used up.'
+          : `${s.evalFailed} evaluation${s.evalFailed === 1 ? '' : 's'} failed and none finished. ${RETRY_NOTE}`,
+        '', again, '',
+        'Log: `data/scheduled-runs.log` · details: `npm run schedule -- status`',
+      ].join('\n'),
+      links: [{ kind: 'file', target: 'data/scheduled-runs.log', label: 'Run log' }],
+    }
+  }
 
   if (outcome === 'failed' || (outcome === 'interrupted' && scheduled)) {
     const bad = (run.stages ?? []).find((s) => s.status === 'failed')
@@ -76,7 +99,6 @@ export function messageForRun(result, { picks = [], trigger = 'manual', now = Da
   }
 
   if (!['completed', 'completed-with-errors', 'partial'].includes(outcome)) return null
-  const s = run.summary ?? {}
   const found = (s.scanNew ?? 0) > 0 || (s.evalCompleted ?? 0) > 0 || picks.length > 0
   if (!found) return null
 
@@ -88,7 +110,8 @@ export function messageForRun(result, { picks = [], trigger = 'manual', now = Da
     lines.push('', 'Nothing scored `go` or `stretch` this time.')
   }
   if (s.evaluations === false && (s.queued ?? 0) > 0) lines.push('', `${s.queued} listing${s.queued === 1 ? ' is' : 's are'} queued; evaluations are off, so they wait for you in Scout.`)
-  if ((s.evalFailed ?? 0) + (s.evalNoResult ?? 0) > 0) lines.push('', 'Some evaluations did not finish; they stay pending for the next run.')
+  if ((s.evalFailed ?? 0) > 0) lines.push('', `Some evaluations failed. ${RETRY_NOTE}`)
+  if ((s.evalNoResult ?? 0) > 0) lines.push('', 'Some evaluations ended without a score. They are not tried again; look for them in Scout.')
 
   const n = picks.filter((p) => p.verdict === 'go').length
   return {

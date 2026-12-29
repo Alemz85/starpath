@@ -45,6 +45,11 @@ export async function appendTsv(relativePath, headers, row) {
   await appendFile(path, cells.join('\t') + '\n')
 }
 
+/** The row to use of several for one key: the newest, and of two from one day the later one (a correction is appended). */
+export function latestRow(rows) {
+  return rows.reduce((best, r) => (best && best.last_updated.localeCompare(r.last_updated) > 0 ? best : r), null)
+}
+
 /**
  * Returns true if `iso` (YYYY-MM-DD) is within `days` of today.
  *

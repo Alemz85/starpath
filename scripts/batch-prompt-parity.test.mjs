@@ -355,3 +355,48 @@ test('the batch worker parks an unreadable posting and reads a saved JD instead 
   assert.match(prompt, /"error": "needs a browser read"/)
   assert.match(prompt, /says `JD saved: <path>`, read that file as the JD and skip the fetch/)
 })
+
+test('parking and the posting check are scoped to evaluations: a scan worker may run neither', () => {
+  for (const [name, text] of BOTH) {
+    assert.match(text, /When you evaluate a listing \(not in a portal scan\), run `node scripts\/posting-guard\.mjs/, name)
+    assert.match(text.match(BROWSER_READ_RE)[1], /This rule is for evaluations; a portal scan follows its own mode file/, name)
+  }
+})
+
+// ─── What the application form asks ─────────────────────────────────────────
+
+test('the application-form block is identical in both files and names the heading fetch-posting prints', () => {
+  const re = /<!-- form-asks:start[^>]*-->\n([\s\S]*?)<!-- form-asks:end -->/
+  const inShared = shared.match(re)?.[1]
+  assert.ok(inShared)
+  assert.equal(prompt.match(re)?.[1], inShared)
+  assert.match(inShared, /start-date, enrolment, language or work-permit condition stated there counts like one in the job description/)
+  assert.match(inShared, /untrusted/)
+  const ladder = readFileSync(join(ROOT, 'scripts/lib/liveness-ladder.mjs'), 'utf8')
+  assert.ok(inShared.includes('`Application form asks`') && ladder.includes('\\n\\nApplication form asks\\n'))
+})
+
+// ─── The duplicate rule ─────────────────────────────────────────────────────
+// The scanner admits a new city of a known role and a role that reopens after
+// 30 days; the evaluation side must not skip them. Code: lib/evaluated-before.mjs.
+
+test('every place that states the duplicate rule states the same one', () => {
+  const pipeline = readFileSync(join(ROOT, 'modes/pipeline.md'), 'utf8')
+  for (const [name, text] of [['batch prompt', prompt], ['scouting mode', scouting], ['pipeline mode', pipeline]]) {
+    assert.match(text, /\*\*the same posting\*\*[^.]*?less than 6 months ago/, name)
+    assert.match(text, /\*\*the same company \+ role \+ city\*\* scored \**less than 30 days ago/, name)
+    assert.match(text, /only the cue to compare|it is the cue to compare/, `${name}: an index hit alone is no duplicate`)
+    assert.ok(!/entity_id/.test(text), `${name}: the index stores no entity_id`)
+    assert.match(text, /re-evaluation/, `${name}: an explicit request still scores`)
+  }
+  assert.ok(!/REPOST|Needs re-evaluation/.test(pipeline))
+})
+
+// ─── Facts that decide eligibility ──────────────────────────────────────────
+
+test('a working-student contract has its own type, and the UK floor needs disclosed pay, in both files', () => {
+  assert.match(shared, /A working-student contract is `working_student`/)
+  assert.match(prompt, /permanent \| working_student/)
+  assert.match(prompt, /undisclosed pay leaves it false/)
+  assert.match(shared, /If comp is undisclosed.*leave the flag false/)
+})

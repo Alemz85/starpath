@@ -62,8 +62,8 @@ batch/
 1. **batch-runner.sh** reads `batch-input.tsv` and `batch-state.tsv` to determine which offers need processing.
 2. For each pending offer, it assigns a report number and launches a `claude -p --output-format json` worker with `batch-prompt.md` appended to the system prompt **verbatim** — per-listing values (URL, JD file, report number, date, id) travel in the user message, so the system prompt stays byte-identical across workers and the API prompt cache serves every spawn after the first (token-cost lever 4). When the installed CLI supports it, the runner also passes `--exclude-dynamic-system-prompt-sections` so git-status churn from workers writing files doesn't break the cached prefix mid-batch.
 3. Each worker scores the listing (judgment dims → `scripts/score-listing.mjs` for the math), writes a report to `reports/tier-{N}/{Company} - {Role}.md`, appends a `data/score-history.tsv` row, and drops a scouting TSV in `scouting-additions/`.
-4. The runner parses each worker's final result event (`scripts/parse-batch-result.mjs`) for the score and token usage, appending one accounting row per spawn to `logs/usage.tsv`.
-5. After all workers finish, the runner calls `scripts/merge-scouting.mjs` (and `merge-tracker.mjs` for any application-flow TSVs), `scripts/tick-pipeline.mjs --batch` (ticks the finished listings in `data/pipeline.md`, which workers may not write), then `scripts/verify-pipeline.mjs`.
+4. The runner parses each worker's final result event (`scripts/parse-batch-result.mjs`) for the score, the worker's own `status` and the token usage, appending one accounting row per spawn to `logs/usage.tsv`. Only a worker that reports `completed` is recorded as completed; one that ends without a status is `failed` and can be retried.
+5. After all workers finish, the runner calls `scripts/merge-scouting.mjs` (and `merge-tracker.mjs` for any application-flow TSVs), `scripts/tick-pipeline.mjs --batch` (ticks the finished listings that have a score row in `data/pipeline.md`, which workers may not write), then `scripts/verify-pipeline.mjs`.
 
 ## Token accounting
 
@@ -75,7 +75,9 @@ batch/
 
 ## Resumability
 
-`batch-state.tsv` tracks the status of every offer (`pending`, `processing`, `completed`, `skipped`, `failed`). If the batch is interrupted, re-running `batch-runner.sh` picks up where it left off — completed offers are skipped automatically.
+`batch-state.tsv` tracks the status of every offer (`pending`, `processing`, `completed`, `skipped`, `failed`). If the batch is interrupted, re-running `batch-runner.sh` picks up where it left off — completed offers are skipped automatically. An offer that failed `--max-retries` times is skipped until you raise that number.
+
+When Claude is signed out, the runner stops at once, spends no retry, leaves the remaining offers `pending` and exits 3. Run `claude auth login`, then start it again.
 
 A PID-based lock file (`batch-runner.pid`) prevents concurrent batch runs. If a previous run crashed, the stale lock is detected and removed automatically.
 

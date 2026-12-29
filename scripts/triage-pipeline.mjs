@@ -5,7 +5,7 @@
  *
  * Ranks the Pending URLs in data/pipeline.md with deterministic signals
  * (scan relevance, posting freshness, dream/affinity companies, the brand
- * gate from user/portals.yml, title level, already-evaluated dedup hits)
+ * gate from user/portals.yml, title level, listings already evaluated)
  * and recommends the top slice for deep
  * evaluation. This is TODO.md's biggest token lever: deep-evaluate ~15
  * listings, not 300.
@@ -28,16 +28,17 @@ import yaml from 'js-yaml'
 import {
   parsePendingEntries,
   buildScanIndex,
-  buildDedupKeySet,
   triagePending,
   renderTriagePlan,
   emitBatchInput,
 } from './lib/triage-core.mjs'
 import { triageOptsFromConfig } from './lib/triage-config.mjs'
+import { indexEvaluations } from './lib/evaluated-before.mjs'
+import { parseScoreHistory } from './lib/targeting-core.mjs'
 
 const PIPELINE_PATH = 'data/pipeline.md'
 const SCAN_HISTORY_PATH = 'data/scan-history.tsv'
-const DEDUP_INDEX_PATH = 'data/dedup-index.tsv'
+const SCORE_HISTORY_PATH = 'data/score-history.tsv'
 const PROFILE_PATH = 'user/profile.yml'
 const PORTALS_PATH = 'user/portals.yml'
 const BATCH_INPUT_PATH = 'batch/batch-input.tsv'
@@ -79,7 +80,7 @@ const ranked = triagePending(entries, {
   topN,
   today: new Date().toISOString().slice(0, 10),
   scanIndex: buildScanIndex(readSafe(SCAN_HISTORY_PATH)),
-  dedupKeys: buildDedupKeySet(readSafe(DEDUP_INDEX_PATH)),
+  evaluations: indexEvaluations(parseScoreHistory(readSafe(SCORE_HISTORY_PATH))),
   ...companyOpts,
 })
 

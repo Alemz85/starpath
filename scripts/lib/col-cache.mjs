@@ -10,7 +10,7 @@
 // `lookup` returns the row if one exists and is within `maxAgeDays` of
 // today; otherwise null (caller should fetch / re-fetch and `append`).
 
-import { readTsv, appendTsv, isFresh, todayIso } from './cache-tsv.mjs'
+import { readTsv, appendTsv, isFresh, todayIso, latestRow } from './cache-tsv.mjs'
 
 const PATH    = 'data/col-cache.tsv'
 const HEADERS = ['city', 'baseline_eur', 'source', 'last_updated']
@@ -25,7 +25,7 @@ export async function lookup(city, { maxAgeDays = 60 } = {}) {
   const { rows } = await readTsv(PATH)
   const matches = rows.filter(r => r.city === city && isBaseline(Number(r.baseline_eur)))
   if (matches.length === 0) return null
-  const latest = matches.sort((a, b) => b.last_updated.localeCompare(a.last_updated))[0]
+  const latest = latestRow(matches)
   if (!isFresh(latest.last_updated, maxAgeDays)) return null
   return {
     city:          latest.city,

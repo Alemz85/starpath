@@ -445,8 +445,8 @@ test('parse-batch-result: prints Priority + verdict; a blocked listing prints "-
   const root = makeRoot();
   try {
     const ev = (resultText) => JSON.stringify({ type: 'result', is_error: false, duration_ms: 10, num_turns: 2, total_cost_usd: 0.1, usage: { input_tokens: 1, output_tokens: 2 }, result: resultText });
-    writeFileSync(join(root, 'ok.log'), ev('```json\n{"match": 8.25, "ease": 5.6, "eligibility": "amber", "verdict": "stretch", "tier": "T2", "score": 6.8}\n```'));
-    writeFileSync(join(root, 'blocked.log'), ev('```json\n{"match": null, "ease": null, "eligibility": "red", "verdict": "blocked", "tier": "T4", "score": null}\n```'));
+    writeFileSync(join(root, 'ok.log'), ev('```json\n{"status": "completed", "match": 8.25, "ease": 5.6, "eligibility": "amber", "verdict": "stretch", "tier": "T2", "score": 6.8}\n```'));
+    writeFileSync(join(root, 'blocked.log'), ev('```json\n{"status": "completed", "match": null, "ease": null, "eligibility": "red", "verdict": "blocked", "tier": "T4", "score": null}\n```'));
     const ok = spawnSync('node', [join(SCRIPTS, 'parse-batch-result.mjs'), join(root, 'ok.log')], { encoding: 'utf-8' }).stdout.trim().split('\t');
     assert.equal(ok.length, 13);
     assert.equal(ok[0], 'completed');

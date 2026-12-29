@@ -426,3 +426,21 @@ test('dry run reports that a recent scan would skip the real run', async () => {
     assert.ok(logs.some((l) => /a real run would be skipped: a scan ran/.test(l)))
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test('a run whose evaluations all failed, or that found Claude signed out, is not the weekly full run', async () => {
+  const cases = [
+    { lines: ['    ❌ Failed (attempt 1, exit code 1)'], error: /no evaluation finished \(1 failed\)/ },
+    { lines: ['    ✅ Completed (priority: 7.1, report: 12)', '    🔑 Claude login expired: batch stopped'], code: 3, error: /Claude login expired/ },
+  ]
+  for (const { error, ...evaluate } of cases) {
+    const root = fixtureRoot()
+    try {
+      const r = await runScheduled({ root, exec: fakeExec(root, { ...happy, evaluate }).exec, readScan: () => null })
+      assert.equal(r.outcome, 'failed')
+      assert.match(r.run.error, error)
+      assert.equal(r.run.summary.loginExpired, evaluate.code === 3 ? true : undefined)
+      const next = await runScheduled({ root, exec: fakeExec(root, happy).exec, readScan: () => null })
+      assert.notEqual(next.outcome, 'skipped')
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }
+})

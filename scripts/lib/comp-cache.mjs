@@ -8,7 +8,7 @@
 // evaluations of the same `(company, role_archetype, city)` skip the
 // search. See modes/_shared.md § Comp cache for the full lookup flow.
 
-import { readTsv, appendTsv, isFresh, todayIso } from './cache-tsv.mjs'
+import { readTsv, appendTsv, isFresh, todayIso, latestRow } from './cache-tsv.mjs'
 
 const PATH    = 'data/comp-cache.tsv'
 const HEADERS = ['company', 'role_archetype', 'city', 'currency', 'min', 'max', 'source', 'confidence', 'last_updated']
@@ -34,7 +34,7 @@ export async function lookup({ company, role_archetype, city }, { maxAgeDays = 6
     r.city === city
   )
   if (exact.length === 0) return null
-  const latest = exact.sort((a, b) => b.last_updated.localeCompare(a.last_updated))[0]
+  const latest = latestRow(exact)
   if (!isFresh(latest.last_updated, maxAgeDays)) return null
   return {
     company:        latest.company,

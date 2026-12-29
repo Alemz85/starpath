@@ -213,7 +213,8 @@ export function postingApiUrls(p, originalUrl) {
       return {
         // EU-hosted boards (job-boards.eu.greenhouse.io) are served by the same
         // global API host: boards-api.eu.greenhouse.io does not exist in DNS.
-        perJob: `https://boards-api.greenhouse.io/v1/boards/${p.org}/jobs/${p.id}`,
+        // The application form often holds the real start-date and enrolment conditions.
+        perJob: `https://boards-api.greenhouse.io/v1/boards/${p.org}/jobs/${p.id}?questions=true`,
         board: `https://boards-api.greenhouse.io/v1/boards/${p.org}/jobs`,
         boardType: 'greenhouse',
         html: originalUrl,
@@ -228,7 +229,7 @@ export function postingApiUrls(p, originalUrl) {
     case 'ashby':
       return {
         perJob: null, // Ashby has no public single-posting endpoint
-        board: `https://api.ashbyhq.com/posting-api/job-board/${p.org}`,
+        board: `https://api.ashbyhq.com/posting-api/job-board/${p.org}?includeCompensation=true`,
         boardType: 'ashby',
         html: originalUrl,
       };
