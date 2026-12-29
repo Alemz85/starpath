@@ -114,6 +114,13 @@ test('gated prompts carry the relevance gate with the corrected borderline rule'
   }
 })
 
+test('the whole-inbox prompts discard on title first, in one command, and score everything left', () => {
+  for (const p of [filterAllPrompt('2026-07-01'), top5ReportsPrompt('2026-07-01')]) {
+    assert.ok(p.indexOf('tick-pipeline.mjs --titles') < p.indexOf('relevance gate BEFORE scoring'))
+    assert.ok(p.includes('tick-pipeline.mjs --discard') && p.includes('before opening ANY posting') && p.includes('there is no cap'))
+  }
+})
+
 test('single-URL prompts embed the URL', () => {
   const url = 'https://boards.example.com/acme/analyst-42'
   assert.ok(scoreOnlyEvalPrompt(url, { today: '2026-07-01' }).includes(url))

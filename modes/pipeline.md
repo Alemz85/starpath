@@ -74,6 +74,8 @@ On a duplicate, don't rescore and write no row anywhere:
 
 **The survivor count is a RESULT, not a TARGET.** Earlier versions of this rule had a "expect ~20-30% to survive" framing, which pressured the agent to pad the pass-list with marginal fits when the true number was lower. Don't do that. If 5 / 350 URLs are honest fits, the right answer is 5. If 250 / 350 are honest fits, the right answer is 250. Apply the gate per JD; let the count fall where it falls. (Sanity flag: if survivors < 5% of input OR > 80% of input, mention it in the run summary — that signals either an upstream pool problem or a gate calibration drift, both worth surfacing.)
 
+**Title pass first, before opening any posting.** Run `node scripts/tick-pipeline.mjs --titles` (`id | company | title | place`) and discard straight away every listing whose title alone shows it is not for the user: another profession, a senior or people-manager level, an excluded domain, or a required language they don't speak. Keep titles that could be a good fit or are too vague to tell. Write `{"<short reason>": ["<id>", …]}` to a `batch/work/` file and run `node scripts/tick-pipeline.mjs --discard <file>` once. Everything left is processed; there is no cap.
+
 For each non-duplicate URL, fetch the JD (Playwright/WebFetch) and run a fast pre-scoring check against the user's profile (`user/_profile.md` archetypes, `user/profile.yml` target_roles, red flags):
 
 **Discard (mark `- [!] FILTERED — {reason}` in pipeline.md, do NOT score, do NOT add to scouting.md, do NOT write a row to score-history.tsv) if ANY of:**

@@ -20,8 +20,9 @@
  * clock here; tested in pipeline-ticks.test.mjs.
  */
 
+import { createHash } from 'node:crypto'
 import { postingKey } from './evaluated-before.mjs'
-import { cell, closeInPipeline, jdSavedPath, namesFromPending, parsePendingLine } from './browser-read-core.mjs'
+import { cell, closeInPipeline, filterOutInPipeline, jdSavedPath, namesFromPending, parsePendingLine } from './browser-read-core.mjs'
 import { parseScoreHistory } from './targeting-core.mjs'
 
 const EVALUATED = 'evaluated'
@@ -108,4 +109,48 @@ export function scoredButPending(text, scores) {
     const p = parsePendingLine(line)
     return p && !jdSavedPath(line) && scores.has(postingKey(p.url)) ? [p.url] : []
   })
+}
+
+/** Short id of a Pending listing: the same whatever else moves in the file. */
+export const pendingId = (url) => createHash('sha1').update(postingKey(url)).digest('hex').slice(0, 6)
+
+const pendingNamed = (text) => String(text ?? '').split('\n').flatMap((line) => {
+  const p = parsePendingLine(line)
+  return p ? [{ id: pendingId(p.url), url: p.url, ...namesFromPending(p.fields) }] : []
+})
+
+/** One short line per Pending listing, for judging the inbox by title alone. */
+export function pendingTitles(text, placeOf = () => '') {
+  return pendingNamed(text).map((p) => [p.id, p.company || '?', p.role || '?', placeOf(p.url)].filter(Boolean).join(' | '))
+}
+
+/**
+ * Move the listings in `groups` (`{ "<reason>": ["<id>", …] }`) from Pending to
+ * `## Filtered Out`. Throws, changing nothing, on an id that is not Pending or
+ * stands under two reasons: a mistyped id must not pass unnoticed.
+ */
+export function discardPending(text, groups, { date }) {
+  if (!groups || typeof groups !== 'object' || Array.isArray(groups)) throw new Error('expected { "<reason>": ["<id>", …] }')
+  const byId = new Map()
+  for (const p of pendingNamed(text)) byId.set(p.id, [...(byId.get(p.id) ?? []), p])
+  const reasonOf = new Map()
+  const bad = []
+  for (const [reason, ids] of Object.entries(groups)) {
+    if (!cell(reason) || !Array.isArray(ids)) throw new Error('expected { "<reason>": ["<id>", …] }')
+    for (const id of ids) {
+      if (!byId.has(id)) bad.push(`${id} is not pending`)
+      else if (reasonOf.has(id) && reasonOf.get(id) !== reason) bad.push(`${id} has two reasons`)
+      reasonOf.set(id, reason)
+    }
+  }
+  if (bad.length) throw new Error(bad.join('; '))
+  const discarded = []
+  let next = text
+  for (const [id, reason] of reasonOf) {
+    const { url, company, role } = byId.get(id)[0]
+    const r = filterOutInPipeline(next, { url, date, reason: `${reason}, by title`, company: company || 'Unknown company', role: role || 'Unknown role' })
+    next = r.text
+    discarded.push({ url, line: r.line })
+  }
+  return { text: next, discarded }
 }
