@@ -80,8 +80,6 @@ export function protectedCompanies({ profile, portals }) {
   return [
     ...names(opts.dreamCompanies),
     ...names(opts.affinityCompanies),
-    ...names(profile?.calibration?.dream_companies),
-    ...names(profile?.calibration?.lower_tier_dream_companies),
   ]
 }
 

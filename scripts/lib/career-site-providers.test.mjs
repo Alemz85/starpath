@@ -152,3 +152,13 @@ test('sitemap: pages are opened only for cities the user looks at; an empty site
   assert.deepEqual(opened, ['https://careers.ing.com/1']);
   await assert.rejects(sitemap.fetch(entry, ctx), /no postings in the sitemap/);
 });
+
+test('sitemap: a worldwide list that starts titles with the city keeps the wanted cities only', async () => {
+  const text = xml(...['Lyon-Data-Analyst-69002/1', 'Porto-Analyst-4000/2', 'Porto-Alegre-Analyst/3', 'Lyonnais-Analyst/4', 'Global-Lyon-Lead/5'].map((s) => `https://careers.ey.com/ey/job/${s}/`));
+  const http = { getText: async () => ({ status: 200, headers: {}, text }) };
+  const run = async (entry, extra) => (await sitemap.fetch(entry, ctxFor(sitemap, entry, http, extra))).map((j) => `${j.location}: ${j.title}`);
+  const entry = { name: 'Demo', careers_url: 'https://careers.ey.com' };
+  assert.deepEqual(await run({ ...entry, cities: ['Lyon'] }, { locationAllowed: allow('porto') }), ['Lyon: Data Analyst 69002']);
+  assert.deepEqual(await run(entry, { locationAllowed: (l) => l === 'Lyon' }), ['Lyon: Data Analyst 69002']);
+  assert.deepEqual(await run({ ...entry, cities: ['Nice'] }), [], 'no posting in the wanted cities is not an error');
+});

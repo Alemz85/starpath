@@ -509,14 +509,14 @@ const FIXTURES = [
     },
   },
   {
-    name: 'Amber thin — internship start not stated; negative savings (salary math pinned)',
+    name: 'Amber thin — soft graduation window missed; negative savings (salary math pinned)',
     input: fx({
       company: 'Fabrikam Consulting', role_archetype: 'Business Analyst',
       city: 'Barcelona', country: 'ES',
       comp: { base: 30000 },
       tax_override: { rate: 0.22, source: 'fixture' },
       col_override: { baseline_eur: 2000, source: 'fixture' },
-      eligibility_facts: { ...FX_INTERN_FACTS, start: { earliest: null } },
+      eligibility_facts: { ...FX_INTERN_FACTS, graduation: { from: '2031-01', to: '2031-12', soft: true } },
       judgment_scores: JS({
         growth_mobility: 9, optionality_exit: 8, brand_value: 9, role_content: 8,
         best_cities: 10, work_life_balance: 7,
@@ -526,7 +526,7 @@ const FIXTURES = [
     expect: {
       'eligibility.status': 'amber',
       'eligibility.amber_count': 1,
-      'eligibility.checks.0.check': 'start_date',
+      'eligibility.checks.2.check': 'graduation',
       'salary_adj_for_city.score': 3,
       'salary_adj_for_city.computed.savings': -50,
       // M 8.5 + city +0.25 + salary(3) −0.80 = 7.95 → just under the top row

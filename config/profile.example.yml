@@ -124,7 +124,9 @@ location:
 
 # ── Calibration (optional — applied by scripts/score-listing.mjs) ───────────
 # calibration:
-#   dream_companies: ["Example Corp"]           # Match floor 8.0 (Brand untouched)
+#   dream_companies:                            # Match floor 8.0; the one list (Settings edits it too)
+#     - "Example Corp"
+#     - { name: "Other Corp", functions: ["Data Analyst"], note: "why, and which roles" }
 #   lower_tier_dream_companies: ["Sample Inc"]  # +0.25 Match (preference)
 #   brand_affinity_companies: ["Demo Labs"]     # triage/brief boost only (e.g. CEMS partners)
 #   extra_brand_bonuses:                        # Brand perception corrections only

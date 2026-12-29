@@ -148,19 +148,6 @@ candidate:
 target_roles:
   primary:
 ${yamlList(['Pricing Analyst', 'Commercial Analyst', 'Business Analyst', 'Data Analyst', 'Strategy & Operations Analyst', 'Graduate / Rotational Programme (analytics, strategy or commercial)'], 4)}
-  dream_companies:
-    - name: "Northwind Analytics"
-      functions: ["Graduate Analyst Programme", "Data Analyst", "Pricing Analyst"]
-      priority: "top"
-      note: "Analytics consultancy in Lyon with a pricing practice; a Northfield alumna works there."
-    - name: "Contoso"
-      functions: ["Strategy & Operations Analyst", "Business Analyst"]
-      priority: "lower"
-      note: "Industrial services group with a strong Vienna strategy team."
-    - name: "Tailspin Toys"
-      functions: ["Pricing Analyst", "Category Analyst"]
-      priority: "lower"
-      note: "Consumer brand whose pricing team works the way your thesis does."
   archetypes:
 ${archetypes.map(a => [
     `    - name: ${q(a.name)}`,
@@ -211,7 +198,10 @@ ${elig.languages.map(l => `    - { language: ${q(l.language)}, level: ${q(l.leve
 
 # Calibration — applied deterministically by scripts/score-listing.mjs.
 calibration:
-  dream_companies: [${calibration.dream_companies.map(q).join(', ')}]
+  dream_companies:
+    - name: "Northwind Analytics"
+      functions: ["Graduate Analyst Programme", "Data Analyst", "Pricing Analyst"]
+      note: "Analytics consultancy in Lyon with a pricing practice; a Northfield alumna works there."
   lower_tier_dream_companies: [${calibration.lower_tier_dream_companies.map(q).join(', ')}]
   brand_affinity_companies: [${calibration.brand_affinity_companies.map(q).join(', ')}]
   extra_brand_bonuses:

@@ -143,7 +143,7 @@ You will **not** dump any of this as the first thing the user sees — it goes i
 
 **F) Best-fit alternative roles** — tally the `best_fit_roles` column across the corpus. Top 10–15 alternative roles with counts.
 
-**G) Dream company coverage** — for each company in `user/profile.yml → target_roles.dream_companies` / `calibration.dream_companies`: postings seen, Match / Ease averages, roles surfaced, and how many were Blocked (with the check).
+**G) Dream company coverage** — for each company in `user/profile.yml → calibration.dream_companies`: postings seen, Match / Ease averages, roles surfaced, and how many were Blocked (with the check).
 
 **I) Eligibility walls** — from `landscape`'s eligibility mix (or by tallying `eligibility_flags` yourself): the share of evaluations Blocked or amber, by check. A check that blocks a large share of the landscape (e.g. `language` or `work_auth`) is a sourcing problem — tighten `user/portals.yml` location / language filters so evaluation effort stops landing on walls — or, if it's a recurring amber, a single recruiter question worth asking everywhere.
 

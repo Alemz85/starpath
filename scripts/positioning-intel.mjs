@@ -38,6 +38,7 @@ import { parseScoreHistory } from './lib/targeting-core.mjs';
 import { positioningIntel } from './lib/positioning-core.mjs';
 import { VERDICT_LABELS } from './lib/score-bands.mjs';
 import { DIM_LABELS } from './lib/explain-score.mjs';
+import { calibrationOf } from './lib/calibration.mjs';
 
 const CAREER_OPS = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -58,9 +59,7 @@ function loadProfile(path) {
   try {
     const doc = yaml.load(readFileSync(path, 'utf-8')) || {};
     const scoring = doc.scoring || {};
-    const calibration = { ...(doc.calibration || {}) };
-    const dream = doc?.target_roles?.dream_companies ?? doc?.profile?.dream_companies ?? null;
-    if (dream && !calibration.dream_companies) calibration.dream_companies = dream;
+    const calibration = calibrationOf(doc);
     const archetypes = (doc?.target_roles?.archetypes ?? doc?.archetypes ?? []).map(a => (typeof a === 'string' ? a : a?.name)).filter(Boolean);
     return {
       weights: { match: scoring.match ?? scoring.match_weights ?? scoring.want_weights, ease: scoring.ease ?? scoring.ease_weights },

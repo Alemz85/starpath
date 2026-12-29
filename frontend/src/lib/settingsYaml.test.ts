@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { load } from 'js-yaml'
 import {
   addCompany, applyListEdit, applyPortalsEdits, mergeListEdits, parseCompanies, readPortalsForm, readYamlList,
-  renderDreamCompany, writeYamlList,
-  DREAM_COMPANIES, LANG_BLOCKLIST, NEGATIVE_KEYWORDS, PREFERRED_CITIES, PRIMARY_ROLES,
+  applyDreamEdit, readDreamCompanies, writeYamlList,
+  LANG_BLOCKLIST, NEGATIVE_KEYWORDS, PREFERRED_CITIES, PRIMARY_ROLES,
 } from '@/lib/settingsYaml'
 
 type Any = Record<string, any>
@@ -132,21 +132,32 @@ test('a company added since the page loaded survives a keyword save', () => {
 for (const pad of ['  ', '    ']) {
   test(`dream companies keep their details at ${pad.length}-space items`, () => {
     const text = [
-      'target_roles:', '  primary:', '    - "Analyst"', '  dream_companies:',
+      'target_roles:', '  primary:', '    - "Analyst"', 'calibration:', '  dream_companies:',
       `${pad}- name: Contoso`, `${pad}  functions: strategy, data`, `${pad}  priority: high`, `${pad}  note: "from: a friend"`,
       `${pad}- name: "Nimbus Robotics"`, `${pad}  priority: medium`,
       '', 'location:', '  preferred_cities:', '    - Lyon', '    - Porto', '    - Ghent', '  city: Lyon', '',
     ].join('\n')
-    const names = readYamlList(text, DREAM_COMPANIES)
+    const names = readDreamCompanies(text)
     assert.deepEqual(names, ['Contoso', 'Nimbus Robotics'])
-    assert.equal(applyListEdit(text, DREAM_COMPANIES, names, names, renderDreamCompany), text)
-    const out = applyListEdit(text, DREAM_COMPANIES, names, ['Contoso', 'Fabrikam'], renderDreamCompany)
+    assert.equal(applyDreamEdit(text, names, names), text)
+    const out = applyDreamEdit(text, names, ['Contoso', 'Fabrikam'])
     const want = y(text)
-    want.target_roles.dream_companies[1] = { name: 'Fabrikam', priority: 'top' }
+    want.calibration.dream_companies[1] = 'Fabrikam'
     assert.deepEqual(y(out), want)
     assert.deepEqual(y(writeYamlList(text, PREFERRED_CITIES, ['Ghent', 'Lyon'])).location, { preferred_cities: ['Ghent', 'Lyon'], city: 'Lyon' })
   })
 }
+
+test('dream companies: Settings edits the list the scorer reads, moving one that sits in the old place', () => {
+  const old = 'target_roles:\n  dream_companies:\n    - name: Contoso\n      note: why\ncalibration:\n  brand_affinity_companies: ["Tailspin Toys"]\n'
+  assert.deepEqual(readDreamCompanies(old), ['Contoso'])
+  const out = applyDreamEdit(old, ['Contoso'], ['Contoso', 'Fabrikam'])
+  assert.deepEqual(y(out).calibration, { dream_companies: ['Contoso', 'Fabrikam'], brand_affinity_companies: ['Tailspin Toys'] })
+  assert.deepEqual(readDreamCompanies(out), ['Contoso', 'Fabrikam'], 'the old list no longer counts')
+  const inline = 'calibration:\n  dream_companies: ["Contoso"]\ntarget_roles:\n  dream_companies:\n    - name: Litware\n'
+  assert.deepEqual(readDreamCompanies(inline), ['Contoso'])
+  assert.deepEqual(y(applyDreamEdit(inline, ['Contoso'], [])).calibration.dream_companies, [])
+})
 
 test('two Settings sections saved in turn both land', () => {
   const loaded = 'target_roles:\n  primary:\n    - "Analyst"\nlocation:\n  preferred_cities:\n    - "Lyon"\n'

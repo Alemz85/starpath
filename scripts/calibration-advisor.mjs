@@ -51,6 +51,7 @@ import { parseScoreHistory } from './lib/targeting-core.mjs'
 import { analyzeCalibration, advisoryToSuggestion } from './lib/calibration-advisor.mjs'
 import { VERDICT_LABELS } from './lib/score-bands.mjs'
 import { dataRootFor } from './lib/data-root.mjs'
+import { calibrationOf } from './lib/calibration.mjs'
 import { loadOutcomeInputs } from './lib/outcome-inputs.mjs'
 import { analyzeApplicationOutcomes } from './lib/outcome-stats.mjs'
 import { todayLocal } from './lib/status-ledger.mjs'
@@ -87,10 +88,8 @@ function firstExisting(paths) {
  *
  * Calibration lives in the structured `calibration:` block (dream_companies,
  * lower_tier_dream_companies, brand_affinity_companies, extra_brand_bonuses —
- * the field names scripts/lib/calibration.mjs reads), with dream companies
- * historically also under `target_roles.dream_companies` /
- * `profile.dream_companies`. We merge all three sources into the single shape
- * the scorer consumes, so the advisor sees exactly what the scorer sees. The
+ * the field names scripts/lib/calibration.mjs reads), dream companies
+ * through calibrationOf(), so the advisor sees exactly what the scorer sees. The
  * `scoring:` block's match_weights / ease_weights are read the same way
  * score-listing.mjs reads them. Everything is optional — a missing file or
  * block yields an empty calibration and default weights (the advisor still
@@ -105,14 +104,7 @@ function loadProfile(path) {
     process.stderr.write(`⚠️  Could not parse ${path}: ${e.message}\n`)
     return { calibration: {}, weights: {} }
   }
-  const cal = { ...(doc.calibration || {}) }
-
-  // Fold in dream_companies from the historical locations if not already set.
-  const dreamFromTargets =
-    doc?.target_roles?.dream_companies ?? doc?.profile?.dream_companies ?? null
-  if (dreamFromTargets && !cal.dream_companies) {
-    cal.dream_companies = dreamFromTargets
-  }
+  const cal = calibrationOf(doc)
   const scoring = doc.scoring || {}
   const weights = {
     match: scoring.match ?? scoring.match_weights ?? scoring.want_weights,   // want_weights: pre-rename

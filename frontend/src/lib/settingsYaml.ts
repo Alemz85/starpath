@@ -218,11 +218,24 @@ export function applyListEdit(
 // ─── profile.yml ─────────────────────────────────────────────────────────────
 
 export const PRIMARY_ROLES = ['target_roles', 'primary'] as const
-export const DREAM_COMPANIES = ['target_roles', 'dream_companies'] as const
 export const PREFERRED_CITIES = ['location', 'preferred_cities'] as const
 
-export const renderDreamCompany = (name: string, indent: string): string[] =>
-  [`${indent}- name: ${quoted(name)}`, `${indent}  priority: "top"`]
+// The one dream-company list, the one the scorer reads. It used to sit under
+// `target_roles`; a profile that never moved it is read there, and the first
+// save writes it to its place.
+const DREAM_COMPANIES = ['calibration', 'dream_companies'] as const
+const OLD_DREAM_COMPANIES = ['target_roles', 'dream_companies'] as const
+
+const hasList = (text: string, path: readonly string[]): boolean => locate(text.split('\n'), path) !== null
+
+export function readDreamCompanies(text: string): string[] {
+  return readYamlList(text, hasList(text, DREAM_COMPANIES) ? DREAM_COMPANIES : OLD_DREAM_COMPANIES)
+}
+
+export function applyDreamEdit(onDisk: string, loaded: readonly string[], edited: readonly string[]): string {
+  if (sameList(loaded, edited)) return onDisk
+  return writeYamlList(onDisk, DREAM_COMPANIES, mergeListEdits(loaded, edited, readDreamCompanies(onDisk)))
+}
 
 // ─── portals.yml ─────────────────────────────────────────────────────────────
 

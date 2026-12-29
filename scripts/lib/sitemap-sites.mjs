@@ -6,6 +6,9 @@
  * (`careers_url` on `site`). `parse(path)` turns a posting's URL path into
  * `{id, title, location?}`, or null for any other page. `detail: true` = the
  * posting page states its place, so it is fetched for new postings.
+ * `cityFirst: true` = a worldwide list whose titles start with the city; only
+ * the cities of the portals.yml entry (`cities: ["Lyon", "Porto"]`), else those
+ * the location list allows, are kept.
  *
  * Only sites whose robots.txt allows it and whose pages answer a script belong
  * here. A sitemap with neither titles nor places in it is no use: every title
@@ -29,6 +32,11 @@ export const SITEMAP_SITES = Object.freeze([
   {
     site: 'careers.klm.com', sitemaps: ['https://vacancy.klm.com/sitemap.xml'], detail: true,
     // SuccessFactors: /KLM/job/{Place-Title}/{id}/ — the place is only told apart on the page.
+    parse: (path) => { const m = /\/job\/([^/]+)\/(\d+)\/?$/.exec(path); return m && { id: m[2], title: words(m[1]) }; },
+  },
+  {
+    site: 'careers.ey.com', sitemaps: ['https://careers.ey.com/sitemap.xml'], detail: true, cityFirst: true,
+    // SuccessFactors again: /ey/job/{City-Title-Postcode}/{id}/
     parse: (path) => { const m = /\/job\/([^/]+)\/(\d+)\/?$/.exec(path); return m && { id: m[2], title: words(m[1]) }; },
   },
   { site: 'careers.ing.com', sitemaps: ['https://careers.ing.com/en/sitemap.xml'], detail: true, parse: radancy },

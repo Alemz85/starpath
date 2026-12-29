@@ -168,7 +168,7 @@ The aggregator scraper (`scripts/jobspy/`) runs in parallel with `scan.mjs` from
 
 ### Providers
 
-Each ATS is one module in `scripts/providers/` (`ashby`, `greenhouse`, `lever`, `smartrecruiters`, `workday`). Four more read career sites that are not an ATS, picked from the entry's `careers_url`: `amazon` (public search JSON, only the countries the location list names), `google-careers` (server-rendered results, early-career levels unless the entry sets `google_levels`), `deel` (jobs.deel.com boards) and `sitemap` (sites that publish every posting in a public sitemap; one row per site in `lib/sitemap-sites.mjs`, posting pages opened only for new postings). Sites that refuse scripts are not worked around: they stay on web search. Adding an ATS is adding a file; `scan.mjs` has no ATS-specific code. The contract (`scripts/lib/provider-registry.mjs`):
+Each ATS is one module in `scripts/providers/` (`ashby`, `greenhouse`, `lever`, `smartrecruiters`, `workday`). Four more read career sites that are not an ATS, picked from the entry's `careers_url`: `amazon` (public search JSON, only the countries the location list names), `google-careers` (server-rendered results, early-career levels unless the entry sets `google_levels`), `deel` (jobs.deel.com boards) and `sitemap` (sites that publish every posting in a public sitemap; one row per site in `lib/sitemap-sites.mjs`, posting pages opened only for new postings; a worldwide list takes `cities: [...]` on the entry). Sites that refuse scripts are not worked around: they stay on web search. Adding an ATS is adding a file; `scan.mjs` has no ATS-specific code. The contract (`scripts/lib/provider-registry.mjs`):
 
 ```js
 export default {

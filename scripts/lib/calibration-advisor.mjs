@@ -51,7 +51,7 @@ import {
   rollupMatch, rollupEase, assignVerdict, computePriority,
   MATCH_HIGH, MATCH_MID, DREAM_MATCH_FLOOR, MATCH_DIMS, VERDICT_LABELS,
 } from './score-bands.mjs'
-import { applyBrandCalibration, isDreamCompany, matchPreference } from './calibration.mjs'
+import { applyBrandCalibration, companyName, isDreamCompany, matchPreference } from './calibration.mjs'
 import { GATES, OUTCOME_GATES, confidenceTier, describeSample } from './scoring-stats.mjs'
 import { MAX_TITLE } from './messages-core.mjs'
 
@@ -117,8 +117,8 @@ export function brandLists(calibration = {}) {
       calibration?.brand_affinity_companies ??
       calibration?.cems_adjacent_companies ??
       [],
-    dream: calibration?.dream_companies ?? [],
-    lowerDream: calibration?.lower_tier_dream_companies ?? [],
+    dream: (calibration?.dream_companies ?? []).map(companyName),
+    lowerDream: (calibration?.lower_tier_dream_companies ?? []).map(companyName),
     extra: calibration?.extra_brand_bonuses ?? [],
   }
 }

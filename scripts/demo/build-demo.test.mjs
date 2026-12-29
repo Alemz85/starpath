@@ -231,7 +231,7 @@ test('user/profile.yml has the blocks the scorer, triage and app read', () => {
   for (const k of ['available_from', 'graduations', 'languages', 'work_authorisation', 'duration_months']) assert.ok(k in p.eligibility, `eligibility.${k}`)
   for (const k of ['dream_companies', 'lower_tier_dream_companies', 'brand_affinity_companies', 'extra_brand_bonuses']) assert.ok(Array.isArray(p.calibration[k]), `calibration.${k}`)
   assert.ok(p.location.preferred_cities.length >= 5)
-  assert.ok(p.target_roles.dream_companies.every(d => d.name && d.priority))
+  assert.ok(p.calibration.dream_companies.every(d => d.name && d.functions.length))
   const portals = yaml.load(read('user/portals.yml'))
   assert.ok(portals.title_filter.positive.length > 0)
   for (const c of portals.tracked_companies) assert.match(c.careers_url, /^https:\/\/example\.com\//)
