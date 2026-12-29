@@ -34,11 +34,13 @@
 import { readFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { companyKey, parseScoutingRow, formatScoutingRow, verdictFromCells, VERDICT_TIERS } from './lib/scouting-core.mjs';
-import { formatAppRow, formatScoreCell } from './lib/tracker-core.mjs';
+import { parseScoutingRow, formatScoutingRow, verdictFromCells, VERDICT_TIERS } from './lib/scouting-core.mjs';
+import { distinctRole, formatAppRow, formatScoreCell, normalizeRoleForIndex, parseAppRow } from './lib/tracker-core.mjs';
+import { findSameListing, readCityRole } from './lib/scouting-identity.mjs';
+import { identityReader } from './lib/listing-identity-io.mjs';
 import { lockPathFor, withLockSync } from './lib/dir-lock.mjs';
 import { writeFileAtomic } from './lib/write-file-atomic.mjs';
-import { appendLedger, ledgerPathFor } from './lib/status-ledger.mjs';
+import { appendLedger, ledgerPathFor, todayLocal } from './lib/status-ledger.mjs';
 
 const CAREER_OPS = process.env.CAREER_OPS_ROOT || dirname(dirname(fileURLToPath(import.meta.url)));
 const SCOUTING_FILE = join(CAREER_OPS, 'data/scouting.md');
@@ -110,28 +112,36 @@ function promote() {
     if (!isNaN(num) && num > maxAppNum) maxAppNum = num;
   }
 
-  // Check for existing app with same company+role (company/role columns are
-  // positionally fixed regardless of the deadline column, so this is safe).
-  const normCompany = companyKey(scoutingRow.company);
-  for (const line of appsLines) {
-    if (!line.startsWith('|') || line.includes('---') || /^\|\s*#\s*\|/.test(line)) continue;
-    const parts = line.split('|').map(s => s.trim());
-    if (parts.length < 9) continue;
-    if (companyKey(parts[3] || '') === normCompany && parts[4] === scoutingRow.role) {
-      console.error(`⚠️  Application already exists for ${scoutingRow.company} — ${scoutingRow.role}. Aborting.`);
-      return 1;
-    }
+  // The same posting is tracked once; another posting of the title (a second
+  // city) gets a row of its own, named "Role (City)".
+  const apps = appsLines.map(parseAppRow).filter(Boolean);
+  const ids = identityReader(CAREER_OPS);
+  const identity = ids.identityOf(scoutingRow);
+  // A row promoted from scouting is the posting of the scouting row that says so.
+  const promoted = new Map(scoutingLines.map(parseScoutingRow).filter(Boolean)
+    .map((r) => [/^PROMOTED-(\d+)/i.exec(r.hint ?? '')?.[1], r]).filter(([n]) => n));
+  const appIdentity = (a) => (promoted.has(String(a.num)) ? ids.identityOf(promoted.get(String(a.num))) : ids.identityOf(a, undefined, { anyDate: true }));
+  const { row: tracked, conflicts } = findSameListing(
+    { num: NaN, company: scoutingRow.company, role: scoutingRow.role, identity },
+    apps.map((a) => ({ num: a.num, company: a.company, role: a.role, date: a.date, identity: appIdentity(a) })).map((r) => readCityRole(r, identity.city)),
+  );
+  const unsure = conflicts.find((c) => c.verdict === 'ambiguous' && normalizeRoleForIndex(c.row.role) === normalizeRoleForIndex(scoutingRow.role));
+  if (tracked || unsure) {
+    console.error(`⚠️  Application already exists for ${scoutingRow.company} — ${scoutingRow.role} (#${(tracked ?? unsure.row).num}). Aborting.`);
+    return 1;
   }
+  const city = String(identity.city ?? '').replace(/(^|[\s-])(\p{L})/gu, (m) => m.toUpperCase());
+  const role = distinctRole(scoutingRow.company, scoutingRow.role, city, apps);
 
   const newAppNum = maxAppNum + 1;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
   const scoreCell = formatScoreCell(scoutingRow.matchNum, scoutingRow.easeNum);
   const promotionNote = `Promoted from scouting #${targetNum} (${scoutingRow.tier}, ${scoutingRow.eligibility}). ${scoutingRow.notes}`;
 
   // applications.md is 10-column: # date company role score status pdf deadline report notes
   // (matches what merge-tracker writes). Carry the posting's deadline forward.
   const newAppLine = formatAppRow({
-    num: newAppNum, date: today, company: scoutingRow.company, role: scoutingRow.role, score: scoreCell, status: 'Evaluated',
+    num: newAppNum, date: today, company: scoutingRow.company, role, score: scoreCell, status: 'Evaluated',
     pdf: '❌', deadline: scoutingRow.deadline, report: scoutingRow.report, notes: promotionNote,
   });
 
@@ -164,7 +174,7 @@ function promote() {
   writeFileAtomic(APPS_FILE, appsLines.join('\n'));
   writeFileAtomic(SCOUTING_FILE, scoutingLines.join('\n'));
   appendLedger(ledgerPathFor(APPS_FILE), [{
-    num: newAppNum, date: today, company: scoutingRow.company, role: scoutingRow.role,
+    num: newAppNum, date: today, company: scoutingRow.company, role,
     from: '', to: 'Evaluated', stage: '', source: 'promote',
     note: `promoted from scouting #${targetNum}`, logged_at: new Date().toISOString(),
   }]);

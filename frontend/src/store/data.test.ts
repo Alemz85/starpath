@@ -72,7 +72,7 @@ test('a load that read the files before a Hide does not bring the listing back',
 })
 
 test('a discard whose status move is refused changes nothing and says why', async () => {
-  applications = [{ num: 1, date: '2031-03-05', company: 'Nimbus Robotics', role: 'Data Graduate', score_raw: 'M8 E7', status: 'Applied', pdf: 0, deadline: 'n/d', report: '—', notes: '' }]
+  applications = [{ num: 1, date: '2031-03-05', company: 'Nimbus Robotics', role: 'Data Graduate', score_raw: 'M8.1 E7.7', status: 'Applied', pdf: 0, deadline: 'n/d', report: '—', notes: '' }]
   await store().refresh()
   const [, porto] = store().scoreHistory
   statusReply = { ok: false, error: 'the tracker is locked', code: 'ELOCK' }

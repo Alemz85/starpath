@@ -1,6 +1,6 @@
 # Scouting: Litware — Marketing Analytics Associate
 
-**Date:** 2026-10-19
+**Date:** 2026-12-28
 **Location:** Porto, Portugal · hybrid
 **Archetype:** Marketing Analytics
 **Match:** 7.25/10 · **Ease:** 7.69/10
@@ -18,6 +18,9 @@
 | language | green | They ask for English at C1; you have English C2. Portuguese is a plus, not a requirement |
 | work_auth | green | Portugal is covered by your EU work rights |
 | other | green | Nothing else they require |
+
+**Ask the recruiter:**
+- When does this permanent role start? You can start from 2026-07-01.
 
 ## Dimensional scoring
 | Dimension | Score | Reasoning |

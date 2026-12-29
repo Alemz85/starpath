@@ -43,7 +43,7 @@ function DiscardListingDialog({ target, error, onConfirm, onCancel }: {
   onCancel: () => void
 }) {
   // Is it a tracked application still open? Then the dialog says the status moves too.
-  const status = useDataStore(s => applicationOfListing(s.applications, s.reports, target)?.status)
+  const status = useDataStore(s => applicationOfListing(s.applications, s.reports, target, s.scoreHistory)?.status)
   const movesStatus = status != null && status !== 'Rejected' && status !== 'Discarded' && status !== 'SKIP'
 
   // A destructive confirmation focuses Cancel (DESIGN-meta § 7a), so Enter on

@@ -1,6 +1,6 @@
 # Scouting: Contoso — Strategy & Operations Analyst
 
-**Date:** 2026-09-07
+**Date:** 2026-11-16
 **Location:** Vienna, Austria · hybrid, three office days
 **Archetype:** Strategy & Operations
 **Match:** 8.5/10 · **Ease:** 7.34/10
@@ -19,6 +19,9 @@
 | language | green | They ask for English at C1; you have English C2. German is a plus, not a requirement |
 | work_auth | green | Austria is covered by your EU work rights |
 | other | green | Nothing else they require |
+
+**Ask the recruiter:**
+- When does this permanent role start? You can start from 2026-07-01.
 
 ## Dimensional scoring
 | Dimension | Score | Reasoning |
@@ -54,7 +57,7 @@ Nothing else here needs closing before you apply.
 ## C) Comp & demand
 | Source | Band | Note |
 |--------|------|------|
-| Disclosed in the posting, 2026-09-07 | €46K gross a year, paid in 14 instalments | About €870 a month left after Vienna living costs, before the two home-office days and the learning budget they list. |
+| Disclosed in the posting, 2026-11-16 | €46K gross a year, paid in 14 instalments | About €870 a month left after Vienna living costs, before the two home-office days and the learning budget they list. |
 
 ## D) Recommendation
 Apply this week and lead with the markdown-pricing model from your internship: it shows you can turn a model into a decision a business team acts on, which is exactly what the quarterly pack is for. The odds are decent rather than high because of the size of the pool, so rewrite the top third of your CV in operations language before you send it.

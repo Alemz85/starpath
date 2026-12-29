@@ -131,8 +131,8 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
   // The tracked application for this listing (company + role, the tracker's
   // identity key) and its context: referral, timing, notes.
   const application = useMemo(
-    () => applicationOfListing(applicationRows, indexedReports, { company, role, url: scoreEntry.url }),
-    [applicationRows, indexedReports, company, role, scoreEntry.url],
+    () => applicationOfListing(applicationRows, indexedReports, { company, role, url: scoreEntry.url, location: scoreEntry.location }, scoreHistory),
+    [applicationRows, indexedReports, company, role, scoreEntry.url, scoreEntry.location, scoreHistory],
   )
   const appMeta = useDataStore(s => (application ? metaFor(s.appMeta, application) : null))
 

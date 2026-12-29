@@ -105,6 +105,9 @@ export interface DbGlobalContext {
 export interface DbFilterContext extends DbGlobalContext {
   untappedOnly: boolean
   actedKeys: Set<string>
+  /** Is this row an engaged application? Tells cities of one title apart;
+   *  without it `actedKeys` decides by title. */
+  isActed?: (r: ScoreEntry) => boolean
   /** Rows the user hid (present only with "Show hidden"): they never lead a
    *  group that still has a visible variant. */
   isHidden?: (e: ScoreEntry) => boolean
@@ -199,7 +202,8 @@ export function filterAndGroupEntities(entities: ScoreEntry[], ctx: DbFilterCont
   let rows: ScoreEntry[] = entities
 
   if (!showClosed) rows = rows.filter(isEvaluated)
-  if (untappedOnly) rows = rows.filter(r => !actedKeys.has(livenessKey(r.company, r.role)))
+  const acted = ctx.isActed ?? ((r: ScoreEntry) => actedKeys.has(livenessKey(r.company, r.role)))
+  if (untappedOnly) rows = rows.filter(r => !acted(r))
   if (filters.companies.size) rows = rows.filter(r => filters.companies.has(r.company))
   if (filters.locations.size) {
     rows = rows.filter(r => {
@@ -272,11 +276,12 @@ function prio(e: ScoreEntry): number {
 // equally rather than answering a what-if for one dimension.)
 export function computeFacetCounts(entities: ScoreEntry[], ctx: DbFilterContext): DbFacetCounts {
   const { filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, liveness } = ctx
+  const acted = ctx.isActed ?? ((r: ScoreEntry) => actedKeys.has(livenessKey(r.company, r.role)))
   const lvOf = (e: ScoreEntry) => livenessOf(e, liveness)
 
   const passGlobal = (r: ScoreEntry): boolean => {
     if (!showClosed && !isEvaluated(r)) return false
-    if (untappedOnly && actedKeys.has(livenessKey(r.company, r.role))) return false
+    if (untappedOnly && acted(r)) return false
     if (!inRanges(r, filters)) return false
     return matchesTokenQuery(r, tokenFilters, freeText)
   }

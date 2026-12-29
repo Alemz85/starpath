@@ -1,7 +1,7 @@
 # Interview Intel: Northwind Analytics — Graduate Analyst Programme
 
 **Report:** [8](reports/tier-1/Northwind Analytics - Graduate Analyst Programme.md)
-**Researched:** 2026-10-10
+**Researched:** 2026-12-19
 **Deep research:** none — researched fresh
 **Sources:** the posting, notes from Inès Moreau on last year’s process, the recruiter’s invitation emails
 

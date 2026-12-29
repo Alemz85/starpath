@@ -9,7 +9,7 @@
 //
 // Calibration shape (all fields optional; missing = no effect):
 //   {
-//     "dream_companies":              ["Northwind", ...],         // Match floor 8.0 (rollupMatch)
+//     "dream_companies":              ["Northwind", ...],         // Match floor 8.0 (rollupMatch); also { name, functions, note }
 //     "lower_tier_dream_companies":   ["Contoso", ...],           // +0.25 Match (preference)
 //     "brand_affinity_companies":     ["Fabrikam", ...],          // no score effect here (see below)
 //     "extra_brand_bonuses": [                                    // Brand perception correction
@@ -99,6 +99,23 @@ export function applyGrowthCalibration(rawGrowth, calibration) {
 }
 
 /**
+ * The one dream-company list: `calibration.dream_companies` in
+ * user/profile.yml, as `{ name, … }` entries. A profile that never had one
+ * (it used to live under `target_roles`) falls back to the old place.
+ */
+export function dreamCompanies(profile) {
+  const list = profile?.calibration?.dream_companies
+    ?? profile?.target_roles?.dream_companies ?? profile?.profile?.dream_companies ?? []
+  return (Array.isArray(list) ? list : []).map(c => (typeof c === 'object' ? c : { name: c })).filter(c => companyName(c))
+}
+
+/** The profile's `calibration:` block with that list in it. */
+export function calibrationOf(profile) {
+  const dreams = dreamCompanies(profile)
+  return { ...(profile?.calibration ?? {}), ...(dreams.length ? { dream_companies: dreams } : {}) }
+}
+
+/**
  * Is the company one of the candidate's upper-tier dream companies? Drives
  * the Match floor in rollupMatch (spec §2.2).
  */
@@ -136,7 +153,11 @@ export function applyReferralAdjustment(rawCompetition, referral) {
 
 /* ───── helpers ──────────────────────────────────────────────────── */
 
-function sameCompany(a, b) {
+/** A list entry's company: a name, or `{ name, functions, note… }`. */
+export const companyName = (c) => String((typeof c === 'object' ? c?.name : c) ?? '')
+
+function sameCompany(entry, b) {
+  const a = companyName(entry)
   if (!a || !b) return false
   return a.trim().toLowerCase() === b.trim().toLowerCase()
 }

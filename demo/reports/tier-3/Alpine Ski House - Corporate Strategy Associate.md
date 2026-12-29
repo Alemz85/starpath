@@ -1,6 +1,6 @@
 # Gap & Growth: Alpine Ski House — Corporate Strategy Associate
 
-**Date:** 2026-09-14
+**Date:** 2026-11-23
 **Location:** Vienna, Austria · hybrid
 **Archetype:** Strategy & Operations
 **Mode:** scouting (gap & growth)
@@ -19,6 +19,9 @@
 | language | green | They ask for English at C1; you have English C2 |
 | work_auth | green | Austria is covered by your EU work rights |
 | other | green | Nothing else they require |
+
+**Ask the recruiter:**
+- When does this permanent role start? You can start from 2026-07-01.
 
 ## Dimensional scoring
 | Dimension | Score | Reasoning |

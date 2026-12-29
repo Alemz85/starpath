@@ -20,8 +20,8 @@ import { FeatureToggle } from '@/components/settings/FeatureToggle'
 import { PathText } from '@/components/settings/PathText'
 import { ipc } from '@/lib/ipc'
 import {
-  addCompany, applyListEdit, applyPortalsEdits, readPortalsForm, readYamlList, renderDreamCompany,
-  DREAM_COMPANIES, PREFERRED_CITIES, PRIMARY_ROLES,
+  addCompany, applyListEdit, applyPortalsEdits, readPortalsForm, readYamlList,
+  applyDreamEdit, readDreamCompanies, PREFERRED_CITIES, PRIMARY_ROLES,
   type CompanyEntry, type PortalsForm,
 } from '@/lib/settingsYaml'
 import { slugValidationHint, formatProfileCounts, profileInitial, describeProfileFailure } from '@/lib/profiles'
@@ -945,10 +945,9 @@ function RolesTab() {
 
 // ─── Dream companies section (lives under RolesTab) ──────────────────────────
 //
-// The dream-companies block in profile.yml is structured (each entry has
-// name + functions[] + priority + note). In the Settings UI we only edit
-// the names — anything richer can be hand-edited in the YAML.
-// Existing per-name metadata is preserved when names stay in the list.
+// profile.yml › calibration.dream_companies, the list the scorer reads. An
+// entry is a name or a block (name, functions, note); only names are edited
+// here, and a kept entry keeps its block.
 
 function DreamCompaniesSection({ rawYaml }: { rawYaml: string | null }) {
   const [names, setNames] = useState<string[]>([])
@@ -960,7 +959,7 @@ function DreamCompaniesSection({ rawYaml }: { rawYaml: string | null }) {
   const setConfigDirty = useConfigDirty(s => s.setDirty)
 
   useEffect(() => {
-    const list = readYamlList(rawYaml ?? '', DREAM_COMPANIES)
+    const list = readDreamCompanies(rawYaml ?? '')
     setLoaded(list)
     setNames(list)
   }, [rawYaml])
@@ -991,8 +990,8 @@ function DreamCompaniesSection({ rawYaml }: { rawYaml: string | null }) {
     setSaving(true)
     setSaveError(null)
     try {
-      const u = await patchFile('user/profile.yml', t => applyListEdit(t, DREAM_COMPANIES, loaded, names, renderDreamCompany))
-      const now = readYamlList(u, DREAM_COMPANIES)
+      const u = await patchFile('user/profile.yml', t => applyDreamEdit(t, loaded, names))
+      const now = readDreamCompanies(u)
       setLoaded(now)
       setNames(now)
       setSavedAt(Date.now())
@@ -1007,7 +1006,7 @@ function DreamCompaniesSection({ rawYaml }: { rawYaml: string | null }) {
   return (
     <SettingRow
       title="Dream companies"
-      description="Floors Brand Value at 10 and Aspirational Fit at 8.0 in scoring: you want a foot in the door at these, whatever the function."
+      description="Match never drops below 8 at these, whatever the function, unless the city, the pay or the work itself rules the role out."
     >
       <div className="mt-3 flex flex-wrap items-center gap-1.5 min-h-6" role="list" aria-label="Dream companies">
         {names.length === 0 ? (

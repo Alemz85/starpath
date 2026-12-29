@@ -3,12 +3,14 @@
 // scripts/triage-pipeline.mjs and scripts/daily-brief.mjs so both rank the
 // inbox the same way. Pure: callers read and parse the files.
 //
-//   profile.yml  target_roles.dream_companies     → dreamCompanies
+//   profile.yml  calibration.dream_companies      → dreamCompanies (with the
+//                lower tier, as `priority: lower`)
 //                calibration.brand_affinity_companies → affinityCompanies
 //                triage.weights                   → weights (DEFAULT_WEIGHTS keys only)
 //                triage.per_company_cap           → perCompanyCap
 //   portals.yml  tracked_companies[].brand        → companyBrands
 
+import { companyName, dreamCompanies as dreams } from './calibration.mjs'
 import { DEFAULT_WEIGHTS, buildCompanyBrands } from './triage-core.mjs'
 
 /**
@@ -19,10 +21,11 @@ export function triageOptsFromConfig({ profile, portals } = {}) {
   const warnings = []
   const p = profile ?? {}
 
-  const dreams = p?.target_roles?.dream_companies ?? p?.profile?.dream_companies ?? []
-  const dreamCompanies = (Array.isArray(dreams) ? dreams : [])
-    .map(d => (typeof d === 'string' ? { name: d, priority: 'top' } : d))
-    .filter(d => d?.name)
+  const lower = p?.calibration?.lower_tier_dream_companies
+  const dreamCompanies = [
+    ...dreams(p).map(d => ({ priority: 'top', ...d })),
+    ...(Array.isArray(lower) ? lower : []).map(d => ({ name: companyName(d), priority: 'lower' })).filter(d => d.name),
+  ]
   const affinity = p?.calibration?.brand_affinity_companies
   const affinityCompanies = Array.isArray(affinity) ? affinity : []
 

@@ -52,7 +52,7 @@ Blocked rows (empty scores) are excluded from every score check.
 ## Inputs
 
 - `data/score-history.tsv` — per-evaluation score log (required)
-- `user/profile.yml` — `calibration:` block, optional `scoring:` weights + `target_roles.dream_companies` (calibration source)
+- `user/profile.yml` — `calibration:` block (`dream_companies` is the one list), optional `scoring:` weights
 - `data/applications.md` + `data/status-log.tsv` (+ optional materials index) — the outcomes, read through `scripts/lib/outcome-inputs.mjs` exactly as `scripts/outcomes.mjs` reads them (optional; unlock the outcome checks)
 
 ## Step 1 — Run the advisor

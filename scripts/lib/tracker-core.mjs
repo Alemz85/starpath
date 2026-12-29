@@ -19,7 +19,7 @@
 
 import { cellSafe, reportCellSafe, verdictFromCells } from './scouting-core.mjs';
 import { normalizeCompany } from './dedup-index.mjs';
-import { findSameListing } from './scouting-identity.mjs';
+import { findSameListing, readCityRole } from './scouting-identity.mjs';
 
 /* ───── Canonical states ─────────────────────────────────────────── */
 
@@ -395,6 +395,23 @@ export function serializeAppRow(cells) {
   return '| ' + cells.slice(1, -1).map(cellSafe).join(' | ') + ' |';
 }
 
+/**
+ * The role to write on a new application. The status log, the notes and the
+ * app tell applications apart by company + role, so a title that already has a
+ * row (another posting of it) gets its city: "Graduate Analyst (Porto)", or a
+ * number when the city is unknown or taken too. The app names them the same way
+ * (applicationRole, frontend/src/lib/reportMatch.ts).
+ */
+export function distinctRole(company, role, city, rows) {
+  const key = (r) => `${companyKey(company)}\t${normalizeRoleForIndex(cellSafe(r))}`;
+  const taken = new Set((rows ?? []).filter((r) => companyKey(r.company) === companyKey(company)).map((r) => key(r.role)));
+  if (!taken.has(key(role))) return role;
+  if (city && !taken.has(key(`${role} (${city})`))) return `${role} (${city})`;
+  let n = 2;
+  while (taken.has(key(`${role} (${n})`))) n++;
+  return `${role} (${n})`;
+}
+
 /** A new 10-column applications.md row; every cell is made table-safe. */
 export function formatAppRow(e) {
   const cells = [e.num, e.date, e.company, e.role, e.score, e.status, e.pdf].map(cellSafe);
@@ -543,7 +560,7 @@ export function refreshApplicationRows(lines, updates, { identityOf = () => ({})
     if (!Number.isFinite(u.match) || !Number.isFinite(u.ease)) continue;
     const found = findSameListing(
       { num: u.appNum ?? NaN, company: u.company, role: u.role, identity: u.identity },
-      rows.map(({ i, row }) => ({ num: row.num, company: row.company, role: row.role, i, identity: refreshedAs.get(i) ?? identityOf(row, u) })),
+      rows.map(({ i, row }) => ({ num: row.num, company: row.company, role: row.role, i, identity: refreshedAs.get(i) ?? identityOf(row, u) })).map((r) => readCityRole(r, u.identity?.city)),
     );
     for (const c of found.conflicts) unsure.push({ num: c.row.num, company: c.row.company, role: c.row.role, update: u, reason: c.reason });
     if (!found.row) continue;

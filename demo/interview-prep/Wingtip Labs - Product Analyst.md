@@ -1,7 +1,7 @@
 # Interview Intel: Wingtip Labs — Product Analyst
 
 **Report:** [13](reports/tier-2/Wingtip Labs - Product Analyst.md)
-**Researched:** 2026-10-08
+**Researched:** 2026-12-17
 **Deep research:** none — researched fresh
 **Sources:** the posting, a conversation with Tomas Kral, the recruiter’s email
 

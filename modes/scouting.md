@@ -71,7 +71,7 @@ Skim the posting for ~30 seconds and write down the signals below **in scratch**
 | **Application documents** | What the posting asks you to submit (CV, cover letter, transcript, references, language test, anything else) and any upload limit, quoted. Silence stays "not stated". Feeds the `**Documents:**` header line. | *"Upload your CV and latest transcript as one PDF, max 1 MB"* |
 | **Live constraints** | Anything in `user/_profile.md` that applies to *this* company or moment — a cap on applications per company, a role already applied to there, a timing rule. These often decide the listing. | *"Max two applications per company per cycle"* |
 
-If a signal is missing, note "not stated" in scratch rather than guessing; the cell then says so in words, and a missing eligibility fact stays `null` (the gate reads it as amber where it matters).
+If a signal is missing, note "not stated" in scratch rather than guessing; the cell then says so in words, and a missing eligibility fact stays `null` (the gate keeps it green and adds a question).
 
 **The audit's job is traceability, not harshness.** It doesn't bias toward lower numbers; it makes each number defensible by pointing at something in the posting.
 
@@ -337,7 +337,7 @@ Report files use a human-readable `{Company} - {Role}.md` naming convention:
 reports/tier-{N}/{Company} - {Role}.md
 ```
 
-Where `{N}` is the tier (1, 2 or 3). In the filename only, drop `( ) [ ] : / \ ? * " < > |` and collapse spaces, so a role like "Data Analyst (Lyon, autumn start)" is saved as `Data Analyst Lyon, autumn start.md` and the markdown link never breaks; the tracker cells keep the exact title. The link text in the scouting row is that row's own `{num}`. T4 rows do NOT write a file — they only get a one-line entry in `data/scouting.md` with `—` in the report column.
+Where `{N}` is the tier (1, 2 or 3). In the filename only, drop `( ) [ ] : / \ ? * " < > |` and collapse spaces, so a role like "Data Analyst (Lyon, autumn start)" is saved as `Data Analyst Lyon, autumn start.md` and the markdown link never breaks; the tracker cells keep the exact title. If that file already exists for another posting (its `**URL:**` is a different job, such as the same title in another city), leave it and add the city to yours: `{Company} - {Role} {City}.md`. The link text in the scouting row is that row's own `{num}`. T4 rows do NOT write a file — they only get a one-line entry in `data/scouting.md` with `—` in the report column.
 
 **Examples (fictional):**
 - `reports/tier-1/Acme Analytics - Intern Technology Consultant.md`

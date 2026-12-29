@@ -1,6 +1,6 @@
 # Scouting: Tailspin Toys — Pricing Analyst
 
-**Date:** 2026-10-19
+**Date:** 2026-12-28
 **Location:** Lyon, France · hybrid, two office days
 **Archetype:** Pricing & Commercial Analytics
 **Match:** 8.5/10 · **Ease:** 8.01/10
@@ -18,6 +18,9 @@
 | language | green | They ask for French at C1 and English at B2; you have French native and English C2 |
 | work_auth | green | France is covered by your EU work rights |
 | other | green | Nothing else they require |
+
+**Ask the recruiter:**
+- When does this permanent role start? You can start from 2026-07-01.
 
 ## Dimensional scoring
 | Dimension | Score | Reasoning |
@@ -51,7 +54,7 @@ Nothing here you need to close first. They mention a retail planning tool you ha
 ## C) Comp & demand
 | Source | Band | Note |
 |--------|------|------|
-| Disclosed in the posting, 2026-10-19 | €39K gross a year | About €750 a month left after Lyon living costs; they also list a staff discount and a learning budget. |
+| Disclosed in the posting, 2026-12-28 | €39K gross a year | About €750 a month left after Lyon living costs; they also list a staff discount and a learning budget. |
 
 ## D) Recommendation
 Apply this week: the posting closes soon, and this is the strongest fit in your pipeline. Lead with the thesis on private-label price elasticity and then the markdown model from your internship. If you get the call, ask how the team splits work with the category managers, because that decides how much of the job is analysis.

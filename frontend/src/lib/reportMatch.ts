@@ -19,7 +19,9 @@
 // Pure, no I/O.
 
 import type { ReportFile } from '@/types'
+import { parseCities } from './entityId'
 import { postingKey } from './listingUrl'
+import { parseScoreCell } from './scoreBands'
 import { livenessKey } from './scanHistory'
 
 export { postingKey }
@@ -146,20 +148,71 @@ export function trackerRowUrl(
   return (link && reports.find(r => normalizeReportPath(r.path) === link)?.url) || ''
 }
 
-/** The tracked application for a posting: same company + role, unless its
- *  report shows it was for another posting with that title. */
-export function applicationOfListing<A extends { company: string; role: string; report?: string }>(
+interface EvaluatedPosting { company: string; role: string; url: string; match: number | null; ease: number | null }
+
+/** The posting an application row is for: its report's URL, else the evaluated
+ *  posting of that company + role it can only be: the one on record, or the
+ *  one whose scores the row carries. '' when that is not known. */
+export function applicationUrl(
+  app: { company: string; role: string; report?: string; score?: string },
+  reports: readonly Pick<ReportFile, 'path' | 'url'>[],
+  history: readonly EvaluatedPosting[] = [],
+): string {
+  const linked = trackerRowUrl(app, reports)
+  if (linked) return linked
+  const key = livenessKey(app.company, app.role)
+  const rows = history.filter(h => postingKey(h.url) && livenessKey(h.company, h.role) === key)
+  const only = (list: readonly EvaluatedPosting[]) => (new Set(list.map(h => postingKey(h.url))).size === 1 ? list[0].url : '')
+  const cell = parseScoreCell(app.score)
+  const close = (a: number | null, b: number) => a != null && Math.abs(a - b) < 0.051
+  return only(rows) || (cell && 'match' in cell ? only(rows.filter(h => close(h.match, cell.match) && close(h.ease, cell.ease))) : '')
+}
+
+interface PostingListing { company: string; role: string; url?: string; location?: string }
+
+const cityOf = (l: PostingListing): string => parseCities(l.location).cities[0] ?? ''
+
+/** The tracked application for a posting. A second city of a title is tracked
+ *  as "Role (City)"; the row with the bare title is this listing's unless it
+ *  is known to be for another posting. */
+export function applicationOfListing<A extends { company: string; role: string; report?: string; score?: string }>(
   applications: readonly A[],
   reports: readonly Pick<ReportFile, 'path' | 'url'>[],
-  listing: { company: string; role: string; url?: string },
+  listing: PostingListing,
+  history: readonly EvaluatedPosting[] = [],
 ): A | null {
+  const city = cityOf(listing)
+  const named = city && livenessKey(listing.company, `${listing.role} (${city})`)
+  const own = named ? applications.find(a => livenessKey(a.company, a.role) === named) : undefined
+  if (own) return own
   const key = livenessKey(listing.company, listing.role)
   const url = postingKey(listing.url)
   return applications.find(a => {
     if (livenessKey(a.company, a.role) !== key) return false
-    const appUrl = postingKey(trackerRowUrl(a, reports))
+    const appUrl = postingKey(applicationUrl(a, reports, history))
     return !url || !appUrl || url === appUrl
   }) ?? null
+}
+
+/** The role to track a listing under: its row's when it has one, its title
+ *  when that is free, else the title with its city, so every row, status and
+ *  note keeps a name of its own. */
+export function applicationRole(
+  applications: readonly { company: string; role: string; report?: string; score?: string }[],
+  reports: readonly Pick<ReportFile, 'path' | 'url'>[],
+  listing: PostingListing,
+  history: readonly EvaluatedPosting[] = [],
+): string {
+  const own = applicationOfListing(applications, reports, listing, history)
+  if (own) return own.role
+  const taken = new Set(applications.map(a => livenessKey(a.company, a.role)))
+  const free = (role: string) => !taken.has(livenessKey(listing.company, role))
+  if (free(listing.role)) return listing.role
+  const base = cityOf(listing) ? `${listing.role} (${cityOf(listing)})` : `${listing.role} (2)`
+  if (free(base)) return base
+  let n = 2
+  while (!free(`${listing.role} (${n})`)) n++
+  return `${listing.role} (${n})`
 }
 
 export const REPORT_TIER_DIRS = ['tier-1', 'tier-2', 'tier-3', 'tier-4'] as const

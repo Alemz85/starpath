@@ -10,6 +10,7 @@ import { claudeEvalArgsResolved, filterAllPrompt, refreshCvSummary, sweepBatchWo
 import { DONE_WITH_WARNINGS, PERMISSION_REFUSED_PREFIX } from '@/lib/spawnFormat'
 import { useScanFilter } from '@/store/scanFilter'
 import { useNavStore } from '@/store/nav'
+import { readDreamCompanies } from '@/lib/settingsYaml'
 import { ipc } from '@/lib/ipc'
 import { ClaudeLogo } from '@/components/shared/Logos'
 import { CompanyLogo } from '@/components/shared/CompanyLogo'
@@ -332,7 +333,7 @@ function FilteredScanButton({ disabled, title }: { disabled?: boolean; title?: s
       ipc.readFile('user/profile.yml'),
     ]).then(([portalsRaw, profileRaw]) => {
       if (portalsRaw) setCompanies(parseTrackedCompanies(portalsRaw))
-      if (profileRaw) setDreamCompanies(parseDreamCompanyNames(profileRaw))
+      if (profileRaw) setDreamCompanies(readDreamCompanies(profileRaw))
     })
   }, [repoPath])
 
@@ -545,13 +546,6 @@ function parseTrackedCompanies(yaml: string): Array<{ name: string; method: 'api
       return { name, method }
     })
     .filter((c): c is { name: string; method: 'api' | 'websearch' | 'unknown' } => c !== null)
-}
-
-function parseDreamCompanyNames(yaml: string): string[] {
-  const m = yaml.match(/dream_companies:\s*\n([\s\S]*?)(?=\n  \w|\n\w|\n#|$)/)
-  if (!m) return []
-  return [...m[1].matchAll(/^\s*-\s+name:\s*["']?([^"'\n]+)["']?/gm)]
-    .map(x => x[1].trim()).filter(Boolean)
 }
 
 // Inline model selector for the Filter to Database run (scans always use

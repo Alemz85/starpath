@@ -305,7 +305,7 @@ function renderReport(rec, ctx) {
   lines.push('## Eligibility', '| Check | Status | Reason |', '|-------|--------|--------|')
   for (const c of r.eligibility.checks) lines.push(`| ${c.check} | ${c.status} | ${eligibilityText(c, L, rec.facts, ctx)} |`)
   const questions = r.eligibility.checks.flatMap(c =>
-    c.check === 'other' ? (c.entries ?? []).filter(e => e.status === 'amber').map(e => e.question) : (c.status === 'amber' ? [c.question] : []))
+    c.check === 'other' && c.status !== 'green' ? (c.entries ?? []).filter(e => e.status === 'amber').map(e => e.question) : (c.question ? [c.question] : []))
   if (questions.length) {
     lines.push('', '**Ask the recruiter:**', ...questions.map(q => `- ${q}`))
   }

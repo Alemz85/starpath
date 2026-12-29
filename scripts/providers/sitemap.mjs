@@ -22,6 +22,19 @@ const country = (v) => {
 
 const attr = (s) => s.replace(/&amp;/g, '&');
 
+const fold = (s) => String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+/** Split "Porto Data Analyst 4000" into its city and title, or null when the city is not wanted. */
+function splitCity(text, { cities = [], locationAllowed = null } = {}) {
+  const parts = text.split(' ');
+  if (cities.length) {
+    const city = cities.find((c) => fold(text).startsWith(`${fold(c)} `));
+    return city ? { location: city, title: text.slice(city.length).trim() } : null;
+  }
+  const n = [2, 1].find((k) => parts.length > k && locationAllowed?.(parts.slice(0, k).join(' ')));
+  return n ? { location: parts.slice(0, n).join(' '), title: parts.slice(n).join(' ') } : null;
+}
+
 export function parseSitemap(xml, site, companyName) {
   const jobs = new Map();
   for (const m of String(xml).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)) {
@@ -82,14 +95,20 @@ export default {
 
   async fetch(entry, ctx) {
     const all = [];
-    for (const url of ctx.api.site.sitemaps) {
+    const { site } = ctx.api;
+    for (const url of site.sitemaps) {
       const res = await ctx.getBoardText(url);
       if (res.status !== 200) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
-      all.push(...parseSitemap(res.text, ctx.api.site, entry.name));
+      all.push(...parseSitemap(res.text, site, entry.name));
     }
     // An empty sitemap is a changed site, not a company with no jobs.
     if (all.length === 0) throw new Error('no postings in the sitemap (layout changed?)');
-    return all;
+    if (!site.cityFirst) return all;
+    const cities = (Array.isArray(entry.cities) ? entry.cities : []).filter((c) => typeof c === 'string' && c.trim());
+    return all.flatMap((j) => {
+      const own = splitCity(j.title, { cities, locationAllowed: ctx.locationAllowed });
+      return own ? [{ ...j, ...own }] : [];
+    });
   },
 
   async enrich(jobs, ctx) {

@@ -41,8 +41,9 @@ There is no Overall. Surfaces that need one sortable number use **Priority** (§
   "other": [                                  // agent-judged requirements the five checks don't model:
     { "status": "amber", "reason": "STEM degree required", "question": "Does a Business Analytics MSc count?", "text": "..." }
   ]                                           // e.g. degree field, enrolment status ("one term remaining after the internship"),
-                                              // citizenship-grade clearances. status: amber | red; red only when the JD states it as
-                                              // mandatory AND the CV clearly fails it.
+                                              // citizenship-grade clearances. status: note | amber | red. note = a small point to confirm;
+                                              // amber only when the answer could realistically rule the candidate out;
+                                              // red only when the JD states it as mandatory AND the CV clearly fails it.
 }
 ```
 
@@ -58,7 +59,7 @@ eligibility:
   languages:
     - { language: "English", level: "C2" }
     - { language: "Spanish", level: "B2" }
-  work_authorisation: ["EU"]              # "EU" expands to EU-27 + EEA (IS, LI, NO); CH = amber; also ISO codes, e.g. "GB"
+  work_authorisation: ["EU"]              # "EU" expands to EU-27 + EEA (IS, LI, NO); CH = green with a permit question; also ISO codes, e.g. "GB"
   duration_months:                        # acceptable length: one range, or one per employment type
     default: { min: 3, max: 12 }          # internships, fixed-term, working student, unknown type
     graduate_programme: { min: 12, max: 24 }
@@ -71,16 +72,16 @@ eligibility:
 
 ### 1.2 Checks
 
-The checks are `start_date`, `duration`, `graduation`, `language`, `work_auth` and `other`. Each check returns `{ check, status: "green"|"amber"|"red", reason, question? }`. `question` is set on every amber: the one thing to ask the recruiter to resolve it.
+The checks are `start_date`, `duration`, `graduation`, `language`, `work_auth` and `other`. Each check returns `{ check, status: "green"|"amber"|"red", reason, question? }`. `question` is set on every amber: the one thing to ask the recruiter to resolve it. A green check may carry one too, for a detail the posting leaves open; it changes neither status nor score.
 
 | Check | Red | Amber | Green |
 |---|---|---|---|
-| `start_date` | The role's period overlaps a blocked window and `start.flexible` is false. Role period = `[start.earliest, start.earliest + duration_months)` for internships/fixed-term/graduate programmes; for `permanent`, `[start.earliest, ∞)` when `permanent_start_ok_before_block` is false, else just the start date. Also red when `start.latest` < `available_from`. With `start.intakes` (cohorts the candidate chooses between) each intake is checked as its own fixed start and the best result counts, so one fitting intake is green. | Start not stated (`start.earliest` null) for internship / fixed-term / graduate programme; or an overlap exists but `start.flexible` is true; or start < `available_from` but `latest` ≥ it. | Known start, no overlap, ≥ `available_from`. Permanent role with no stated start → amber only if a blocked window lies in the next 9 months, else green. |
-| `duration` | — | `duration_months` outside the `[min, max]` range for the listing's `employment` type (§ 1.2.1); or null for an internship. | Inside range, or not applicable (permanent role, or no range for that type). |
+| `start_date` | The role's period overlaps a blocked window and `start.flexible` is false. Role period = `[start.earliest, start.earliest + duration_months)` for internships/fixed-term/graduate programmes; for `permanent`, `[start.earliest, ∞)` when `permanent_start_ok_before_block` is false, else just the start date. Also red when `start.latest` < `available_from` and the start isn't flexible. With `start.intakes` (cohorts the candidate chooses between) each intake is checked as its own fixed start and the best result counts, so one fitting intake is green. When `text` quotes one plain date ("starting March 2031") and `latest` is null, the latest start is the end of that month; wording that leaves the date open ("from March") keeps it unknown. | The posting wants someone "as soon as possible" and the candidate isn't available yet; or the dates clash (an overlap, or `latest` < `available_from`) but `start.flexible` is true; or start < `available_from` and `latest` is unknown. | A start the candidate can do: ≥ `available_from`, or a window that includes such a date, with no overlap. Start not stated, for any employment type (with a question). |
+| `duration` | — | `duration_months` outside the `[min, max]` range for the listing's `employment` type (§ 1.2.1). | Inside range, not stated (a question for an internship), or not applicable (permanent role, or no range for that type). |
 | `graduation` | A hard window (`soft: false`) and no candidate graduation date falls inside `[from, to]`. The agent sets `soft: false` only when the JD words it as mandatory ("must", "only", "required"); "penultimate year", "graduating in 2028", "ideally" are `soft: true`. | Same, but `soft: true`. | No requirement, or a candidate date falls inside. |
-| `other` | An `other` entry with `status: red`. | An `other` entry with `status: amber` (its `question` is required). | No entries. |
+| `other` | An `other` entry with `status: red`. | An `other` entry with `status: amber` (its `question` is required). | No entries, or only `note` entries. |
 | `language` | A `required` language the candidate lacks; or ≥2 CEFR steps below the required level; or **any** gap when the required level is C1 or above (fluent/C2/native — a fluency bar is tested in interviews, so B2 vs. C1 is a wall, not a grey zone). | A `required` language 1 step below a required level of B2 or lower. | All required languages met; `required: false` languages never block. |
-| `work_auth` | Country not covered by `work_authorisation` AND (`requires_existing_right` OR `sponsorship = not_offered` OR `below_sponsorship_salary_floor`). | Country not covered and `sponsorship` is `offered` or `unknown`; or country is CH for an "EU" candidate. | Country covered (or `REMOTE-EU` with EU authorisation). |
+| `work_auth` | Country not covered by `work_authorisation` AND (`requires_existing_right` OR `sponsorship = not_offered` OR `below_sponsorship_salary_floor`). | Country not covered and `sponsorship` is `unknown`; or CH for an "EU" candidate when the posting refuses to sponsor. | Country covered (or `REMOTE-EU` with EU authorisation); `sponsorship` is `offered`, CH for an "EU" candidate, or the country isn't stated (each with a question). |
 
 #### 1.2.1 Duration ranges per employment type
 
@@ -101,13 +102,13 @@ The type is the JD's `employment` fact (the same field `start_date` reads). Keys
 
 **Overall eligibility** = worst status across checks. `amber_count` = number of amber checks.
 
-**Unknown is not green.** A JD that is silent on the start date of an internship is amber, because that is where most hand-caught misses came from.
+**Silence is a question, not a doubt.** Amber needs something the posting states that may rule the candidate out. A detail it leaves out (start date, internship length, country) keeps the check green and only adds its question to the report. Until December 2026 silence was amber: nine in ten ambers were an unstated date or length, so the flag said nothing about the listing.
 
 ### 1.3 Effects
 
 - **red, scored through** → when `score_through_red` allows every red check (`eligibility.scored: true`; a language red only when every language that caused it is listed; never for an `except_employment` type), the listing stays `blocked` / `T4` with no Priority and no report file, but Match and Ease are scored and stored, so the Database still shows what that part of the market looks like. The app shows the scores with the red flag beside them and sorts them by √(Match × Ease). Absent block → no red listing is scored.
 - **red** → verdict `blocked`, tier `T4`, no Match / Ease / Priority, no report file. The row still lands in `data/score-history.tsv` and `data/scouting.md` with the blocking reason, so it shows in the app with its reason instead of a score. If the company is in `calibration.dream_companies` / `lower_tier_dream_companies` / `brand_affinity_companies`, the note starts `Revisit next cycle:`.
-- **amber** → scored normally; Ease −0.5 per amber check, max −1.0 (§3.3). Every amber `question` goes into the report's Eligibility block.
+- **amber** → scored normally; Ease −0.5 per amber check, max −1.0 (§3.3). Every `question`, amber ones first, goes into the report's Eligibility block.
 - **green** → no effect.
 
 Eligibility runs **first**: `node scripts/score-listing.mjs --eligibility-only` returns only the eligibility result, so an agent can stop before scoring dimensions on a red listing.
@@ -327,13 +328,13 @@ Column layout unchanged (10 columns). The `Score` cell for new rows is `M8.3 E5.
 
 ```
 **Match:** 8.25/10 · **Ease:** 5.6/10
-**Eligibility:** amber — start date not stated
+**Eligibility:** amber — 18 months is outside your accepted range (3–12 months)
 **Verdict:** Competitive — prepare first
 **Tier:** T2
 **URL:** ...
 ```
 
-Body, in order: `## Eligibility` (table: Check | Status | Reason; then an "Ask the recruiter" list of amber questions), `## Dimensional scoring` (one table, three groups in this row order and with these exact tags, so the parser can split them):
+Body, in order: `## Eligibility` (table: Check | Status | Reason; then an "Ask the recruiter" list of the questions, amber ones first), `## Dimensional scoring` (one table, three groups in this row order and with these exact tags, so the parser can split them):
 
 ```
 | Dimension | Score | Reasoning |

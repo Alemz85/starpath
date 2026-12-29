@@ -1,7 +1,7 @@
 // Unit tests for the scoring v2 eligibility gate (scripts/lib/eligibility.mjs,
 // spec docs/scoring-v2.md §1). Every red / amber / green branch of every
-// check, the permanent-role and flexible-start rules, the "unknown is not
-// green" cases, the empty-profile behaviour, and the roll-up.
+// check, the permanent-role and flexible-start rules, the "silence is a
+// question" cases, the empty-profile behaviour, and the roll-up.
 //
 // All candidates and dates are fictional.
 //
@@ -102,10 +102,22 @@ test('start_date red: latest start is before the candidate is available', () => 
   assert.match(r.reason, /Latest start 2026-10-15/)
 })
 
-test('start_date amber: earliest start before availability but latest allows it', () => {
+test('start_date: a start window that includes dates the candidate can do is green', () => {
   const r = start({ employment: 'internship', start: { earliest: '2026-10-01', latest: '2026-11-15' }, duration_months: 2 })
-  assert.equal(r.status, 'amber')
-  assert.match(r.question, /2026-11-01/)
+  assert.equal(r.status, 'green')
+  assert.match(r.reason, /window 2026-10-01–2026-11-15.*from 2026-11-01/)
+})
+
+test('start_date: one quoted date is fixed whether or not `latest` was filled in', () => {
+  const at = (o) => start({ employment: 'internship', start: { earliest: '2026-10-01', ...o }, duration_months: 2 }).status
+  assert.equal(at({ latest: '2026-10-31', text: 'starting in October 2026' }), 'red')
+  assert.equal(at({ text: 'starting in October 2026' }), 'red', 'the same posting, `latest` left empty')
+  for (const text of ['from October 2026', 'October 2026 or later', 'October 2026 – March 2027', 'around October 2026', 'earliest October 2026']) {
+    assert.equal(at({ text }), 'amber', text)
+  }
+  assert.equal(at({}), 'amber', 'no quote: not known to be fixed')
+  assert.equal(at({ latest: '2026-10-31', flexible: true, text: 'October 2026, flexible' }), 'amber', 'a flexible start is a question, not a wall')
+  assert.equal(start({ employment: 'internship', start: { earliest: '2026-11-01', text: 'starting November 2026' }, duration_months: 2 }).status, 'green')
 })
 
 test('start_date amber: earliest before availability, latest not stated (unknown is not red either)', () => {
@@ -126,7 +138,8 @@ test('start_date intakes: the candidate picks the cohort, so one fitting intake 
   assert.equal(r.status, 'green')
   assert.match(r.reason, /^Intake 2027-09-01 \(you choose; also 2027-03-01\)/)
   assert.equal(r.question, undefined)
-  // Without intakes the same window reads as an employer-set start: amber.
+  // Without intakes the window is the employer's, and a full run from the
+  // first possible day hits the study term: amber, as the start is flexible.
   assert.equal(start({ ...facts, start: { ...facts.start, intakes: null } }).status, 'amber')
 })
 
@@ -138,17 +151,22 @@ test('start_date intakes: no intake fits → red; a single intake is just a fixe
   assert.equal(one.status, 'green')
   assert.match(one.reason, /^Starts 2027-06-15/)
   // Unparseable entries are ignored; none left → the ordinary rules apply.
-  assert.equal(start({ employment: 'internship', start: { intakes: ['soon'] }, duration_months: 6 }).status, 'amber')
+  assert.equal(start({ employment: 'internship', start: { intakes: ['soon'] }, duration_months: 6 }).status, 'green')
 })
 
-test('start_date amber: start not stated for internship / fixed-term / graduate programme', () => {
-  for (const employment of ['internship', 'fixed_term', 'graduate_programme']) {
+test('start_date: a start the posting does not state is a question, not an amber', () => {
+  for (const employment of ['internship', 'fixed_term', 'graduate_programme', 'permanent', null]) {
     const r = start({ employment, start: { earliest: null }, duration_months: 6 })
-    assert.equal(r.status, 'amber', employment)
-    assert.match(r.question, /start date/)
+    assert.equal(r.status, 'green', String(employment))
+    assert.match(r.question, /When does this .* start\? You can start from 2026-11-01/)
   }
-  // no `start` object at all, unknown employment type → also amber
-  assert.equal(start({}).status, 'amber')
+  assert.equal(start({}).status, 'green')
+})
+
+test('start_date amber: "as soon as possible" is a statement when the candidate is not free yet', () => {
+  const asap = { employment: 'permanent', start: { earliest: null, text: 'Start: as soon as possible' } }
+  assert.equal(start(asap).status, 'amber')
+  assert.equal(checkStartDate(asap, PROFILE, { today: '2026-11-02' }).status, 'green', 'already available')
 })
 
 test('start_date permanent: open-ended period runs through a later block (red) unless start is after it', () => {
@@ -163,22 +181,6 @@ test('start_date permanent with permanent_start_ok_before_block: only the start 
   assert.equal(start({ employment: 'permanent', start: { earliest: '2027-02-01' } }, p).status, 'red')
 })
 
-test('start_date permanent, no stated start: amber only if a blocked window lies in the next 9 months', () => {
-  const r = start({ employment: 'permanent', start: { earliest: null } })
-  assert.equal(r.status, 'amber')
-  assert.match(r.question, /study term/)
-  const far = { ...PROFILE, blocked_windows: [{ from: '2028-01-01', to: '2028-03-31' }] }
-  assert.equal(start({ employment: 'permanent' }, far).status, 'green')
-  // 2026-10-20 + 9 months = 2027-07-20; a block starting 2027-07-19 is inside, 2027-07-21 is not
-  const edgeIn = { ...PROFILE, blocked_windows: [{ from: '2027-07-19', to: '2027-08-31' }] }
-  const edgeOut = { ...PROFILE, blocked_windows: [{ from: '2027-07-21', to: '2027-08-31' }] }
-  assert.equal(start({ employment: 'permanent' }, edgeIn).status, 'amber')
-  assert.equal(start({ employment: 'permanent' }, edgeOut).status, 'green')
-  // no `today`: falls back to available_from as the reference date
-  assert.equal(checkStartDate({ employment: 'permanent' }, PROFILE).status, 'amber')
-  assert.equal(checkStartDate({ employment: 'permanent' }, far).status, 'green')
-})
-
 test('start_date: empty profile or no date constraints → green "not checked"', () => {
   assert.equal(start({ employment: 'internship' }, {}).status, 'green')
   assert.match(start({ employment: 'internship' }, {}).reason, /Not checked/)
@@ -189,7 +191,7 @@ test('start_date: empty profile or no date constraints → green "not checked"',
 
 // ─── duration ─────────────────────────────────────────────────────────────────
 
-test('duration: inside / outside range, internship unknown, not applicable', () => {
+test('duration: inside / outside range, unknown length is only a question, not applicable', () => {
   assert.equal(checkDuration({ employment: 'internship', duration_months: 6 }, PROFILE).status, 'green')
   assert.equal(checkDuration({ employment: 'internship', duration_months: 3 }, PROFILE).status, 'green')   // min inclusive
   assert.equal(checkDuration({ employment: 'fixed_term', duration_months: 12 }, PROFILE).status, 'green')  // max inclusive
@@ -198,7 +200,7 @@ test('duration: inside / outside range, internship unknown, not applicable', () 
   assert.match(short.question, /2-month/)
   assert.equal(checkDuration({ employment: 'fixed_term', duration_months: 18 }, PROFILE).status, 'amber')
   const unknown = checkDuration({ employment: 'internship', duration_months: null }, PROFILE)
-  assert.equal(unknown.status, 'amber')
+  assert.equal(unknown.status, 'green')
   assert.match(unknown.question, /How long/)
   assert.equal(checkDuration({ employment: 'fixed_term', duration_months: null }, PROFILE).status, 'green')
   assert.equal(checkDuration({ employment: 'permanent', duration_months: 36 }, PROFILE).status, 'green')
@@ -347,15 +349,17 @@ test('work_auth green: EU-27, EEA, REMOTE-EU for an EU candidate', () => {
   assert.equal(checkWorkAuth(wa('REMOTE-EU'), PROFILE).status, 'green')
 })
 
-test('work_auth amber: CH for an EU candidate, whatever the sponsorship facts', () => {
+test('work_auth CH for an EU candidate: a permit to confirm, amber only when the posting refuses it', () => {
+  assert.equal(checkWorkAuth(wa('CH'), PROFILE).status, 'green')
+  assert.match(checkWorkAuth(wa('CH'), PROFILE).question, /Swiss work permit/)
   const r = checkWorkAuth(wa('CH', { sponsorship: 'not_offered', requires_existing_right: true }), PROFILE)
   assert.equal(r.status, 'amber')
   assert.match(r.question, /Swiss work permit/)
 })
 
-test('work_auth amber: not covered and sponsorship offered or unknown', () => {
+test('work_auth: not covered → amber while sponsorship is unknown, a question once it is offered', () => {
   const offered = checkWorkAuth(wa('GB', { sponsorship: 'offered' }), PROFILE)
-  assert.equal(offered.status, 'amber')
+  assert.equal(offered.status, 'green')
   assert.match(offered.question, /confirm visa sponsorship for GB/)
   const unknown = checkWorkAuth(wa('GB', { sponsorship: 'unknown' }), PROFILE)
   assert.equal(unknown.status, 'amber')
@@ -378,7 +382,7 @@ test('work_auth: ISO-code authorisations, UK alias, REMOTE-EU without EU auth, u
   assert.equal(checkWorkAuth(wa('UK'), gbOnly).status, 'green')
   assert.equal(checkWorkAuth(wa('REMOTE-EU', { sponsorship: 'not_offered' }), gbOnly).status, 'red')
   assert.equal(checkWorkAuth(wa('CH'), gbOnly).status, 'amber')       // plain "not covered, sponsorship unknown"
-  assert.equal(checkWorkAuth(wa(null), PROFILE).status, 'amber')      // unknown is not green
+  assert.equal(checkWorkAuth(wa(null), PROFILE).status, 'green')      // not stated: a question
   assert.equal(checkWorkAuth(wa('US', { sponsorship: 'not_offered' }), {}).status, 'green')
 })
 
@@ -434,22 +438,23 @@ test('evaluateEligibility: a fully green listing', () => {
 test('evaluateEligibility: a multi-amber listing — every amber has a question', () => {
   const facts = {
     ...GREEN_FACTS,
-    start: { earliest: null },          // amber: internship start not stated
-    duration_months: null,              // amber: internship length not stated
+    start: { earliest: null },          // green with a question: not stated
+    duration_months: 18,                // amber: outside the accepted range
     country: 'GB',                      // amber: sponsorship unknown
     other: [{ status: 'amber', reason: 'STEM degree preferred', question: 'Is a non-STEM MSc accepted?' },
             { status: 'amber', reason: 'final-year students only', question: 'Are recent graduates eligible?' }],
   }
   const r = evaluateEligibility(facts, PROFILE, { today: TODAY })
   assert.equal(r.status, 'amber')
-  assert.equal(r.amber_count, 5)        // 3 structured checks + 2 `other` entries
+  assert.equal(r.amber_count, 4)        // 2 structured checks + 2 `other` entries
+  assert.ok(r.checks[0].question, 'the open start date is still asked')
   const ambers = r.checks.filter(c => c.status === 'amber')
-  assert.deepEqual(ambers.map(c => c.check), ['start_date', 'duration', 'work_auth', 'other'])
+  assert.deepEqual(ambers.map(c => c.check), ['duration', 'work_auth', 'other'])
   assert.ok(ambers.every(c => typeof c.question === 'string' && c.question.length > 0))
   assert.equal(r.blocking_reason, null)
   const flags = eligibilityFlags(r).split(';')
-  assert.equal(flags.length, 4)
-  assert.ok(flags[0].startsWith('start_date:amber:'))
+  assert.equal(flags.length, 3)
+  assert.ok(flags[0].startsWith('duration:amber:'))
 })
 
 test('evaluateEligibility: worst status wins; red carries a blocking reason', () => {
@@ -465,10 +470,10 @@ test('evaluateEligibility: empty profile gates nothing; null inputs are safe', (
   assert.equal(r.status, 'green')
   assert.equal(r.amber_count, 0)
   assert.equal(evaluateEligibility(null, null).status, 'green')
-  // a real profile and no facts: unknown is not green
+  // a real profile and no facts: nothing stated, so nothing to doubt
   const blind = evaluateEligibility({}, PROFILE, { today: TODAY })
-  assert.equal(blind.status, 'amber')
-  assert.deepEqual(blind.checks.filter(c => c.status === 'amber').map(c => c.check), ['start_date', 'work_auth'])
+  assert.equal(blind.status, 'green')
+  assert.deepEqual(blind.checks.filter(c => c.question).map(c => c.check), ['start_date', 'work_auth'])
 })
 
 // ─── score_through_red ───────────────────────────────────────────────────────
@@ -521,4 +526,12 @@ test('score_through_red: the red that keeps a listing unscored is its reason and
   const plain = evaluateEligibility(facts, PROFILE, { today: TODAY })
   assert.match(plain.blocking_reason, /^start_date:/)
   assert.match(eligibilityFlags(plain), /^start_date:red:/)
+})
+
+test('other: a note is asked, never counted; an unknown status still is', () => {
+  const note = { status: 'note', reason: 'learning agreement needed', question: 'Will you sign a learning agreement?' }
+  const r = checkOther({ other: [note] })
+  assert.deepEqual([r.status, r.question, r.entries.length], ['green', 'Will you sign a learning agreement?', 0])
+  assert.equal(checkOther({ other: [note, { status: 'amber', reason: 'STEM degree', question: 'Does mine count?' }] }).entries.length, 1)
+  assert.equal(checkOther({ other: [{ status: 'maybe', reason: 'x' }] }).status, 'amber')
 })

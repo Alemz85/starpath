@@ -22,19 +22,6 @@ target_roles:
     - "Data Analyst"
     - "Strategy & Operations Analyst"
     - "Graduate / Rotational Programme (analytics, strategy or commercial)"
-  dream_companies:
-    - name: "Northwind Analytics"
-      functions: ["Graduate Analyst Programme", "Data Analyst", "Pricing Analyst"]
-      priority: "top"
-      note: "Analytics consultancy in Lyon with a pricing practice; a Northfield alumna works there."
-    - name: "Contoso"
-      functions: ["Strategy & Operations Analyst", "Business Analyst"]
-      priority: "lower"
-      note: "Industrial services group with a strong Vienna strategy team."
-    - name: "Tailspin Toys"
-      functions: ["Pricing Analyst", "Category Analyst"]
-      priority: "lower"
-      note: "Consumer brand whose pricing team works the way your thesis does."
   archetypes:
     - name: "Pricing & Commercial Analytics"
       level: "Entry/Junior"
@@ -110,7 +97,10 @@ eligibility:
 
 # Calibration — applied deterministically by scripts/score-listing.mjs.
 calibration:
-  dream_companies: ["Northwind Analytics"]
+  dream_companies:
+    - name: "Northwind Analytics"
+      functions: ["Graduate Analyst Programme", "Data Analyst", "Pricing Analyst"]
+      note: "Analytics consultancy in Lyon with a pricing practice; a Northfield alumna works there."
   lower_tier_dream_companies: ["Contoso", "Tailspin Toys"]
   brand_affinity_companies: ["Woodgrove Bank", "Fabrikam"]
   extra_brand_bonuses:

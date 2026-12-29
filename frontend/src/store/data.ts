@@ -6,7 +6,7 @@ import {
   addListingMark, indexListingMarks, removeListingMark, resolveMarkedListing,
   type ListingMarks, type MarkedListing,
 } from '@/lib/listingMarks'
-import { applicationOfListing, trackerRowUrl } from '@/lib/reportMatch'
+import { applicationOfListing, applicationRole, trackerRowUrl } from '@/lib/reportMatch'
 import { localToday } from '@/lib/today'
 import { coalesce } from '@/lib/coalesce'
 import { normalizeEligibility, normalizeVerdict } from '@/lib/scoreBands'
@@ -31,7 +31,7 @@ export interface StatusChangeDetail {
 }
 
 /** Which posting of a title a Hide / Discard is about. A ScoreEntry fits. */
-export type PostingRef = Pick<MarkedListing, 'url' | 'date'>
+export type PostingRef = Pick<MarkedListing, 'url' | 'date'> & { location?: string }
 
 interface DataState {
   scoreHistory: ScoreEntry[]
@@ -92,8 +92,10 @@ interface DataState {
     ease: number | null
     tier: string
     reportPath?: string
-    /** The posting, so its own deadline goes on the row. */
+    /** The posting, so its own deadline goes on the row, and a second city
+     *  of a tracked title gets a row of its own ("Role (City)"). */
     url?: string
+    location?: string
   }) => Promise<ApplicationWriteResult | null>
   /** The app's only status write: validated, locked and logged in main
    *  (scripts/lib/status-ledger.mjs). Resolves to the result (`ok: false`
@@ -174,11 +176,11 @@ export const useDataStore = create<DataState>((set) => ({
   // The three writers below are no-ops in demo mode (read-only data): the
   // controls are disabled there, this is the backstop — main refuses the
   // write too (demo-read-only).
-  promoteToApplication: async ({ company, role, match, ease, tier, reportPath, url }) => {
+  promoteToApplication: async ({ company, role, match, ease, tier, reportPath, url, location }) => {
     if (!canWriteNow()) return null
-    const { scouting, reports, listingDates } = useDataStore.getState()
+    const { scouting, reports, listingDates, applications, scoreHistory } = useDataStore.getState()
     const result = await ipc.tracker.upsertApplication({
-      company, role, match, ease, tier, reportPath,
+      company, role: applicationRole(applications, reports, { company, role, url, location }, scoreHistory), match, ease, tier, reportPath,
       deadline: knownDeadline({ company, role, url, match, ease }, scouting, reports, listingDates),
     })
     if (result && !result.ok) console.error(`[apply] ${company} — ${role}: ${result.error}`)
@@ -252,7 +254,7 @@ export const useDataStore = create<DataState>((set) => ({
     //    already-closed rows keep what they say, and so does an application
     //    for another posting of the same title. First, so a refused move
     //    leaves the listing where it was instead of half discarded.
-    const app = applicationOfListing(applications, reports, listing)
+    const app = applicationOfListing(applications, reports, { ...listing, location: posting?.location }, history)
     if (app && !DISCARD_KEEPS.has(app.status)) {
       const moved = await ipc.tracker.setStatus({ company: app.company, role: app.role, status: 'Discarded', note: 'discarded in the app', source: 'app' })
       if (moved && !moved.ok) {

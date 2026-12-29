@@ -1,6 +1,6 @@
 # Scouting: Wingtip Labs — Product Analyst
 
-**Date:** 2026-09-28
+**Date:** 2026-12-07
 **Location:** Prague, Czechia · remote-friendly
 **Archetype:** Product Analytics
 **Match:** 8.25/10 · **Ease:** 6.33/10
@@ -18,6 +18,9 @@
 | language | green | They ask for English at C1; you have English C2 |
 | work_auth | green | Czechia is covered by your EU work rights |
 | other | green | Nothing else they require |
+
+**Ask the recruiter:**
+- When does this permanent role start? You can start from 2026-07-01.
 
 ## Dimensional scoring
 | Dimension | Score | Reasoning |

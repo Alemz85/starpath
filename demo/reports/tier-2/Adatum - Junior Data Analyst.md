@@ -1,6 +1,6 @@
 # Scouting: Adatum — Junior Data Analyst
 
-**Date:** 2026-09-21
+**Date:** 2026-11-30
 **Location:** Vienna, Austria · on-site
 **Archetype:** Business / Data Analyst
 **Match:** 7/10 · **Ease:** 6.33/10
@@ -19,6 +19,9 @@
 | language | green | They ask for English at B2; you have English C2. German is a plus, not a requirement |
 | work_auth | green | Austria is covered by your EU work rights |
 | other | green | Nothing else they require |
+
+**Ask the recruiter:**
+- When does this permanent role start? You can start from 2026-07-01.
 
 ## Dimensional scoring
 | Dimension | Score | Reasoning |
