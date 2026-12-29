@@ -19,13 +19,13 @@
 
 // ─── Thresholds (mirror the backend — keep in lockstep) ───────────────────────
 
-// cvCheck in apply-kit-core treats coverage < 0.60 as "stale" (low) and an
+// cvCheck in apply-kit-core treats coverage < 0.10 as "stale" (low) and an
 // un-checked CV (no parsable sidecar) as "stale" too. ats-coverage.mjs labels
-// ≥ 0.75 "strong" and ≥ 0.55 "acceptable" in its CLI verdict. We fold those into
-// three live bands for the badge: strong ≥ 0.75, ok ≥ 0.60 (the readiness floor),
-// low < 0.60.
-export const ATS_STRONG = 0.75
-export const ATS_OK = 0.6
+// uses the same bands (ATS_STRONG_PCT / ATS_OK_PCT in lib/ats-keywords.mjs):
+// three live bands for the badge: strong ≥ 0.35, ok ≥ 0.10 (the readiness floor),
+// low < 0.10. A hand-tailored one-page CV really scores 10-40%.
+export const ATS_STRONG = 0.35
+export const ATS_OK = 0.1
 
 export type AtsVerdict = 'strong' | 'ok' | 'low' | 'unchecked' | 'absent'
 
@@ -154,9 +154,9 @@ function pickNewest(company: string, role: string, files: string[], pattern: Reg
 // renderer mirror of cvCheck's CV branch in apply-kit-core:
 //   no CV               → 'absent'  (nothing tailored yet)
 //   CV, no sidecar      → 'unchecked' (present but ATS-unverified → re-tailor)
-//   CV, coverage < 0.60 → 'low'     (tailored but weak → re-tailor)
-//   CV, 0.60..<0.75     → 'ok'      (clears the readiness floor)
-//   CV, coverage ≥ 0.75 → 'strong'  (well-tailored)
+//   CV, coverage < 0.10 → 'low'     (tailored but weak → re-tailor)
+//   CV, 0.10..<0.35     → 'ok'      (clears the readiness floor)
+//   CV, coverage ≥ 0.35 → 'strong'  (well-tailored)
 export function atsReadiness(facts: AtsFacts): AtsReadiness {
   if (!facts.exists) {
     return {

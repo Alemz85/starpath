@@ -54,6 +54,31 @@ const STOPWORDS = new Set([
   'get', 'got', 'make', 'made', 'making', 'take', 'takes', 'come', 'go',
   'here', 'now', 'just', 'really', 'very', 'much', 'many', 'few', 'lot',
   'hiring', 'hire', 'partner', 'partners', 'partnering', 'build', 'builds',
+  // What is left of "you'll", "we're", "don't" once the apostrophe is gone
+  'll', 're', 've', 'don', 'isn', 'aren', 'won', 'let',
+  // How postings talk about the posting, the programme and the hiring steps
+  'intern', 'interns', 'internship', 'internships', 'graduate', 'graduates', 'graduation', 'trainee',
+  'programme', 'programmes', 'program', 'programs', 'associate', 'junior', 'student', 'students', 'summer',
+  'application', 'applications', 'recruitment', 'recruiter', 'interview', 'interviews', 'resume', 'cv',
+  'currently', 'enrolled', 'degree', 'eligible', 'granted', 'determined', 'based', 'location', 'locations',
+  'salary', 'bonus', 'pay', 'paid', 'start', 'starting', 'date', 'week', 'weeks', 'month', 'months',
+  'next', 'batch', 'early', 'career', 'careers', 'additional', 'following', 'please', 'note', 'offer', 'offers',
+  'offering', 'opportunities', 'employer', 'equal', 'employment', 'employees', 'colleagues',
+  // Words any posting uses to sound good or to join sentences
+  'through', 'during', 'different', 'diverse', 'real', 'ready', 'open', 'future', 'confidence', 'challenge',
+  'challenges', 'provide', 'provides', 'providing', 'ensure', 'ensuring', 'contribute', 'contributing',
+  'drive', 'driving', 'innovative', 'exciting', 'impact', 'things', 'way', 'ways', 'right', 'best', 'people',
+  'life', 'learn', 'learning', 'grow', 'growing', 'support', 'supporting', 'task', 'tasks', 'question', 'questions',
+  'answer', 'answers', 'high', 'first', 'around', 'between', 'own', 'end', 'highly', 'related', 'various',
+  'relevant', 'key', 'don\'t', 'countries', 'country', 'inc', 'ltd', 'gmbh', 'ceo',
+  'http', 'https', 'www', 'com', 'url', 'site', 'website', 'page', 'section', 'attach', 'official', 'transcript',
+  'know', 'discover', 'see', 'means', 'better', 'idea', 'ideas', 'topics', 'internal', 'globally', 'connected',
+  // Places: where the job is, not what it asks for
+  'europe', 'european', 'emea', 'eu', 'uk', 'uae', 'usa', 'austria', 'belgium', 'denmark', 'finland', 'france', 'germany',
+  'greece', 'hungary', 'ireland', 'italy', 'luxembourg', 'netherlands', 'norway', 'poland', 'portugal', 'romania', 'spain',
+  'sweden', 'switzerland', 'amsterdam', 'athens', 'barcelona', 'berlin', 'brussels', 'budapest', 'copenhagen', 'dubai',
+  'dublin', 'hamburg', 'helsinki', 'krakow', 'lisbon', 'london', 'lyon', 'madrid', 'milan', 'munich', 'oslo', 'paris',
+  'porto', 'prague', 'rome', 'rotterdam', 'stockholm', 'vienna', 'warsaw', 'zurich',
 ]);
 
 // Generic multi-word technical/role phrases worth recognising as single units.
@@ -131,10 +156,19 @@ export function stemLite(token) {
 }
 
 function isStopword(token) {
-  return STOPWORDS.has(token) || token.length < 2 || /^\d+$/.test(token);
+  return STOPWORDS.has(token) || token.length < 2 || /^\d[\d./-]*$/.test(token) || /^www\.|\.(com|io|org|net)\//.test(token);
 }
 
 // ── Keyword extraction ─────────────────────────────────────────────────────
+
+/**
+ * Coverage bands. A one-page CV tailored by hand to a real posting covers about
+ * 10-40% of its top 24 terms (postings are mostly prose), so higher bars called
+ * every good CV weak. The gap list is the useful part; the percentage only flags
+ * a CV that shares almost nothing with the posting, or whose text can't be read.
+ */
+export const ATS_STRONG_PCT = 35;
+export const ATS_OK_PCT = 10;
 
 /**
  * Extract ranked keywords from a job description.
@@ -143,12 +177,15 @@ function isStopword(token) {
  * @param {object} [opts]
  * @param {number} [opts.limit=24]   max keywords returned
  * @param {number} [opts.minCount=1] minimum raw frequency to include a unigram
+ * @param {string} [opts.company]    the employer: its own name is not a keyword a CV can miss
  * @returns {Array<{term: string, count: number, type: 'unigram'|'bigram'|'phrase'}>}
  *          ranked by a relevance score (frequency, with multi-word phrases and
  *          earlier-appearing terms lightly boosted).
  */
 export function extractKeywords(jdText, opts = {}) {
-  const { limit = 24, minCount = 1 } = opts;
+  const { limit = 24, minCount = 1, company = '' } = opts;
+  const own = new Set(tokenize(company).map(stemLite));
+  const skip = (token) => isStopword(token) || own.has(stemLite(token));
   if (!jdText || !jdText.trim()) return [];
 
   const lower = jdText.toLowerCase();
@@ -169,7 +206,7 @@ export function extractKeywords(jdText, opts = {}) {
   // 2. Unigram frequencies (stopword-filtered, stem-folded but keep a display form).
   const uni = new Map(); // stem -> { display, count, firstAt }
   tokens.forEach((tok, idx) => {
-    if (isStopword(tok)) return;
+    if (skip(tok)) return;
     const stem = stemLite(tok);
     if (!uni.has(stem)) uni.set(stem, { display: tok, count: 0, firstAt: idx });
     uni.get(stem).count += 1;
@@ -180,7 +217,7 @@ export function extractKeywords(jdText, opts = {}) {
   const bi = new Map();
   for (let i = 0; i < tokens.length - 1; i++) {
     const a = tokens[i], b = tokens[i + 1];
-    if (isStopword(a) || isStopword(b)) continue;
+    if (skip(a) || skip(b)) continue;
     if (stemLite(a) === stemLite(b)) continue; // a repeated word isn't a phrase
     const term = `${a} ${b}`;
     if (!bi.has(term)) bi.set(term, { count: 0, firstAt: i });
@@ -262,7 +299,7 @@ function keywordPresent(term, idx) {
  * @param {string} jdText
  * @param {string} cvText  plain text of the CV (HTML should be stripped first;
  *                         see htmlToText()).
- * @param {object} [opts]  forwarded to extractKeywords (limit, minCount).
+ * @param {object} [opts]  forwarded to extractKeywords (limit, minCount, company).
  * @returns {{
  *   coverage: number,                 // 0..1 fraction of keywords present
  *   coveragePct: number,              // rounded percentage

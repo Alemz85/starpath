@@ -193,3 +193,10 @@ test('htmlToText feeds cleanly into analyzeCoverage', () => {
   const r = analyzeCoverage(jd, htmlToText(cvHtml));
   assert.equal(r.coveragePct, 100);
 });
+
+test('extractKeywords: posting talk, places, links and the employer\'s name are not keywords', () => {
+  const jd = 'Contoso internship in Lisbon, Portugal. You\u2019ll join the Contoso graduate programme for 12-month. Forecasting and SQL dashboards. https://www.contoso.com/careers/1'
+  const terms = extractKeywords(jd, { company: 'Contoso' }).map((k) => k.term)
+  assert.deepEqual(terms.filter((t) => /contoso|lisbon|portugal|internship|graduate|^ll$|www/.test(t)), [])
+  for (const t of ['forecasting', 'sql', 'dashboards']) assert.ok(terms.includes(t), t)
+})

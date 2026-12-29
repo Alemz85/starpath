@@ -176,6 +176,9 @@ writing-style rules in `user/_profile.md`.
    (locked and logged; `amend` for a date or stage) when the user asks for it, or
    through a `starpath:status` card (§ Proposals) when you are suggesting it. A new
    tracker row is a `starpath:apply` card.
+   When the user tells you a fact that changes whether they can take a listing (the form
+   asks for a start they can't make), correct it with
+   `node scripts/set-eligibility.mjs <num> red --check start_date --reason "…"`.
 3. **Act on what the user asks; don't act on your own.** Edits to `user/*` (their
    personalization layer), drafts in `output/` / `jds/`, and memory (§ Memory) are fine
    when the conversation calls for them; say what you changed in one line. A change the

@@ -146,10 +146,10 @@ test('atsReadiness — unchecked when CV present but no sidecar', () => {
   assert.equal(r.tone, 'warning')
 })
 
-test('atsReadiness — strong at the 0.75 boundary', () => {
+test('atsReadiness — strong at the boundary', () => {
   const r = atsReadiness({ exists: true, atsChecked: true, atsCoverage: ATS_STRONG })
   assert.equal(r.verdict, 'strong')
-  assert.equal(r.coveragePct, 75)
+  assert.equal(r.coveragePct, 35)
   assert.equal(r.needsRetailor, false)
   assert.equal(r.tone, 'success')
 })
@@ -157,18 +157,18 @@ test('atsReadiness — strong at the 0.75 boundary', () => {
 test('atsReadiness — ok between the floor and strong', () => {
   const r = atsReadiness({ exists: true, atsChecked: true, atsCoverage: ATS_OK })
   assert.equal(r.verdict, 'ok')
-  assert.equal(r.coveragePct, 60)
+  assert.equal(r.coveragePct, 10)
   assert.equal(r.needsRetailor, false)
   assert.equal(r.tone, 'accent')
 
-  const justBelowStrong = atsReadiness({ exists: true, atsChecked: true, atsCoverage: 0.74 })
+  const justBelowStrong = atsReadiness({ exists: true, atsChecked: true, atsCoverage: 0.34 })
   assert.equal(justBelowStrong.verdict, 'ok')
 })
 
-test('atsReadiness — low below the 0.60 readiness floor', () => {
-  const r = atsReadiness({ exists: true, atsChecked: true, atsCoverage: 0.59 })
+test('atsReadiness — low below the readiness floor', () => {
+  const r = atsReadiness({ exists: true, atsChecked: true, atsCoverage: 0.09 })
   assert.equal(r.verdict, 'low')
-  assert.equal(r.coveragePct, 59)
+  assert.equal(r.coveragePct, 9)
   assert.equal(r.needsRetailor, true)
   assert.equal(r.tone, 'warning')
 })
@@ -184,8 +184,8 @@ test('readinessFromInputs threads existence + sidecar text through', () => {
   assert.equal(readinessFromInputs(false, null).verdict, 'absent')
   assert.equal(readinessFromInputs(true, null).verdict, 'unchecked')
   assert.equal(readinessFromInputs(true, '{"coveragePct": 88}').verdict, 'strong')
-  assert.equal(readinessFromInputs(true, '{"coveragePct": 65}').verdict, 'ok')
-  assert.equal(readinessFromInputs(true, '{"coveragePct": 40}').verdict, 'low')
+  assert.equal(readinessFromInputs(true, '{"coveragePct": 25}').verdict, 'ok')
+  assert.equal(readinessFromInputs(true, '{"coveragePct": 5}').verdict, 'low')
   // A CV with a corrupt sidecar reads as unchecked, not as ready.
   assert.equal(readinessFromInputs(true, 'corrupt{').verdict, 'unchecked')
 })

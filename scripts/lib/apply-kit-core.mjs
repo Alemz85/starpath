@@ -33,6 +33,8 @@
 // `blocking` flag (a missing blocking artifact means the kit is NOT ready). The
 // overall verdict and the single highest-leverage next action fall out of those.
 
+import { ATS_OK_PCT } from './ats-keywords.mjs'
+
 /* ───── Check catalog ─────────────────────────────────────────────────────────
  *
  * Order = the sequence a reader should close gaps in. A report comes first
@@ -175,7 +177,7 @@ export function cvCheck(f = {}) {
     return baseCheck('cv', 'stale', `CV present but not ATS-checked${where}.`,
       { path: f.path || null, atsChecked: false })
   }
-  if (Number.isFinite(f.atsCoverage) && f.atsCoverage < 0.6) {
+  if (Number.isFinite(f.atsCoverage) && f.atsCoverage < ATS_OK_PCT / 100) {
     return baseCheck('cv', 'stale',
       `CV present but ATS coverage low (${Math.round(f.atsCoverage * 100)}%)${where}.`,
       { path: f.path || null, atsCoverage: f.atsCoverage })
@@ -261,7 +263,7 @@ export function pickCvFile(files, company, role = '', pattern = /^cv-.*\.(pdf|ht
 /* ───── ATS-coverage sidecar (the missing wire into cvCheck) ───────────────────
  *
  * cvCheck above can downgrade a CV to "stale" when its ATS coverage is known-weak
- * (atsCoverage < 0.6) or when it was never ATS-checked (atsChecked === false). But
+ * (below ATS_OK_PCT) or when it was never ATS-checked (atsChecked === false). But
  * those facts have to come from somewhere: apply-kit runs long after pdf mode and
  * has no JD to re-measure against. So pdf mode persists the coverage it already
  * measured (during the tailoring loop) into a tiny sidecar next to the CV:
