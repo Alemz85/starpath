@@ -15,24 +15,30 @@ interface Target extends PostingRef { company: string; role: string }
 
 export function useDiscardListing() {
   const [target, setTarget] = useState<Target | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const request = useCallback((company: string, role: string, posting?: PostingRef) =>
-    setTarget({ company, role, url: posting?.url, date: posting?.date }), [])
+    { setError(null); setTarget({ company, role, url: posting?.url, date: posting?.date }) }, [])
   const element = target ? (
     <DiscardListingDialog
       target={target}
       onCancel={() => setTarget(null)}
-      onConfirm={() => {
-        const t = target
-        setTarget(null)
-        void useDataStore.getState().discardListing(t.company, t.role, t)
+      error={error}
+      onConfirm={async () => {
+        // Closes once it worked; a refused write keeps it open with the reason.
+        setError(null)
+        const failure = await useDataStore.getState().discardListing(target.company, target.role, target)
+          .catch((e: unknown) => (e instanceof Error && e.message ? e.message : 'the files could not be written'))
+        if (failure) setError(failure)
+        else setTarget(null)
       }}
     />
   ) : null
   return { request, element }
 }
 
-function DiscardListingDialog({ target, onConfirm, onCancel }: {
+function DiscardListingDialog({ target, error, onConfirm, onCancel }: {
   target: Target
+  error: string | null
   onConfirm: () => void
   onCancel: () => void
 }) {
@@ -76,6 +82,7 @@ function DiscardListingDialog({ target, onConfirm, onCancel }: {
             {movesStatus && <> Its application ({status}) moves to Discarded.</>}
             {' '}To only tidy it out of view, use Hide instead.
           </p>
+          {error && <p role="alert" className="text-label text-danger mt-3 text-pretty">Not discarded: {error}</p>}
         </div>
         <div className="px-5 py-3 flex items-center justify-end gap-2 border-t border-border-default">
           <Button ref={cancelRef} tone="secondary" size="sm" onClick={onCancel}>Cancel</Button>

@@ -6,13 +6,13 @@ import { Button, Chip, PageHeader } from '@/components/ui'
 import { OrbitalLoader } from '@/components/ui/orbital-loader'
 import { useDataStore } from '@/store/data'
 import { useWriteGate } from '@/store/dataRoot'
-import { updateApplicationFields, upsertApplicationRow } from '@/lib/applicationsDoc'
+import { applyProposal } from '@/lib/chat/applyProposal'
 import { applyEnvelope, mergeRuntime } from '@/lib/chat/runtime'
 import { isLivePhase } from '@/lib/chat/types'
 import type {
   ChatPhase, ChatRuntimeEnvelope, ChatRuntimeSnapshot, ChatSession, ChatSessionMeta,
 } from '@/lib/chat/types'
-import { describeDecision, tierForProposal } from '@/lib/chat/proposals'
+import { describeDecision } from '@/lib/chat/proposals'
 import type { ChatProposal } from '@/lib/chat/proposals'
 import type { AppStatus } from '@/types'
 import { ChatSessionRail } from './ChatSessionRail'
@@ -22,62 +22,6 @@ import { ChatCardContext, type ChatCardActions } from './cards/context'
 import { latestEvaluation } from './cards/cardData'
 import { ReportSlideOver } from '@/components/reports/ReportSlideOver'
 import { orphanScoreEntry } from '@/components/reports/ReportsView'
-
-const APPLICATIONS_PATH = 'data/applications.md'
-
-/** A status change from a confirm card, through the one status write path
- *  (`tracker:set-status`: validated, locked, logged with source `chat`). */
-async function setStatusFromChat(
-  company: string, role: string, status: AppStatus, when: { date?: string; stage?: string } = {},
-): Promise<void> {
-  const result = await ipc.tracker.setStatus({ company, role, status, ...when, source: 'chat' })
-  if (!result) throw new Error('Status changes are unavailable here.')
-  if (!result.ok) {
-    // A status move needs a row to move; say so rather than no-op'ing.
-    throw new Error(result.code === 'ENOAPP' ? `${company} — ${role} isn't in your applications yet.` : result.error)
-  }
-}
-
-/**
- * Apply one confirmed proposal to `data/applications.md`.
- *
- * This is deliberately NOT a new write path: row content goes through the same
- * `fs:read`/`fs:write` IPC and `lib/applicationsDoc.ts` mutators as the Apply
- * button, and the status through the same `tracker:set-status` call as the
- * status dropdown. So the tracker's invariants — one row per (company, role),
- * refresh-in-place instead of duplicate, the 9→10 column self-heal, every
- * status change logged — hold for a chat confirm exactly as they do for a
- * click in the Database.
- *
- * Returns the line the card shows once applied.
- */
-async function applyProposalToTracker(proposal: ChatProposal): Promise<string> {
-  if (proposal.kind === 'status') {
-    await setStatusFromChat(proposal.company, proposal.role, proposal.status, { date: proposal.date, stage: proposal.stage })
-    return describeDecision(proposal, 'applied')
-  }
-
-  const raw = await ipc.readFile(APPLICATIONS_PATH) ?? ''
-
-  // Upsert first (creates the row, or refreshes score/report on an existing
-  // one), then patch the cells upsert doesn't own, then move the status. All
-  // three are no-ops when nothing actually changes, so confirming twice can't
-  // duplicate a listing or log a second status change.
-  const upserted = upsertApplicationRow(raw, {
-    company: proposal.company,
-    role: proposal.role,
-    match: proposal.match ?? null,
-    ease: proposal.ease ?? null,
-    tier: tierForProposal(proposal),
-  })
-  const next = updateApplicationFields(upserted, proposal.company, proposal.role, {
-    deadline: proposal.deadline,
-    notes: proposal.notes,
-  })
-  if (next !== raw) await ipc.writeFile(APPLICATIONS_PATH, next)
-  if (proposal.status) await setStatusFromChat(proposal.company, proposal.role, proposal.status)
-  return describeDecision(proposal, 'applied')
-}
 
 // Header chip copy per phase. "Working elsewhere" covers the case where a
 // generation is live on a conversation the user has navigated away from —
@@ -249,7 +193,7 @@ export function ChatView() {
       return rest
     })
     try {
-      const detail = await applyProposalToTracker(proposal)
+      const detail = await applyProposal(proposal, ipc.tracker)
       // Only now record the decision. If this throws, the row is already
       // written — and a retry re-runs an idempotent upsert, so the worst case
       // is a card that still says "pending" over a tracker that is correct.

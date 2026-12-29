@@ -19,7 +19,7 @@
 //
 // Pure string → string functions so the store only owns the file I/O.
 
-import { normalizeUrl } from './listingUrl'
+import { postingKey as urlKey } from './listingUrl'
 import { livenessKey } from './scanHistory'
 
 export const LISTING_MARKS_HEADER = 'company\trole\tdate\turl'
@@ -39,10 +39,6 @@ export interface ListingMarks {
    *  else: true when the listing's newest evaluation is covered. */
   has(key: string): boolean
 }
-
-/** A comparable posting URL, or '' when the cell holds no web address. */
-const urlKey = (raw: string | undefined): string =>
-  /^https?:\/\//i.test((raw ?? '').trim()) ? normalizeUrl(raw as string) : ''
 
 const dayOf = (raw: string | undefined): string => (raw ?? '').trim().slice(0, 10)
 

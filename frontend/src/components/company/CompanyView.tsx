@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from 'react'
 import { ArrowLeft, TrendingUp, TrendingDown, Minus, FileText, Send } from 'lucide-react'
+import { latestEntryFor } from '@/lib/reportsList'
 import { useDataStore } from '@/store/data'
 import { useNavStore, VIEW_LABELS } from '@/store/nav'
 import { toCompanySlug } from '@/components/shared/CompanyLink'
@@ -154,7 +155,7 @@ export function CompanyView({ slug }: { slug: string }) {
                   rows={history}
                   onOpenReport={setSelectedEntry}
                   onRowClick={(entry) => setSelectedEntry(entry)}
-                  onDiscard={(entry) => discard.request(entry.company, entry.role)}
+                  onDiscard={(entry) => discard.request(entry.company, entry.role, entry)}
                   selectedId={selectedId}
                 />
               ) : (
@@ -177,10 +178,8 @@ export function CompanyView({ slug }: { slug: string }) {
           company={selectedEntry.company}
           role={selectedEntry.role}
           scoreEntry={selectedEntry}
-          onSwitchEntity={(targetCompany, targetRole) => {
-            const match = [...scoreHistory]
-              .filter(r => r.company === targetCompany && r.role === targetRole)
-              .sort((a, b) => b.date.localeCompare(a.date))[0]
+          onSwitchEntity={(targetCompany, targetRole, targetUrl) => {
+            const match = latestEntryFor(scoreHistory, { company: targetCompany, role: targetRole, url: targetUrl })
             if (match) setSelectedEntry(match)
           }}
           onClose={() => setSelectedEntry(null)}

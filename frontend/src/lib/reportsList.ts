@@ -13,9 +13,9 @@ import { TIER_COLORS } from '@/types'
 import { reportFixability, type Lever } from '@/lib/tierLevers'
 import { assignVerdict, normalizeEligibility, normalizeVerdict, priorityOf, VERDICT_LABELS, VERDICT_RANK, VERDICT_TIER } from '@/lib/scoreBands'
 import { tierColor } from '@/lib/tier'
-import { reportKey } from '@/lib/reportMatch'
+import { postingKey, reportKey } from '@/lib/reportMatch'
 import { compareScoreKeys, scoreSortKey } from '@/lib/scoreSort'
-import { parseCities } from '@/lib/entityId'
+import { entityId, parseCities } from '@/lib/entityId'
 
 // ─── Verdict bands ───────────────────────────────────────────────────────────
 
@@ -222,6 +222,11 @@ export function bandCounts(rows: ReportRowLike[], query = ''): Record<ScoreBand,
 // ─── Report → score-entry matching ───────────────────────────────────────────
 
 export interface ScoreIndex {
+  /** Posting URL → its newest evaluation. The first key tried. */
+  byUrl: Map<string, ScoreEntry>
+  /** Names (byExact / byKey keys) held by postings in several cities: the
+   *  name alone can't tell which one a report is about. */
+  ambiguous: Set<string>
   byExact: Map<string, ScoreEntry>
   /** Keyed by the report file-name rule (lib/reportMatch § reportKey). */
   byKey: Map<string, ScoreEntry>
@@ -235,26 +240,39 @@ export function buildScoreIndex(scoreHistory: ScoreEntry[]): ScoreIndex {
   const byExact = new Map<string, ScoreEntry>()
   const byKey = new Map<string, ScoreEntry>()
   const byCompany = new Map<string, string[]>()
+  const byUrl = new Map<string, ScoreEntry>()
+  const ambiguous = new Set<string>()
+  const newer = (prev: ScoreEntry | undefined, s: ScoreEntry) => !prev || s.date.localeCompare(prev.date) >= 0
+  const cityOf = (s: ScoreEntry) => entityId(s.company, s.role, parseCities(s.location)).split('::')[2]
   for (const s of scoreHistory) {
     const c  = s.company.trim().toLowerCase()
     const ro = s.role.trim().toLowerCase()
-    byExact.set(`${c}|${ro}`, s)
+    const url = postingKey(s.url)
+    if (url && newer(byUrl.get(url), s)) byUrl.set(url, s)
     const key = reportKey(s.company, s.role)
+    const twin = byKey.get(key)
+    if (twin && url && postingKey(twin.url) && url !== postingKey(twin.url) && cityOf(s) !== cityOf(twin)) ambiguous.add(key)
+    byExact.set(`${c}|${ro}`, s)
     byKey.set(key, s)
     const ck = companyKeyOf(s.company)
     const list = byCompany.get(ck)
     if (!list) byCompany.set(ck, [key])
     else if (!list.includes(key)) list.push(key)
   }
-  return { byExact, byKey, byCompany }
+  return { byUrl, ambiguous, byExact, byKey, byCompany }
 }
 
-// Resolve a report file to its score entry: exact company|role, then the same
+// Resolve a report file to its score entry: its posting URL, else (when that
+// URL was never scored, or the report has none) by name: exact company|role, then the same
 // listing under the file-name rule (a report saved as "… Lyon" for the role
 // "… (Lyon)"), then a role that is a prefix of (or prefixed by) the report's
 // role at the same company — only when exactly one listing there fits. Never
-// another listing's entry: an ambiguous or unknown report stays unscored (null).
-export function matchScore(index: ScoreIndex, r: { company: string; role: string }): ScoreEntry | null {
+// another listing's entry: an ambiguous or unknown report stays unscored
+// (null), and so does a name that postings in several cities share.
+export function matchScore(index: ScoreIndex, r: { company: string; role: string; url?: string | null }): ScoreEntry | null {
+  const byUrl = index.byUrl.get(postingKey(r.url))
+  if (byUrl) return byUrl
+  if (index.ambiguous.has(reportKey(r.company, r.role))) return null
   const c  = r.company.trim().toLowerCase()
   const ro = r.role.trim().toLowerCase()
   const exact = index.byExact.get(`${c}|${ro}`)
@@ -269,7 +287,34 @@ export function matchScore(index: ScoreIndex, r: { company: string; role: string
     const sr = k.slice(ck.length + 1)
     return sr.startsWith(roleKey) || roleKey.startsWith(sr)
   })
-  return fits.length === 1 ? index.byKey.get(fits[0]) ?? null : null
+  return fits.length === 1 && !index.ambiguous.has(fits[0]) ? index.byKey.get(fits[0]) ?? null : null
+}
+
+const sameName = (a: { company: string; role: string }, b: { company: string; role: string }) =>
+  a.company.trim().toLowerCase() === b.company.trim().toLowerCase() &&
+  a.role.trim().toLowerCase() === b.role.trim().toLowerCase()
+
+/** The newest evaluation of a listing: of its posting URL when that was
+ *  scored, else of its company + role (the later row wins a same-day tie). */
+export function latestEntryFor(
+  history: readonly ScoreEntry[],
+  listing: { company: string; role: string; url?: string | null },
+): ScoreEntry | null {
+  const url = postingKey(listing.url)
+  const newest = (rows: readonly ScoreEntry[]) =>
+    rows.reduce<ScoreEntry | null>((best, r) => (!best || (r.date ?? '') >= (best.date ?? '') ? r : best), null)
+  return (url ? newest(history.filter(r => postingKey(r.url) === url)) : null)
+    ?? newest(history.filter(r => sameName(r, listing)))
+}
+
+/** Every evaluation of one listing: its posting URL, and its company + role in
+ *  the same city. Another city's posting of the title is another listing. */
+export function evaluationsOf(history: readonly ScoreEntry[], entry: ScoreEntry): ScoreEntry[] {
+  const url = postingKey(entry.url)
+  const id = entityId(entry.company, entry.role, parseCities(entry.location))
+  return history.filter(r =>
+    (url !== '' && postingKey(r.url) === url) ||
+    (sameName(r, entry) && entityId(r.company, r.role, parseCities(r.location)) === id))
 }
 
 // ─── Grouping ────────────────────────────────────────────────────────────────

@@ -20,6 +20,7 @@ import {
   computeFacetCounts,
   flattenForExport,
 } from '@/lib/databaseRows'
+import { latestEntryFor } from '@/lib/reportsList'
 import { EyeOff } from 'lucide-react'
 import { Button, PageHeader } from '@/components/ui'
 import type { ScoreEntry } from '@/types'
@@ -231,14 +232,12 @@ export function DatabaseView() {
           role={selectedEntry.role}
           scoreEntry={selectedEntry}
           hideDatabaseLink
-          onSwitchEntity={(targetCompany, targetRole) => {
+          onSwitchEntity={(targetCompany, targetRole, targetUrl) => {
             // Find the latest matching score-history row for the
             // sibling and swap selectedEntry to it. Fall back to the
             // current entry if not found (shouldn't happen since
             // siblings are derived from the same scoreHistory).
-            const match = [...scoreHistory]
-              .filter(r => r.company === targetCompany && r.role === targetRole)
-              .sort((a, b) => b.date.localeCompare(a.date))[0]
+            const match = latestEntryFor(scoreHistory, { company: targetCompany, role: targetRole, url: targetUrl })
             if (match) setSelectedEntry(match)
           }}
           onClose={() => setSelectedEntry(null)}

@@ -23,6 +23,7 @@ import { ApplyAction } from '@/components/shared/ApplyAction'
 import { FilesStrip } from '@/components/shared/FilesStrip'
 import { parseCities, entityId } from '@/lib/entityId'
 import { listingDateKey } from '@/lib/listingDates'
+import { evaluationsOf } from '@/lib/reportsList'
 import { parseReportPosted, pickPostedDate } from '@/lib/postedDate'
 import { describeDocuments, documentsUnknown, parseReportDocuments, summarizeDocuments, type ApplicationDocuments } from '@/lib/applicationDocuments'
 import {
@@ -43,7 +44,7 @@ import {
 import { Button, Chip, ScoreNumber, ScoreBar, SectionHeading, Tip } from '@/components/ui'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { loadJdArchive, reportNumberFor, type JdArchive } from '@/lib/jdArchive'
-import { mirroredPathCandidates, reportFileStem, reportPathCandidates, resolveReport } from '@/lib/reportMatch'
+import { applicationOfListing, isOtherPosting, mirroredPathCandidates, reportFileStem, reportPathCandidates, resolveReport } from '@/lib/reportMatch'
 import { metaFor } from '@/lib/appMeta'
 import { ApplicationContext, ReferralChip } from '@/components/applying/ApplicationContext'
 
@@ -65,6 +66,7 @@ type Tab = 'scouting' | 'application' | 'listing' | 'context' | 'history'
 interface SiblingInfo {
   company: string
   role: string
+  url: string
   city: string
   match: number | null
   ease: number | null
@@ -85,10 +87,11 @@ interface ReportSlideOverProps {
   /** Hide the "View in Database" action — used when opened from the Database. */
   hideDatabaseLink?: boolean
   /** Sibling navigation (same role, other city). Omit to hide. */
-  onSwitchEntity?: (company: string, role: string) => void
+  onSwitchEntity?: (company: string, role: string, url?: string) => void
   onClose: () => void
 }
 
+const REPORT_URL_RE = /^\*\*URL:\*\*\s*(\S+)/im
 const TIER_DIRS = ['tier-1', 'tier-2', 'tier-3', 'tier-4'] as const
 
 export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, onSwitchEntity, onClose }: ReportSlideOverProps) {
@@ -113,8 +116,7 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
 
   // Re-evaluation history for this entity, newest first.
   const history: HistoryEntry[] = useMemo(() => {
-    return scoreHistory
-      .filter(r => r.company === company && r.role === role)
+    return evaluationsOf(scoreHistory, { ...scoreEntry, company, role })
       .map(r => ({
         date: r.date,
         match: isScored(r) ? r.match : null,
@@ -123,16 +125,15 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
         tier: r.tier,
       }))
       .sort((a, b) => b.date.localeCompare(a.date))
-  }, [scoreHistory, company, role])
+  }, [scoreHistory, company, role, scoreEntry])
   const historyAvailable = history.length >= 2
 
   // The tracked application for this listing (company + role, the tracker's
   // identity key) and its context: referral, timing, notes.
-  const application = useMemo(() => {
-    const c = company.trim().toLowerCase()
-    const r = role.trim().toLowerCase()
-    return applicationRows.find(a => a.company.trim().toLowerCase() === c && a.role.trim().toLowerCase() === r) ?? null
-  }, [applicationRows, company, role])
+  const application = useMemo(
+    () => applicationOfListing(applicationRows, indexedReports, { company, role, url: scoreEntry.url }),
+    [applicationRows, indexedReports, company, role, scoreEntry.url],
+  )
   const appMeta = useDataStore(s => (application ? metaFor(s.appMeta, application) : null))
 
   // Live peer context (lib/peerRank.ts); null under the cohort gate or when
@@ -160,6 +161,7 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
         byEntity.set(id, {
           company: r.company,
           role: r.role,
+          url: r.url,
           city: parsed.isMulti ? `${parsed.primary ?? '?'} +${parsed.cities.length - 1}` : (parsed.primary ?? '?'),
           match: isScored(r) ? r.match : null,
           ease: isScored(r) ? r.ease : null,
@@ -193,11 +195,16 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
     // folder under the name as written and as cleaned (no parentheses etc.).
     const trackerRows = [...scoutingRows, ...applicationRows]
     let scoutingPath: string | null = null
-    const indexed = resolveReport(indexedReports, { company, role }, trackerRows)
+    const indexed = resolveReport(indexedReports, { company, role, url: scoreEntry.url }, trackerRows, scoreHistory)
     if (indexed && await ipc.fileExists(indexed.path)) scoutingPath = indexed.path
     if (!scoutingPath) {
       for (const p of reportPathCandidates(company, role, trackerRows)) {
-        if (await ipc.fileExists(p)) { scoutingPath = p; break }
+        if (!await ipc.fileExists(p)) continue
+        // Two cities of one title share a file name: open it only if it is ours.
+        const found = (await ipc.readFile(p))?.match(REPORT_URL_RE)?.[1]
+        if (isOtherPosting(found, scoreEntry.url, scoreHistory)) continue
+        scoutingPath = p
+        break
       }
     }
     let prepPath: string | null = null
@@ -223,7 +230,7 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
     // on every store refresh would flash the panel, so they're read from the
     // latest render without being dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [company, role, repoPath])
+  }, [company, role, scoreEntry.url, repoPath])
 
   useEffect(() => { loadFiles() }, [loadFiles])
 
@@ -264,7 +271,7 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
     if (!scoutingContent) return { archetype: '', location: '', unconfirmed: false, url: '', posted: null as string | null, documents: null as ApplicationDocuments | null, roleFields: {} as Record<string, string> }
     const { meta } = extractMetadata(scoutingContent)
     const get = (k: string) => meta.find(m => m.key.toLowerCase() === k)?.value ?? ''
-    const url = scoutingContent.match(/^\*\*URL:\*\*\s*(\S+)/im)?.[1] ?? ''
+    const url = scoutingContent.match(REPORT_URL_RE)?.[1] ?? ''
     return {
       archetype: get('archetype'),
       location: get('location'),
@@ -283,7 +290,7 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
   // The listing's dates from scan-history (store `listingDates`, joined in
   // main by URL, then company + role): the posting date when the scan had
   // one, else when a scan first saw it; the deadline when the source stated one.
-  const dates = useDataStore(s => s.listingDates[listingDateKey(company, role)])
+  const dates = useDataStore(s => s.listingDates[listingDateKey(company, role, url)])
 
   // Saved posting text: found by the report's tracker number, else the listing
   // URL, else company + role (lib/jdArchive.ts). Read through the same file
@@ -364,8 +371,8 @@ export function ReportSlideOver({ company, role, scoreEntry, hideDatabaseLink, o
           <span className="inline-flex items-center gap-x-2.5 flex-wrap">
             {siblings.map(s => (
               <button
-                key={`${s.company}|${s.role}`}
-                onClick={() => onSwitchEntity?.(s.company, s.role)}
+                key={`${s.company}|${s.role}|${s.url}|${s.city}`}
+                onClick={() => onSwitchEntity?.(s.company, s.role, s.url)}
                 title={`${s.role} · ${s.city} · Match ${s.match?.toFixed(1) ?? '—'} · Ease ${s.ease?.toFixed(1) ?? '—'}`}
                 className="inline-flex items-center gap-0.5 text-accent-text hover:underline underline-offset-2"
               >

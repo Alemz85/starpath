@@ -132,7 +132,7 @@ persisted; markdown stays canonical.
 
 ## Renderer data flow
 
-`src/store/data.ts` (Zustand) holds the canonical view-model arrays the rest of the renderer consumes (`applications`, `scouting`, `scoreHistory`, `pipeline`, `reports`, `statusLog`, `listingDates`). It populates from `db:*` calls on mount and again when `db:changed` fires; `listingDates` follows in a second step (`listings:dates` with one query per application and evaluated listing, `lib/listingDates.ts`).
+`src/store/data.ts` (Zustand) holds the canonical view-model arrays the rest of the renderer consumes (`applications`, `scouting`, `scoreHistory`, `pipeline`, `reports`, `statusLog`, `listingDates`). It populates from `db:*` calls on mount and again when `db:changed` fires; `listingDates` follows in a second step (`listings:dates` with one query per application and evaluated listing, `lib/listingDates.ts`). Every load goes through `lib/coalesce`: a call during a load runs one more after it. A source that fails keeps its last rows and sets `loadError`, shown by `DataErrorBanner`.
 
 Three views bypass the store and hit IPC directly:
 

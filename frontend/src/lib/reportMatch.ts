@@ -5,6 +5,8 @@
 //
 // A listing is (company, role) exactly as the trackers spell it. Its report is
 // found by, in order:
+//   0. the posting URL, when both carry one: the only key that tells two
+//      cities of one title apart;
 //   1. the report link already stored in the listing's tracker row
 //      (`applications.md` / `scouting.md` Report cell), raw or percent-encoded;
 //   2. the file name, compared after the clean-up `modes/scouting.md`
@@ -17,7 +19,10 @@
 // Pure, no I/O.
 
 import type { ReportFile } from '@/types'
-import { normalizeUrl } from './listingUrl'
+import { postingKey } from './listingUrl'
+import { livenessKey } from './scanHistory'
+
+export { postingKey }
 
 /** The characters `modes/scouting.md` § File Naming drops from a file name. */
 const FILENAME_DROP = /[()[\]:/\\?*"<>|]/g
@@ -94,27 +99,41 @@ export function trackerReportLinks(rows: ReportLinkRow[] | undefined, company: s
 }
 
 /**
- * The listing's report among the known report files, or null.
- * `rows` are the tracker rows (scouting + applications) whose Report links are
- * tried first; without them only the file-name rule applies.
+ * True when a report found by name is really about another posting: its URL
+ * differs from the listing's and is a posting on record itself. A URL nobody
+ * else holds is the same listing under a changed link.
  */
-export function resolveReport<R extends Pick<ReportFile, 'path' | 'company' | 'role'>>(
-  reports: R[],
-  listing: { company: string; role: string },
-  rows?: ReportLinkRow[],
-): R | null {
-  const links = trackerReportLinks(rows, listing.company, listing.role)
-  for (const link of links) {
-    const hit = reports.find(r => normalizeReportPath(r.path) === link)
-    if (hit) return hit
-  }
-  return reports.find(r => sameReportListing(r, listing)) ?? null
+export function isOtherPosting(
+  reportUrl: string | null | undefined,
+  listingUrl: string | null | undefined,
+  postings: readonly { url: string }[],
+): boolean {
+  const r = postingKey(reportUrl)
+  const l = postingKey(listingUrl)
+  return r !== '' && l !== '' && r !== l && postings.some(p => postingKey(p.url) === r)
 }
 
-/** A posting URL in comparable form, or '' when there is none. */
-export function postingKey(url: string | null | undefined): string {
-  const u = (url ?? '').trim()
-  return /^https?:\/\//i.test(u) ? normalizeUrl(u) : ''
+/**
+ * The listing's report among the known report files, or null.
+ * `rows` are the tracker rows (scouting + applications) whose Report links are
+ * tried first; without them only the file-name rule applies. `postings` (the
+ * score history) keeps a same-title report of another posting out.
+ */
+export function resolveReport<R extends Pick<ReportFile, 'path' | 'company' | 'role'> & { url?: string }>(
+  reports: R[],
+  listing: { company: string; role: string; url?: string },
+  rows?: ReportLinkRow[],
+  postings: readonly { url: string }[] = [],
+): R | null {
+  const url = postingKey(listing.url)
+  const byUrl = url ? reports.filter(r => postingKey(r.url) === url) : []
+  if (byUrl.length > 0) return byUrl.find(r => sameReportListing(r, listing)) ?? byUrl[0]
+  const links = trackerReportLinks(rows, listing.company, listing.role)
+  for (const link of links) {
+    const hit = reports.find(r => normalizeReportPath(r.path) === link && !isOtherPosting(r.url, listing.url, postings))
+    if (hit) return hit
+  }
+  return reports.find(r => sameReportListing(r, listing) && !isOtherPosting(r.url, listing.url, postings)) ?? null
 }
 
 /** The posting URL behind a tracker row: rows carry none, but the report they
@@ -134,10 +153,10 @@ export function applicationOfListing<A extends { company: string; role: string; 
   reports: readonly Pick<ReportFile, 'path' | 'url'>[],
   listing: { company: string; role: string; url?: string },
 ): A | null {
-  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+  const key = livenessKey(listing.company, listing.role)
   const url = postingKey(listing.url)
   return applications.find(a => {
-    if (!same(a.company, listing.company) || !same(a.role, listing.role)) return false
+    if (livenessKey(a.company, a.role) !== key) return false
     const appUrl = postingKey(trackerRowUrl(a, reports))
     return !url || !appUrl || url === appUrl
   }) ?? null

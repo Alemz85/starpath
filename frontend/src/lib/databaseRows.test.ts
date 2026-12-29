@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   dedupeEntities,
+  markedRows,
   buildFacetOptions,
   buildActedKeys,
   filterAndGroupEntities,
@@ -11,7 +12,8 @@ import {
   type DbFilters,
   type DbFilterContext,
 } from '@/lib/databaseRows'
-import { livenessKey, type Liveness } from '@/lib/scanHistory'
+import { indexListingMarks } from '@/lib/listingMarks'
+import { deriveLiveness, livenessKey, type Liveness } from '@/lib/scanHistory'
 import { makeScoreEntry, makeApplication, makeBlockedEntry } from '@/test-utils/fixtures'
 
 // ─── filter / context builders ───────────────────────────────────────────────
@@ -519,10 +521,7 @@ const rowsFor = (history: ReturnType<typeof makeScoreEntry>[], raw: { hidden?: s
   const hidden = indexListingMarks(raw.hidden ?? null, history)
   const discarded = indexListingMarks(raw.discarded ?? null, history)
   const m = markedRows(history, { hidden, discarded }, showHidden)
-  const grouped = filterAndGroupEntities(m.entities, {
-    filters: makeFilters(), tokenFilters: {}, freeText: '', showClosed: false,
-    untappedOnly: false, actedKeys: new Set(), liveness: {}, isHidden: e => hidden.covers(e),
-  })
+  const grouped = filterAndGroupEntities(m.entities, ctx({ isHidden: e => hidden.covers(e) }))
   return { ...m, grouped }
 }
 
@@ -549,4 +548,18 @@ test('markedRows: a re-scored hidden posting never covers the newer unmarked one
   assert.equal(shown.hiddenCount, 1)
   assert.equal(shown.grouped[0].url, 'https://jobs.nimbus.test/2', 'the visible posting leads')
   assert.deepEqual(shown.grouped[0].siblings?.map(r => r.url), ['https://jobs.nimbus.test/1'])
+})
+
+test('livenessOf joins scan history by posting URL first, then by title', () => {
+  const map = deriveLiveness([
+    'url\tcompany\ttitle\tscan_dates\tstatus',
+    'https://jobs.nimbus.test/1\tNimbus Robotics\tData Graduate\t2031-03-01\texpired',
+    'https://jobs.nimbus.test/2\tNimbus Robotics\tData Graduate\t2031-03-20\tadded',
+    'https://jobs.nimbus.test/3\tNimbus Robotics GmbH\tOther title\t2031-02-10\tadded',
+  ].join('\n'), new Date('2031-03-21T12:00:00Z'))
+  const at = (n: number, over = {}) => livenessOf(posting(n, '2031-03-01', '', over), map)
+  assert.equal(at(1), 'closed', 'its own posting is gone, whatever the other city says')
+  assert.equal(at(2), 'active')
+  assert.equal(at(3), 'stale', 'spelled differently in the scan: found by URL')
+  assert.equal(at(9), 'active', 'unknown URL: by title')
 })

@@ -23,7 +23,7 @@ import { useSheetFocus } from './useSheetFocus'
 import {
   getScoreBand, BAND_DETAILS, type ScoreBand,
   filterReportRows, sortReportRows, groupReportRows, type ReportGroupBy,
-  buildScoreIndex, matchScore,
+  buildScoreIndex, latestEntryFor, matchScore,
   type FixabilityRow,
 } from '@/lib/reportsList'
 import { reportFileStem, resolveReport } from '@/lib/reportMatch'
@@ -91,6 +91,7 @@ const GROUP_OPTIONS: ReadonlyArray<{ by: ReportGroupBy; label: string }> = [
 export function ReportsView() {
   const scoreHistory = useDataStore(s => s.scoreHistory)
   const loaded = useDataStore(s => s.loaded)
+  const loadCount = useDataStore(s => s.loadCount)
   const refresh = useDataStore(s => s.refresh)
   const generateReportModel = useAppStore(s => s.models.generateReport)
   
@@ -206,7 +207,9 @@ export function ReportsView() {
     let cancelled = false
     ipc.db.reports().then(rs => { if (!cancelled) setReportRows(rs ?? []) }).catch(() => {})
     return () => { cancelled = true }
-  }, [scoreHistory.length])
+    // Any data change, not just a new evaluation: a report can be written from
+    // scores that were already there.
+  }, [loadCount])
 
   useEffect(() => {
     loadPositioningReports()
@@ -254,7 +257,7 @@ export function ReportsView() {
 
   const rowMenu = useContextMenu()
 
-  const scoreFor = (r: { company: string; role: string }): ScoreEntry | null =>
+  const scoreFor = (r: { company: string; role: string; url?: string }): ScoreEntry | null =>
     matchScore(scoreIndex, r)
 
   // Decorate each list row with its resolved score-history entry, so the
@@ -648,15 +651,13 @@ export function ReportsView() {
           company={selected.company}
           role={selected.role}
           scoreEntry={selectedScore}
-          onSwitchEntity={(targetCompany, targetRole) => {
-            const match = [...scoreHistory]
-              .filter(r => r.company === targetCompany && r.role === targetRole)
-              .sort((a, b) => b.date.localeCompare(a.date))[0]
+          onSwitchEntity={(targetCompany, targetRole, targetUrl) => {
+            const match = latestEntryFor(scoreHistory, { company: targetCompany, role: targetRole, url: targetUrl })
             if (!match) return
             const tierDir = match.tier === 'T1' ? 'tier-1'
               : match.tier === 'T2' ? 'tier-2'
               : match.tier === 'T3' ? 'tier-3' : 'tier-4'
-            const file = resolveReport(reportRows, match)
+            const file = resolveReport(reportRows, match, undefined, scoreHistory)
             setSelected({
               path:    file?.path ?? `reports/${tierDir}/${reportFileStem(match.company, match.role)}.md`,
               company: match.company,

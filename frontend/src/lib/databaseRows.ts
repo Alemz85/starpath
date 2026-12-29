@@ -17,7 +17,7 @@ import { ENGAGED_STATUSES } from '@/types'
 import { canonicalizeArchetype } from './archetype'
 import { parseCities, entityId, locationFacetValues, variantGroupKey } from './entityId'
 import { matchesTokenQuery, type TokenFilters } from './databaseQuery'
-import { livenessKey, type Liveness } from './scanHistory'
+import { livenessKey, livenessUrlKey, type Liveness } from './scanHistory'
 import { isBlocked, isScored, priorityOf, verdictOf } from './scoreBands'
 import type { ListingMarks } from './listingMarks'
 
@@ -110,10 +110,10 @@ export interface DbFilterContext extends DbGlobalContext {
   isHidden?: (e: ScoreEntry) => boolean
 }
 
-// Liveness of a single row, defaulting to 'active' when the listing was never
+// Liveness of a single row: its posting URL's, else its title's, defaulting to 'active' when the listing was never
 // seen in a scan — identical to the view's `livenessOf`.
 export function livenessOf(e: ScoreEntry, liveness: Record<string, Liveness>): Liveness {
-  return liveness[livenessKey(e.company, e.role)] ?? 'active'
+  return liveness[livenessUrlKey(e.url)] ?? liveness[livenessKey(e.company, e.role)] ?? 'active'
 }
 
 // Dedupe score-history → one entity per (company, role, city); latest
