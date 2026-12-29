@@ -246,7 +246,7 @@ export function ScoutingActionPanel({
           },
           {
             key: 'filter',
-            description: 'Drop off-archetype, wrong-seniority and geo-locked listings, then score the rest (about 20–30%) into the Database. No prose reports.',
+            description: 'Drops clear misfits by title without opening them, then reads and scores the rest into the Database. No prose reports.',
             node: (
               <ActionButton
                 label="Filter to Database"

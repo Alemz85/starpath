@@ -185,6 +185,17 @@ const RELEVANCE_GATE =
   'company+archetype+level+region group), collapse them and score ONE master, noting the variant count. ' +
   'The survivor count is a result, not a target — flag it in the run summary if <5% or >80% survive. '
 
+// The cheap half of the gate: most of a big inbox is out on its title alone, and
+// opening each posting to find that out is what makes a run expensive.
+const TITLE_PASS =
+  '(0) title pass, before opening ANY posting: run `node scripts/tick-pipeline.mjs --titles` (one line per pending listing: ' +
+  'id | company | title | place), read user/_profile.md and user/profile.yml, and discard straight away every listing whose title ' +
+  'alone shows it is not for this person: another profession, a senior or people-manager level, an excluded domain, or a required ' +
+  'language they do not speak. Keep a listing whose title could be a good fit or is too vague to tell (a graduate programme, a plain ' +
+  '"internship"). Write the discards to `batch/work/<batch id>-discards.json` as `{"<short reason>": ["<id>", …]}` and run ' +
+  '`node scripts/tick-pipeline.mjs --discard <that file>` once: it moves them to Filtered Out. ' +
+  'Then process every listing still pending; there is no cap: '
+
 // A posting no rung can read (a site that answers 403 to every script, an
 // application form with no JD) used to be re-fetched by every run, then left
 // pending with a note. Now it is parked for a person with a browser
@@ -290,7 +301,8 @@ export function inboxEvalPrompt(url: string, today: string = todayISO()): string
 export function filterAllPrompt(today: string = todayISO()): string {
   return (
     preamble(runBatchId('pipeline-filter'), today) +
-    'Process EVERY pending URL in data/pipeline.md, one listing at a time: ' +
+    'Work through the whole pending inbox in data/pipeline.md: ' +
+    TITLE_PASS +
     UNREADABLE +
     MANY_LISTINGS +
     `(1) apply the user/portals.yml title filters and ${DUPLICATES}; ` +
@@ -312,7 +324,8 @@ export function filterAllPrompt(today: string = todayISO()): string {
 export function top5ReportsPrompt(today: string = todayISO()): string {
   return (
     preamble(runBatchId('pipeline-top5'), today) +
-    'Process EVERY pending URL in data/pipeline.md: ' +
+    'Work through the whole pending inbox in data/pipeline.md: ' +
+    TITLE_PASS +
     UNREADABLE +
     MANY_LISTINGS +
     `(1) apply the user/portals.yml title filters and ${DUPLICATES}; ` +

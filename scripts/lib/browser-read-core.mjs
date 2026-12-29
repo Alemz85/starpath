@@ -270,13 +270,18 @@ export function requeueInPipeline(text, { url, jdFile, date, company, role }) {
  * Returns `{ text, line, company, role, wasParked, wasPending }`.
  */
 export function closeInPipeline(text, { url, why, date, company, role }) {
+  return filterOutInPipeline(text, { url, date, company, role, reason: `posting closed — ${cell(why) || 'gone when opened in a browser'}` })
+}
+
+/** Move a listing to `## Filtered Out` with its reason. Same return value. */
+export function filterOutInPipeline(text, { url, reason, date, company, role }) {
   const u = checkUrl(url)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw fail('EBADARGS', 'date must be YYYY-MM-DD')
   const lines = splitLines(text)
   const taken = takeLines(lines, u)
   const names = pickNames({ company, role }, taken)
   if (!names.company || !names.role) throw fail('EBADARGS', 'name the listing: --company and --role (it is not in data/pipeline.md)')
-  const line = `- [!] FILTERED | ${u} | ${names.company} | ${names.role} | posting closed — ${cell(why) || 'gone when opened in a browser'} (${date})`
+  const line = `- [!] FILTERED | ${u} | ${names.company} | ${names.role} | ${cell(reason)} (${date})`
   insertInSection(lines, FILTERED_HEADING, line, '## Pending')
   dropIfEmpty(lines, PARKED_HEADING)
   return { text: joinLines(lines), line, ...names, wasParked: taken.parked.length > 0, wasPending: taken.pending.length > 0 }

@@ -165,6 +165,8 @@ const EVAL_APP_COMMANDS = [
   'node scripts/check-liveness.mjs',
   'node scripts/triage-pipeline.mjs',
   'npm run triage',
+  // The title pass: list the inbox, discard clear misfits in one call.
+  'node scripts/tick-pipeline.mjs',
   'node scripts/rebuild-dedup-index.mjs',
   // Promotes a `go` hit through the locked, logged tracker path
   // (CLAUDE.md § Pipeline Integrity 2); the worker never edits the file.

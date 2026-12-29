@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { marksFromBatchState, scoredButPending, scoresByUrl, tickPipeline } from './pipeline-ticks.mjs'
+import { discardPending, marksFromBatchState, pendingId, pendingTitles, scoredButPending, scoresByUrl, tickPipeline } from './pipeline-ticks.mjs'
 import { parsePendingEntries } from './triage-core.mjs'
 
 const CLI = fileURLToPath(new URL('../tick-pipeline.mjs', import.meta.url))
@@ -114,4 +114,43 @@ test('the batch runner ticks the pipeline after its merges, before the health ch
   const sh = readFileSync(fileURLToPath(new URL('../../batch/batch-runner.sh', import.meta.url)), 'utf-8')
   const at = ['scripts/merge-scouting.mjs"', 'scripts/tick-pipeline.mjs" --batch', 'scripts/verify-pipeline.mjs"'].map((s) => sh.indexOf(s))
   assert.ok(at.every((i) => i > 0) && at[0] < at[1] && at[1] < at[2], String(at))
+})
+
+test('title pass: one line per pending listing, and discards move in one call', () => {
+  const titles = pendingTitles(PIPE, (url) => (url === U(3) ? 'Lyon' : ''))
+  assert.ok(titles.includes(`${pendingId(U(3))} | Fabrikam | Pricing Analyst | Lyon`))
+  const before = parsePendingEntries(PIPE).length
+  const { text, discarded } = discardPending(PIPE, { 'another profession': [pendingId(U(2)), pendingId(U(3))] }, { date: '2026-05-02' })
+  assert.equal(discarded.length, 2)
+  assert.equal(parsePendingEntries(text).length, before - 2)
+  assert.ok(text.slice(text.indexOf('## Filtered Out')).includes(`- [!] FILTERED | ${U(3)} | Fabrikam | Pricing Analyst | another profession, by title (2026-05-02)`))
+})
+
+test('title pass: an unknown id or one with two reasons changes nothing', () => {
+  const date = '2026-05-02'
+  assert.throws(() => discardPending(PIPE, { a: ['ffffff'] }, { date }), /not pending/)
+  assert.throws(() => discardPending(PIPE, { a: [pendingId(U(2))], b: [pendingId(U(2))] }, { date }), /two reasons/)
+  assert.throws(() => discardPending(PIPE, [pendingId(U(2))], { date }), /expected/)
+})
+
+test('title pass CLI: --titles lists, --discard writes, a bad file leaves the inbox as it was', () => {
+  const root = mkdtempSync(join(tmpdir(), 'title-pass-'))
+  try {
+    mkdirSync(join(root, 'data'))
+    const file = join(root, 'data/pipeline.md')
+    writeFileSync(file, PIPE)
+    const run = (...a) => spawnSync('node', [CLI, ...a], { env: { ...process.env, CAREER_OPS_ROOT: root }, encoding: 'utf-8' })
+    assert.ok(run('--titles').stdout.includes(`${pendingId(U(2))} | Contoso | Ops Analyst`))
+    const list = join(root, 'd.json')
+    writeFileSync(list, JSON.stringify({ senior: ['nope'] }))
+    assert.equal(run('--discard', list).status, 1)
+    assert.equal(readFileSync(file, 'utf-8'), PIPE)
+    writeFileSync(list, JSON.stringify({ senior: [pendingId(U(2))] }))
+    assert.equal(run('--discard', list, '--dry-run').status, 0)
+    assert.equal(readFileSync(file, 'utf-8'), PIPE)
+    assert.match(run('--discard', list).stdout, /Moved 1 listing/)
+    assert.match(readFileSync(file, 'utf-8'), /FILTERED \| .*Contoso \| Ops Analyst \| senior, by title/)
+    assert.equal(run('--discard').status, 2)
+    assert.equal(run('--titles', '--batch').status, 2)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
