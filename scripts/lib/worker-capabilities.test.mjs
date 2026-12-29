@@ -360,6 +360,13 @@ const NOT_THEIRS = {
 // sent the application (modes/apply.md § Paso 6 says an unattended run never gets there).
 const ATTENDED_ONLY = ['node scripts/set-status.mjs']
 
+// A score correction is a judgement made with the user, never by a run on its own.
+test('only chat may correct a score', () => {
+  for (const kind of Object.keys(WORKER_CAPABILITIES)) {
+    assert.equal(mayRun(kind, 'node scripts/adjust-score.mjs 7 --set competition=5 --reason "crowded"'), kind === 'chat', kind)
+  }
+})
+
 const escapeRe = (t) => t.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
 
 /** Does one Bash(...) rule match one simple command, as the CLI matches it? */

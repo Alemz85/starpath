@@ -179,6 +179,14 @@ writing-style rules in `user/_profile.md`.
    When the user tells you a fact that changes whether they can take a listing (the form
    asks for a start they can't make), correct it with
    `node scripts/set-eligibility.mjs <num> red --check start_date --reason "…"`.
+   When a score doesn't hold up, because the user says so or because you notice it while
+   reading the posting or the report, correct the dimension that is wrong, up or down:
+   `node scripts/adjust-score.mjs show <num>` lists them, then
+   `node scripts/adjust-score.mjs <num> --set competition=5 --reason "…"`. You don't need to
+   ask first: say in one line what moved and why. The reason is evidence from the posting,
+   the CV or the market, never a wish or a single rejection (§ Outcomes), and you never
+   work back from the total you would like. If the same mistake keeps coming up, say so:
+   the rule behind it needs fixing (`calibrate`), not one listing at a time.
 3. **Act on what the user asks; don't act on your own.** Edits to `user/*` (their
    personalization layer), drafts in `output/` / `jds/`, and memory (§ Memory) are fine
    when the conversation calls for them; say what you changed in one line. A change the
