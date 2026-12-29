@@ -65,6 +65,7 @@ const electronAPI = {
   // Application context (application-meta.yml beside applications.md,
   // scripts/lib/app-meta.mjs in main under the tracker lock).
   appMetaList:   () => ipcRenderer.invoke('app-meta:list'),
+  appMetaRead:   () => ipcRenderer.invoke('app-meta:read'),
   appMetaUpdate: (req: unknown) => ipcRenderer.invoke('app-meta:update', req),
 
   // Agent → user Messages (data/agent-messages.jsonl, scripts/lib/messages-store.mjs

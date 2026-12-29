@@ -12,7 +12,7 @@ import type {
 import type { ApplicationFieldsArgs, ApplicationUpsertArgs, ApplicationWriteResult } from './trackerWrite'
 import type { ListingDatesMap, ListingDatesQuery } from './listingDates'
 import type { AgentMessage, MessageStatus, MessageStatusResult } from './messages'
-import type { AppMetaEntry, AppMetaUpdateRequest, AppMetaUpdateResult } from './appMeta'
+import type { AppMetaEntry, AppMetaReadResult, AppMetaUpdateRequest, AppMetaUpdateResult } from './appMeta'
 import type {
   ChatProposalDecisionStatus, ChatRuntimeEnvelope, ChatRuntimeSnapshot,
   ChatSession, ChatSessionMeta,
@@ -115,6 +115,8 @@ export const ipc = {
    *  never a throw. */
   appMeta: {
     list:   () => api().appMetaList() as Promise<AppMetaEntry[] | null>,
+    /** The same entries, plus why the file could not be read in full. */
+    read:   () => api().appMetaRead() as Promise<AppMetaReadResult | null>,
     update: (req: AppMetaUpdateRequest) => api().appMetaUpdate(req) as Promise<AppMetaUpdateResult | null>,
   },
 

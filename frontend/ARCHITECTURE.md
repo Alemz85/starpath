@@ -64,7 +64,7 @@ Tables:
 ### Sync triggers
 
 1. App boot calls `ensureSynced(<data folder>)` once (the data root, or the repo with kind `none`). Each source's mtime is compared against `_meta.{table}_mtime`; unchanged sources are skipped.
-2. A `chokidar` watcher on the data folder's `data/*.md`, `data/*.tsv`, and `reports/**/*.md` triggers incremental sync when files change mid-session (e.g. Claude Code finishing an evaluation). Bursts are coalesced over a 200ms window. A data-root change restarts it on the new folder.
+2. A `chokidar` watcher on the data folder's `data/*.md`, `data/*.tsv`, and `reports/**/*.md` triggers incremental sync when files change mid-session (e.g. Claude Code finishing an evaluation). Bursts are coalesced over a 200ms window. A data-root change restarts it on the new folder. Main also polls scan-history, hidden, discarded, status-log and application-meta (`src/lib/fileWatch.ts`) and sends `db:changed` with `['listing-logs']`.
 3. After a successful sync, main broadcasts `db:changed` to the renderer so the data store can re-pull silently.
 
 ### Schema migrations
@@ -113,6 +113,8 @@ The renderer never touches the database directly. `electron/preload.ts` exposes 
 | `prompt:resolve`              | Absolute system-prompt file for a repo-relative one (overrides applied) |
 | `app:open-file`               | Opens a repo-relative file (through the data root) with the default app |
 | `tracker:set-status`          | The only status write: runs `scripts/lib/status-ledger.mjs` (same code as `set-status.mjs`) under the tracker lock and logs to `status-log.tsv`; resolves to `{ ok: true, changed, to, date, entries }` or `{ ok: false, error, code }`, never a throw |
+| `tracker:upsert-application`  | Add an application row or refresh the tracked one: read, change and write inside the tracker lock (`src/lib/trackerWrite.ts`); a new row is logged. `{ ok: true, content, changed }` or `{ ok: false, error, code }` |
+| `tracker:update-application-fields` | Deadline and notes of a tracked application, the same way; never the status |
 | `tracker:status-history`      | Entries of `status-log.tsv` for `{ num }`, `{ company, role }` or the whole log, oldest first |
 
 ### The network lens (`network:overview`)

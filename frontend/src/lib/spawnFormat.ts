@@ -187,8 +187,7 @@ export function humanizeJsonlLine(raw: string): string | null {
   if (evt.type === 'result') {
     const { ok, denied } = runResultOf(evt)
     if (denied.length > 0 && !ok) return `${PERMISSION_BLOCKED_PREFIX} ${denied.slice(0, 3).join('; ')}`
-    const capstone = denied.length > 0 ? DONE_WITH_WARNINGS
-      : evt.subtype === 'success' ? '✓ Done' : `× ${evt.subtype ?? 'error'}`
+    const capstone = denied.length > 0 ? DONE_WITH_WARNINGS : resultCapstone(evt)
     const stats = formatResultStats(evt)
     const last = stats ? `${capstone} — ${stats}` : capstone
     // A run that recovered still lists every call it was refused, above the capstone.
@@ -209,6 +208,23 @@ export function humanizeJsonlLine(raw: string): string | null {
   // user (tool_result echoes) and unknown types — skip.
   return null
 }
+
+// The last line of a run with no refused calls. The CLI can end a failed run
+// with subtype "success": the error flag, or the worker's own final JSON, then
+// says so, and the line carries the reason (an expired login, say).
+function resultCapstone(evt: JsonlEvent): string {
+  if (evt.subtype !== 'success') return `× ${evt.subtype ?? 'error'}`
+  if (evt.is_error) {
+    const why = (evt.result ?? '').split('\n').find(l => l.trim())?.trim()
+    return why ? `× Failed: ${truncate(why, 240)}` : '× Failed'
+  }
+  return reportedStatus(evt.result) === 'failed' ? RUN_REPORTED_FAILED : '✓ Done'
+}
+
+/** Capstone of a run whose worker ended with `"status": "failed"`. */
+export const RUN_REPORTED_FAILED = '× The run reported that it failed'
+/** Added by the store to a claude run that exited without a `result` event. */
+export const RUN_NO_RESULT = '× The run ended before it finished'
 
 // A worker that hit its permissions and then ended in error, or reported its
 // own run as failed, was stopped by them: the capstone line starts with this
@@ -242,9 +258,17 @@ export function reportedStatus(resultText: unknown): 'completed' | 'failed' | 's
   return all.length > 0 ? (all[all.length - 1][1] as 'completed' | 'failed' | 'skipped_duplicate') : null
 }
 
+/** Did the run fail by its own account? Its last status says so, and, in a run
+ *  over many listings, no more of them completed than failed. */
+function reportedFailure(resultText: unknown): boolean {
+  if (reportedStatus(resultText) !== 'failed') return false
+  const count = (s: string) => String(resultText).split(new RegExp(`"status"\\s*:\\s*"${s}"`)).length - 1
+  return count('completed') <= count('failed')
+}
+
 /** Fail closed: anything but an explicit success with `is_error: false` is not ok. */
 export function runResultOf(evt: JsonlEvent): RunResult {
-  const ok = evt.subtype === 'success' && evt.is_error === false && reportedStatus(evt.result) !== 'failed'
+  const ok = evt.subtype === 'success' && evt.is_error === false && !reportedFailure(evt.result)
   return { ok, denied: permissionDenials(evt) }
 }
 
@@ -261,9 +285,10 @@ export type FinishedStatus = 'done' | 'error' | 'killed'
  * The status a spawn ends with, and the refused calls to show as warnings.
  * Pure: the store's `finish` calls it.
  *   - stopped by the user → killed; a non-zero exit → error.
- *   - a claude run whose calls were refused: done with warnings when its
- *     result was a success and the worker didn't report failure, else error
- *     (Blocked). A run with no result event but a Blocked line also fails.
+ *   - a claude run is done only when its final `result` event says so and the
+ *     worker didn't report failure; refused calls on the way are warnings. No
+ *     result event means it died before the end: error, even on exit 0.
+ *   - a node/shell spawn goes by its exit code alone.
  */
 export function decideFinishStatus(rec: {
   tool: string
@@ -274,11 +299,8 @@ export function decideFinishStatus(rec: {
   if (rec.status === 'killed') return { status: 'killed' }
   if (exitCode !== 0) return { status: 'error' }
   if (rec.tool !== 'claude') return { status: 'done' }
-  if (rec.result) {
-    if (rec.result.denied.length === 0) return { status: 'done' }
-    return rec.result.ok ? { status: 'done', warnings: rec.result.denied } : { status: 'error' }
-  }
-  return rec.output.some(l => l.startsWith(PERMISSION_BLOCKED_PREFIX)) ? { status: 'error' } : { status: 'done' }
+  if (!rec.result?.ok) return { status: 'error' }
+  return rec.result.denied.length > 0 ? { status: 'done', warnings: rec.result.denied } : { status: 'done' }
 }
 
 /** `["Bash: rm x", "Write: /abs/file"]` from a result event; [] when none. */
@@ -384,7 +406,7 @@ export function truncate(s: string, n: number): string {
 // re-login banner the moment a run dies on auth instead of letting it read as
 // a generic error.
 export const AUTH_FAILURE_RE =
-  /oauth token has expired|authentication_error|invalid bearer token|invalid x-api-key|invalid api key|please run \/login|401 unauthorized|unauthorized[^a-z0-9]{0,12}401/i
+  /oauth token has expired|failed to authenticate|authentication_failed|claude auth login|authentication_error|invalid bearer token|invalid x-api-key|invalid api key|please run \/login|401 unauthorized|unauthorized[^a-z0-9]{0,12}401/i
 
 // Does this text carry an auth-death signature? Operates on already-joined
 // output (or a single raw chunk) so both the store's live chunk-watch and the
@@ -403,5 +425,7 @@ export function diagnoseFailureText(text: string): string | null {
   if (/\benoent\b|no such file|command not found|cannot find/i.test(text)) return 'A file or command was missing on this machine.'
   if (/\beacces\b|permission denied|not permitted/i.test(text)) return 'Permission was denied while running the task.'
   if (/\benotfound\b|\beconnrefused\b|\betimedout\b|getaddrinfo|fetch failed|socket hang up|network error|timed out/i.test(text)) return 'Network error — check your connection, then retry.'
+  if (text.includes(RUN_REPORTED_FAILED)) return 'The run said it could not finish; its last lines say why.'
+  if (text.includes(RUN_NO_RESULT)) return 'The run stopped before it finished. Retry to start it again.'
   return null  // no specific signal — the panel falls back to the exit code
 }

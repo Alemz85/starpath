@@ -33,6 +33,13 @@ export interface AppMetaEntry {
   notes: AppNote[]
 }
 
+/** The whole file: `error` says why part of it could not be read (a YAML typo
+ *  from a hand edit), `entries` holds what could. */
+export interface AppMetaReadResult {
+  entries: AppMetaEntry[]
+  error: string | null
+}
+
 /** A change to one application's context. Fields left out stay as they are;
  *  `null` (or '' for a date) clears one. */
 export interface AppMetaPatch {

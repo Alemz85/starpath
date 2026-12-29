@@ -235,7 +235,8 @@ export function ReportsView() {
     // user/cv.md when the artifact is missing.
     void refreshCvSummary()
     void sweepBatchWork()
-    startSpawn(TOP5_SPAWN_ID, 'Generate top 5 reports', 'claude', await claudeEvalArgsResolved(top5ReportsPrompt(), generateReportModel))
+    const args = () => claudeEvalArgsResolved(top5ReportsPrompt(), generateReportModel)
+    startSpawn(TOP5_SPAWN_ID, 'Generate top 5 reports', 'claude', await args(), args)
   }
 
   const handleAnalyzeTrajectory = () => {

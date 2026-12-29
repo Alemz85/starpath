@@ -90,3 +90,18 @@ test('Apply goes through the locked upsert, with the scouting deadline', async (
   assert.equal(upserts.at(-1)?.deadline, '2031-04-30')
   assert.equal(files.has('data/applications.md'), false, 'the renderer never writes the tracker itself')
 })
+
+test('a broken application-meta.yml is reported, not shown as no notes', async () => {
+  const entry = { num: 1, company: 'Nimbus Robotics', role: 'Data Graduate', referral: null, applied_at: null, posting_closed_at: null, outcome_at: null, notes: [{ date: null, text: 'n' }] }
+  calls.appMetaRead = async () => ({ entries: [entry], error: null })
+  await store().refresh()
+  assert.equal(store().loadError, null)
+  calls.appMetaRead = async () => ({ entries: [], error: 'application-meta.yml has a YAML error on line 3: bad indentation' })
+  await store().refresh()
+  assert.equal(store().loadError, 'Couldn’t read referrals and notes: application-meta.yml has a YAML error on line 3: bad indentation')
+  assert.equal(store().appMeta.length, 1, 'the last good entries stay')
+  calls.appMetaRead = async () => ({ entries: [], error: null })
+  await store().refresh()
+  assert.equal(store().loadError, null)
+  assert.equal(store().appMeta.length, 0)
+})

@@ -328,8 +328,12 @@ async function loadAll() {
     read('discarded listings', ipc.readFile(DISCARDED_PATH)),
     read('hidden listings', ipc.readFile(HIDDEN_PATH)),
     read('the status log', ipc.tracker.statusHistory()),
-    ipc.appMeta.list().catch(() => null),
+    read('referrals and notes', ipc.appMeta.read()),
   ])
+  if (appMeta?.error) {
+    failed.push('referrals and notes')
+    firstError ??= new Error(appMeta.error)
+  }
 
   const before = useDataStore.getState()
   const applications = apps === undefined ? before.applications : (apps ?? []).map(toApplicationEntry)
@@ -352,7 +356,8 @@ async function loadAll() {
     discarded:    indexListingMarks(marksOnDisk.discarded, scoreHistory),
     hidden:       indexListingMarks(marksOnDisk.hidden, scoreHistory),
     ...(statusLog !== undefined && { statusLog: statusLog ?? [] }),
-    appMeta:      appMeta ?? [],
+    // A broken file yields no entries: the last good ones stay on screen.
+    ...(appMeta !== undefined && !(appMeta?.error && appMeta.entries.length === 0) && { appMeta: appMeta?.entries ?? [] }),
     loadError:    failed.length > 0 ? loadFailure(failed, firstError) : null,
     loadCount:    before.loadCount + 1,
   })

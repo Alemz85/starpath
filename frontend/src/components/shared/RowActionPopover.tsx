@@ -7,11 +7,11 @@ import { useWriteGate } from '@/store/dataRoot'
 import { livenessOf } from '@/lib/databaseRows'
 import { resolveReport } from '@/lib/reportMatch'
 import { reportPrompt, reportSpawnId } from '@/lib/reportSpawn'
+import { perListingSpawnId } from '@/lib/listingSpawn'
 import { useSpawnsStore } from '@/store/spawns'
 import { ApplyAction } from './ApplyAction'
 import { CompanyLogo } from './CompanyLogo'
 import { FileText, ExternalLink, Sparkles, GraduationCap, X, FileOutput, EyeOff, Eye, Trash2 } from 'lucide-react'
-import { livenessKey } from '@/lib/scanHistory'
 import { MatchEase } from '@/components/shared/MatchEase'
 import { VerdictChip } from '@/components/shared/EligibilityChip'
 import { blockedReason, isBlocked, verdictOf } from '@/lib/scoreBands'
@@ -20,12 +20,14 @@ import { Button, Chip, Tip, type ChipTone } from '@/components/ui'
 import type { ScoreEntry } from '@/types'
 
 const POPOVER_WIDTH = 280
+const TAILOR_MODE = 'modes/pdf.md'
+const PREP_MODE = 'modes/interview-prep.md'
 
 // Liveness → chip tone. Liveness is process state, so it may carry the
 // semantic hues (live = green, going stale = amber, closed = muted).
 const LIVENESS_CHIP: Record<'active' | 'stale' | 'closed', { tone: ChipTone; label: string }> = {
   active: { tone: 'success', label: 'Active' },
-  stale:  { tone: 'warning', label: 'Stale' },
+  stale:  { tone: 'warning', label: 'Not seen in recent scans' },
   closed: { tone: 'muted',   label: 'Closed' },
 }
 
@@ -121,8 +123,12 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
   // This listing's own report run, if one is going (other listings' runs don't matter).
   const reportRunning = useSpawnsStore(s => s.spawns[reportSpawnId(entry)]?.status === 'running')
 
+  // The same for its Tailor CV and Prep runs.
+  const tailoring = useSpawnsStore(s => s.spawns[perListingSpawnId(TAILOR_MODE, entry)]?.status === 'running')
+  const prepping  = useSpawnsStore(s => s.spawns[perListingSpawnId(PREP_MODE, entry)]?.status === 'running')
+
   const live = liveness ? LIVENESS_CHIP[liveness] : undefined
-  const isHidden = useDataStore(s => s.hidden.has(livenessKey(entry.company, entry.role)))
+  const isHidden = useDataStore(s => s.hidden.covers(entry))
 
   return (
     <div
@@ -181,11 +187,11 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
           label="View full report"
           onClick={() => { onViewReport(); onClose() }}
         />
-        {/* Generate Report — only when (a) the listing is still live AND
-            (b) no report already exists. Once a report is on disk, the
+        {/* Generate Report — only when (a) the listing isn't closed (not seen
+            lately is not expired) AND (b) no report already exists. Once a report is on disk, the
             "View full report" item above covers it; re-running would
             just rewrite the same file. */}
-        {!hasReport && liveness === 'active' && (reportRunning ? (
+        {!hasReport && liveness !== 'closed' && (reportRunning ? (
           <ItemDisabled icon={FileOutput} label="Generating report…" tooltip="This listing’s report is being written; follow it in Activity" />
         ) : canWrite ? (
           <Item
@@ -196,7 +202,7 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
         ) : (
           <ItemDisabled icon={FileOutput} label="Generate report" tooltip={readOnlyTitle ?? ''} />
         ))}
-        {!hasReport && liveness !== 'active' && (
+        {!hasReport && liveness === 'closed' && (
           <ItemDisabled
             icon={FileOutput}
             label="Generate report"
@@ -206,16 +212,24 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
         )}
         {canWrite ? (
           <>
-            <Item
-              icon={Sparkles}
-              label="Tailor CV"
-              onClick={() => { spawnPerListing('Tailor CV', 'modes/pdf.md', entry, 'tailorCv'); onClose() }}
-            />
-            <Item
-              icon={GraduationCap}
-              label="Prep application"
-              onClick={() => { spawnPerListing('Prep Application', 'modes/interview-prep.md', entry, 'interviewPrep'); onClose() }}
-            />
+            {tailoring ? (
+              <ItemDisabled icon={Sparkles} label="Tailoring CV…" tooltip="This listing’s CV is being tailored; follow it in Activity" />
+            ) : (
+              <Item
+                icon={Sparkles}
+                label="Tailor CV"
+                onClick={() => { spawnPerListing('Tailor CV', TAILOR_MODE, entry, 'tailorCv'); onClose() }}
+              />
+            )}
+            {prepping ? (
+              <ItemDisabled icon={GraduationCap} label="Prepping application…" tooltip="This listing’s prep is running; follow it in Activity" />
+            ) : (
+              <Item
+                icon={GraduationCap}
+                label="Prep application"
+                onClick={() => { spawnPerListing('Prep Application', PREP_MODE, entry, 'interviewPrep'); onClose() }}
+              />
+            )}
             <div className="my-1 mx-1 border-t border-border-default" role="separator" />
             {/* Hide only declutters (Show hidden brings it back); Discard is
                 for good and asks first. */}
@@ -224,7 +238,7 @@ export function RowActionPopover({ entry, anchor, onClose, onViewReport, onDisca
               label={isHidden ? 'Unhide' : 'Hide'}
               onClick={async () => {
                 const store = useDataStore.getState()
-                await (isHidden ? store.unhideListing : store.hideListing)(entry.company, entry.role)
+                await (isHidden ? store.unhideListing : store.hideListing)(entry.company, entry.role, entry)
                 onClose()
               }}
             />
@@ -321,7 +335,9 @@ export function spawnPerListing(
   // moment of click, so a Settings change is picked up immediately.
   Promise.all([import('@/store/spawns'), import('@/store/app')]).then(
     ([{ useSpawnsStore, claudeArgs }, { useAppStore }]) => {
-      const id = `popover-${modeFile.replace(/[^\w]+/g, '-')}`
+      // One spawn per listing and job, like reports: tailoring for one listing
+      // never blocks the next one.
+      const id = perListingSpawnId(modeFile, entry)
       const { spawns, start, clear } = useSpawnsStore.getState()
       if (spawns[id]?.status === 'running') return
       if (spawns[id]) clear(id)

@@ -19,6 +19,7 @@ import {
   PERMISSION_BLOCKED_PREFIX,
   PERMISSION_REFUSED_PREFIX,
   DONE_WITH_WARNINGS,
+  RUN_REPORTED_FAILED,
   permissionDenials,
   reportedStatus,
   runResultOf,
@@ -365,12 +366,42 @@ test('decideFinishStatus: recovered runs are done with warnings; blocked, failed
   assert.deepEqual(decideFinishStatus(claude({ ok: false, denied: ['Bash: x'] }), 0), { status: 'error' })
   // Clean run.
   assert.deepEqual(decideFinishStatus(claude({ ok: true, denied: [] }), 0), { status: 'done' })
-  // No result event but a Blocked line (older stream): still failed.
+  // The worker's own final JSON says failed, or is_error: failed on exit 0 too.
+  assert.deepEqual(decideFinishStatus(claude({ ok: false, denied: [] }), 0), { status: 'error' })
+  // No result event: it died before the end, whatever the exit code says.
   assert.deepEqual(decideFinishStatus(claude(undefined, [`${PERMISSION_BLOCKED_PREFIX} Bash: x`]), 0), { status: 'error' })
-  assert.deepEqual(decideFinishStatus(claude(undefined, ['hello']), 0), { status: 'done' })
+  assert.deepEqual(decideFinishStatus(claude(undefined, ['hello']), 0), { status: 'error' })
   // Exit code and kill win over the result.
   assert.deepEqual(decideFinishStatus(claude({ ok: true, denied: ['Bash: x'] }), 1), { status: 'error' })
   assert.deepEqual(decideFinishStatus({ ...claude({ ok: true, denied: [] }), status: 'killed' }, 0), { status: 'killed' })
   // node/shell spawns: exit code only.
   assert.deepEqual(decideFinishStatus({ tool: 'node', status: 'running', output: [`${PERMISSION_BLOCKED_PREFIX} x`] }, 0), { status: 'done' })
+})
+
+test('capstone: a success subtype with is_error or a reported failure never reads Done', () => {
+  const base = { type: 'result', subtype: 'success', is_error: false }
+  assert.equal(humanizeJsonlLine(ev({ ...base, is_error: true, result: 'Failed to authenticate: this login expired.\nmore' })),
+    '× Failed: Failed to authenticate: this login expired.')
+  assert.equal(humanizeJsonlLine(ev({ ...base, is_error: true })), '× Failed')
+  assert.equal(humanizeJsonlLine(ev({ ...base, result: '{ "status": "failed", "error": "posting closed" }' })), RUN_REPORTED_FAILED)
+  assert.equal(humanizeJsonlLine(ev({ ...base, result: '{ "status": "completed" }' })), '✓ Done')
+})
+
+test('the current expired-login messages are recognised', () => {
+  for (const s of [
+    'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again.',
+    '{"error":"authentication_failed"}',
+    'Run claude auth login',
+  ]) {
+    assert.ok(isAuthFailureText(s), s)
+    assert.equal(diagnoseFailureText(s), 'Claude session expired — sign in again to retry.')
+  }
+})
+
+test('a run over many listings is not failed because its last one was', () => {
+  const run = (...statuses: string[]) =>
+    runResultOf({ type: 'result', subtype: 'success', is_error: false, result: statuses.map(s => `{"status": "${s}"}`).join('\n') } as never).ok
+  assert.equal(run('completed', 'completed', 'failed'), true)
+  assert.equal(run('completed', 'failed'), false)
+  assert.equal(run('failed'), false)
 })

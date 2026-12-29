@@ -3,6 +3,7 @@
 // cleanly into Sheets/Excel). Pure + renderer-only: the download goes
 // through a Blob + synthetic anchor click so no Electron IPC is involved.
 
+import { localToday } from './today'
 import type { ScoreEntry } from '@/types'
 import { canonicalizeArchetype } from './archetype'
 import { parseEligibilityFlags, verdictOf } from './scoreBands'
@@ -77,7 +78,7 @@ export function serializeRows(
 }
 
 export function exportFilename(ext: 'csv'): string {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localToday()
   return `starpath-database-${today}.${ext}`
 }
 

@@ -19,6 +19,8 @@ import {
   isAuthFailureText,
   diagnoseFailureText,
   decideFinishStatus,
+  PERMISSION_BLOCKED_PREFIX,
+  RUN_NO_RESULT,
   type RunResult,
 } from '@/lib/spawnFormat'
 import { spawnSource, type SpawnUsage } from '@/lib/usage'
@@ -34,8 +36,17 @@ const OUTPUT_CAP = 1000
 
 export type SpawnStatus = 'running' | 'done' | 'error' | 'killed'
 
+/** Rebuilds a run's args for a retry: a prompt carries its date and a batch id
+ *  meant for one run only, so running it again verbatim would pick up files the
+ *  failed run left behind. */
+export type RebuildArgs = () => string[] | Promise<string[]>
+
 export interface SpawnRecord {
+  /** What the run is (one per button, or per listing): how views find it. */
   id: string
+  /** This one run of `id`: what main knows the process by. A late event from an
+   *  earlier run of the same id carries another runId and is ignored. */
+  runId: string
   label: string
   status: SpawnStatus
   output: string[]
@@ -45,10 +56,12 @@ export interface SpawnRecord {
   /** Underlying executable — used by the activity panel to brand running
    *  Claude spawns with the Claude logo. Not all spawns are AI-driven. */
   tool: 'claude' | 'node' | 'shell'
-  /** Command + args captured at start so a failed run can be retried
-   *  verbatim from the activity panel without the originating view. */
+  /** Command + args captured at start so a failed run can be retried from the
+   *  activity panel without the originating view: with fresh args when the
+   *  caller gave a `rebuild`, verbatim otherwise. */
   cmd: string
   args: string[]
+  rebuild?: RebuildArgs
   /** Set once the user has seen this failure (visited the Activity tab).
    *  Drives the sidebar's "N failed" badge so a run that dies in the
    *  background gets noticed, then stops nagging once acknowledged. */
@@ -76,10 +89,25 @@ function humanizeJsonlLines(id: string, chunk: string): { lines: string[]; usage
   return { lines, usage, result }
 }
 
+let runSeq = 0
+const newRunId = (id: string) => `${id}#${Date.now().toString(36)}-${++runSeq}`
+
+/** The records without `id`. A run still going there is not dropped: it moves
+ *  to its own runId, so it stays in Activity, keeps its output apart from the
+ *  next run's, and can still be stopped. */
+function vacate(spawns: Record<string, SpawnRecord>, id: string): Record<string, SpawnRecord> {
+  const { [id]: rec, ...rest } = spawns
+  const buffer = jsonlLineBuffer[id]
+  delete jsonlLineBuffer[id]  // a new run of this id never inherits a stale half-line
+  if (rec?.status !== 'running') return rest
+  if (buffer) jsonlLineBuffer[rec.runId] = buffer
+  return { ...rest, [rec.runId]: { ...rec, id: rec.runId } }
+}
+
 interface SpawnsState {
   spawns: Record<string, SpawnRecord>
-  start:        (id: string, label: string, cmd: string, args: string[]) => void
-  retry:        (id: string) => void
+  start:        (id: string, label: string, cmd: string, args: string[], rebuild?: RebuildArgs) => void
+  retry:        (id: string) => Promise<void>
   appendOutput: (id: string, chunk: string) => void
   finish:       (id: string, exitCode: number) => void
   kill:         (id: string) => void
@@ -90,11 +118,12 @@ interface SpawnsState {
 export const useSpawnsStore = create<SpawnsState>((set, get) => ({
   spawns: {},
 
-  start: (id, label, cmd, args) => {
+  start: (id, label, cmd, args, rebuild) => {
+    const runId = newRunId(id)
     const tool: SpawnRecord['tool'] =
       cmd === 'claude' ? 'claude' :
       cmd === 'node'   ? 'node'   : 'shell'
-    delete jsonlLineBuffer[id]  // clear any stale partial line from a prior run of this id
+    set({ spawns: vacate(get().spawns, id) })
     // Demo mode is read-only: every spawn is work that writes (scans,
     // evaluations, tailoring). The buttons are disabled there; this is the
     // backstop, recorded as a failed run so it shows up in Activity instead
@@ -105,7 +134,7 @@ export const useSpawnsStore = create<SpawnsState>((set, get) => ({
         spawns: {
           ...state.spawns,
           [id]: {
-            id, label, status: 'error', output: [`${DEMO_READ_ONLY_TOOLTIP}: this action is disabled while the demo is shown.`],
+            id, runId, label, status: 'error', output: [`${DEMO_READ_ONLY_TOOLTIP}: this action is disabled while the demo is shown.`],
             startedAt: now, endedAt: now, exitCode: 1, tool, cmd, args, acked: true,
           },
         },
@@ -117,6 +146,7 @@ export const useSpawnsStore = create<SpawnsState>((set, get) => ({
         ...state.spawns,
         [id]: {
           id,
+          runId,
           label,
           status: 'running',
           output: [],
@@ -124,31 +154,32 @@ export const useSpawnsStore = create<SpawnsState>((set, get) => ({
           tool,
           cmd,
           args,
+          ...(rebuild ? { rebuild } : {}),
         },
       },
     }))
-    ipc.spawn(id, cmd, args)
+    ipc.spawn(runId, cmd, args)
   },
 
-  // Re-fire a finished spawn with its captured cmd/args, reusing the same id.
+  // Re-fire a finished spawn, reusing the same id (and fresh args, see `rebuild`).
   // Reusing the id means views that key off a fixed id (e.g. the Full Scan
   // button) light back up automatically, and the activity panel swaps the
   // failed record for the fresh running one in place.
-  retry: (id) => {
+  retry: async (id) => {
     const rec = get().spawns[id]
     if (!rec || rec.status === 'running') return
-    get().start(id, rec.label, rec.cmd, rec.args)
+    let args = rec.args
+    if (rec.rebuild) {
+      try { args = await rec.rebuild() } catch (e) { console.error(`[spawns] ${id}: could not rebuild the prompt, retrying as it was:`, e) }
+      // A second click, or the view's own button, may have started it meanwhile.
+      if (get().spawns[id]?.runId !== rec.runId) return
+    }
+    get().start(id, rec.label, rec.cmd, args, rec.rebuild)
   },
 
   appendOutput: (id, chunk) => {
     const cur = get().spawns[id]
     if (!cur) return
-    // Watch claude runs for an auth death and raise the global re-login
-    // banner. Checked on the raw chunk before humanizing — the 401 arrives
-    // as a plain-text error line, not a JSONL event.
-    if (cur.tool === 'claude' && isAuthFailureText(chunk)) {
-      useAppStore.getState().flagAuthError('runtime-401')
-    }
     // Claude spawns produce JSONL — parse + humanize before appending so the
     // panel shows readable progress instead of raw `{"type":"assistant",…}`.
     // node/shell spawns pass through verbatim (already plain text).
@@ -156,6 +187,12 @@ export const useSpawnsStore = create<SpawnsState>((set, get) => ({
       ? humanizeJsonlLines(id, chunk)
       : { lines: [chunk], usage: undefined, result: undefined }
     if (linesToAppend.length === 0 && !usage && !result) return
+    // Watch claude runs for an auth death and raise the global re-login
+    // banner. Checked on the lines the run itself says (its text, its result,
+    // plain error output), not on the files and pages it reads.
+    if (cur.tool === 'claude' && isAuthFailureText(linesToAppend.join('\n'))) {
+      useAppStore.getState().flagAuthError('runtime-401')
+    }
     set(state => {
       const rec = state.spawns[id]
       if (!rec) return state
@@ -168,6 +205,13 @@ export const useSpawnsStore = create<SpawnsState>((set, get) => ({
   },
 
   finish: (id, exitCode) => {
+    // A last line without its newline is still in the buffer; it may be the result.
+    if (jsonlLineBuffer[id]) get().appendOutput(id, '\n')
+    const last = get().spawns[id]
+    if (last?.tool === 'claude' && last.status === 'running' && !last.result && exitCode === 0
+      && !last.output.some(l => l.startsWith(PERMISSION_BLOCKED_PREFIX))) {
+      get().appendOutput(id, `${RUN_NO_RESULT}\n`)
+    }
     // The CLI's own numbers go to the ledger once the process is gone — the
     // result event has long since arrived, so this is a file append, not a
     // request. A run the user stopped, or one that died before its result
@@ -192,21 +236,21 @@ export const useSpawnsStore = create<SpawnsState>((set, get) => ({
     set(state => {
       const rec = state.spawns[id]
       if (!rec) return state
-      // A claude worker that hit its permissions failed even on exit 0, unless
-      // its result says it recovered and finished (lib/spawnFormat.ts
-      // › decideFinishStatus): then it is done, with the refused calls as warnings.
+      // A claude run is done only when its own result says so
+      // (lib/spawnFormat.ts › decideFinishStatus), whatever the exit code.
       const { status, warnings } = decideFinishStatus(rec, exitCode)
       return { spawns: { ...state.spawns, [id]: { ...rec, status, exitCode, endedAt: Date.now(), ...(warnings ? { warnings } : {}) } } }
     })
   },
 
   kill: (id) => {
+    const runId = get().spawns[id]?.runId
     set(state => {
       const rec = state.spawns[id]
       if (!rec) return state
       return { spawns: { ...state.spawns, [id]: { ...rec, status: 'killed' } } }
     })
-    ipc.kill(id)
+    if (runId) ipc.kill(runId)
   },
 
   // Mark every currently-failed run as seen. Called when the user opens the
@@ -223,14 +267,7 @@ export const useSpawnsStore = create<SpawnsState>((set, get) => ({
     })
   },
 
-  clear: (id) => {
-    delete jsonlLineBuffer[id]
-    set(state => {
-      const next = { ...state.spawns }
-      delete next[id]
-      return { spawns: next }
-    })
-  },
+  clear: (id) => { set({ spawns: vacate(get().spawns, id) }) },
 }))
 
 // Helpers (selectors). These are functions, not hooks — components call them
@@ -266,11 +303,16 @@ function ensureBridge() {
   if (bridged) return
   if (typeof window === 'undefined') return  // SSR — defer
   bridged = true
-  ipc.onSpawnOutput((id, chunk) => {
-    useSpawnsStore.getState().appendOutput(id, chunk)
+  // Events name the run; only the run a record currently holds may touch it.
+  const recordOf = (runId: string) =>
+    Object.values(useSpawnsStore.getState().spawns).find(r => r.runId === runId)
+  ipc.onSpawnOutput((runId, chunk) => {
+    const rec = recordOf(runId)
+    if (rec) useSpawnsStore.getState().appendOutput(rec.id, chunk)
   })
-  ipc.onSpawnDone((id, code) => {
-    useSpawnsStore.getState().finish(id, code)
+  ipc.onSpawnDone((runId, code) => {
+    const rec = recordOf(runId)
+    if (rec) useSpawnsStore.getState().finish(rec.id, code)
   })
 }
 ensureBridge()

@@ -93,52 +93,61 @@ export function parseAtsSidecar(jsonText: string | null | undefined): {
   return { atsChecked: true, atsCoverage: Math.round(frac * 100) / 100 }
 }
 
-// Slugify a string the way the rest of the renderer does (entityId.slug), so the
-// company token embedded in a CV filename matches the listing's company. Inlined
-// here to keep this module free of cross-lib coupling for the test harness.
-function slugify(s: string): string {
+// Words of a company, role or filename: lowercase ASCII, one space between.
+function words(s: string): string {
   return String(s || '')
-    .trim()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
 }
 
-// Given a company name and a flat listing of filenames in output/, pick the
-// newest ATS sidecar for that company. pdf mode writes
-// `cv-{candidate}-{company}-{date}.ats.json`; the company token is embedded, and
-// the trailing date makes filenames sort chronologically. We match on the company
-// slug being a substring of the slugified filename (same rule apply-kit's CLI uses
-// to resolve the CV), and return the last (newest) match. Returns null when none.
-export function findCvSidecar(company: string, files: string[]): string | null {
-  return pickNewestByCompany(company, files, /^cv-.*\.ats\.json$/i)
+// Given a listing and a flat list of filenames in output/, pick the newest ATS
+// sidecar for it (`cv-{candidate}-{company}[-{role}]-{date}.ats.json`), matched
+// like findCvFile. Returns null when none.
+export function findCvSidecar(company: string, files: string[], role = ''): string | null {
+  return pickNewest(company, role, files, /^cv-.*\.ats\.json$/i)
 }
 
-// Given a company name and a flat listing of output/ filenames, pick the newest
-// tailored-CV file (`cv-{candidate}-{company}-{date}.{pdf,html}`) for that
-// company — the exact resolution apply-kit's CLI uses. This is the *real* CV
-// presence test: the cockpit historically looked for `output/{Company} -
-// {Role}.pdf`, which pdf mode never writes (it writes the `cv-…` form), so the
-// CV icon read as "absent" for genuinely tailored CVs. Prefer the PDF over the
-// HTML twin when both exist for the same date. Returns null when none.
-export function findCvFile(company: string, files: string[]): string | null {
-  return pickNewestByCompany(company, files, /^cv-.*\.(pdf|html)$/i)
+// Given a listing and a flat list of output/ filenames, pick the newest
+// tailored-CV file (`cv-{candidate}-{company}[-{role}]-{date}.{pdf,html}`) — the
+// exact resolution apply-kit's CLI uses (apply-kit-core › pickCvFile). This is
+// the *real* CV presence test: the cockpit historically looked for
+// `output/{Company} - {Role}.pdf`, which pdf mode never writes, so the CV icon
+// read as "absent" for genuinely tailored CVs. Prefer the PDF over the HTML twin
+// when both exist for the same date. Returns null when none.
+export function findCvFile(company: string, files: string[], role = ''): string | null {
+  return pickNewest(company, role, files, /^cv-.*\.(pdf|html)$/i)
 }
 
-// Shared resolver: filter output/ filenames by a pattern + company token, then
-// return the lexicographically-last (= newest by the trailing date suffix). When
-// a PDF and its HTML twin share the same date, the .pdf sorts after .html, so the
-// PDF wins — which is what we want to hand to the system viewer.
-function pickNewestByCompany(company: string, files: string[], pattern: RegExp): string | null {
-  const coSlug = slugify(company)
-  if (!coSlug) return null
-  const matches = (Array.isArray(files) ? files : [])
-    .filter((f) => pattern.test(f))
-    .filter((f) => slugify(f).includes(coSlug))
-    .sort()
-  return matches.length ? matches[matches.length - 1] : null
+// Shared resolver. The company must match as whole words (a short name is often
+// inside a longer one). A file naming this role wins, one naming another role is
+// never used, and one naming no role is the fallback; then the newest date, the
+// .pdf after its .html twin.
+function pickNewest(company: string, role: string, files: string[], pattern: RegExp): string | null {
+  const co = words(company)
+  const ro = words(role)
+  if (!co) return null
+  const found: { file: string; date: string; rank: number }[] = []
+  for (const file of Array.isArray(files) ? files : []) {
+    if (!pattern.test(file)) continue
+    const date = /(\d{4}-\d{2}-\d{2})(?=\.)/.exec(file)?.[1] ?? ''
+    const stem = ` ${words(file.replace(/(\.ats)?\.[a-z]+$/i, '').replace(date, ''))} `
+    const at = stem.indexOf(` ${co} `)
+    if (at === -1) continue
+    const fileRole = words(stem.slice(at + co.length + 2).replace(/\b(canva|final|draft|v\d+)\b/g, ' '))
+    let rank = 1
+    if (ro && fileRole) {
+      const wanted = ro.split(' ')
+      if (fileRole === ro) rank = 3
+      else if (fileRole.split(' ').every((w) => wanted.includes(w))) rank = 2 // a shortened title
+      else continue
+    }
+    found.push({ file, date, rank })
+  }
+  found.sort((a, b) => a.rank - b.rank || (a.date < b.date ? -1 : a.date > b.date ? 1 : a.file < b.file ? -1 : 1))
+  return found.length ? found[found.length - 1].file : null
 }
 
 // Fold the resolved facts into a single verdict + display payload. This is the

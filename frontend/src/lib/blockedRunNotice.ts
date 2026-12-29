@@ -10,6 +10,8 @@ export interface BlockedRun {
   label: string
   args: string[]
   output: string[]
+  /** When the run started: part of the alert's key. */
+  startedAt: number
 }
 
 /** The Messages source a spawn posts under (scripts/lib/messages-core.mjs SOURCES). */
@@ -28,7 +30,9 @@ export function agentPosted(output: string[]): boolean {
 
 /**
  * `node` argv for `scripts/messages.mjs post`, or null when the run wasn't
- * blocked or the agent already posted. Keyed per run, so a repeat is a no-op.
+ * blocked or the agent already posted. The key carries the start time because
+ * spawn ids are reused (`cmd-full-scan`): dismissing one run's alert must not
+ * silence the next run's.
  */
 export function blockedRunNotice(run: BlockedRun): string[] | null {
   const blockedLine = run.output.find(l => l.startsWith(PERMISSION_BLOCKED_PREFIX))
@@ -48,6 +52,6 @@ export function blockedRunNotice(run: BlockedRun): string[] | null {
     '--kind', 'alert',
     '--title', `${name} was blocked by its permissions`,
     '--body', body,
-    '--key', `blocked:${run.id}`,
+    '--key', `blocked:${run.startedAt}:${run.id}`,
   ]
 }

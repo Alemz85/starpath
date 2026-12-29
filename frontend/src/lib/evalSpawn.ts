@@ -31,6 +31,7 @@
 // and `/career-ops positioning` — those are different modes, not scouting
 // evaluations, and still need their own mode files.
 
+import { localToday } from './today'
 import { ipc } from '@/lib/ipc'
 import { NON_INTERACTIVE_SUFFIX, WORKER_FLAG, modelArg, type ClaudeModel } from '@/lib/spawnFormat'
 
@@ -132,7 +133,7 @@ export function runBatchId(base: string, now: Date = new Date()): string {
 }
 
 export function todayISO(): string {
-  return new Date().toISOString().slice(0, 10)
+  return localToday()
 }
 
 // ─── Shared prompt fragments ─────────────────────────────────────────────────
