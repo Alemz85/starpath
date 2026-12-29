@@ -111,14 +111,14 @@ All under `scripts/`. `docs/SCRIPTS.md` has usage detail for the older maintenan
 
 **Daily use and analysis**
 - `daily-brief.mjs` — read-only "what should I do now?" digest bundling followup + deadlines + patterns + the inbox-triage top slice + the top untouched warm-outreach paths (warm-direct/warm-intro picks vetted by the outreach-plan decision ladder over `data/network.md` + `data/outreach.md`, never a re-touch of an exhausted contact or a parallel first touch beside a live thread) into one artifact, plus a cross-profile "Other searches" footer (one read-only summary line per non-active profile when `profiles/` holds ≥2 profiles) (`npm run brief`).
-- `deadlines.mjs` — closing-date urgency tracker: ranks active + T1/T2 scouting entries by deadline into act-today / this-week / watch buckets; exits 1 if anything is urgent (`npm run deadlines`).
+- `deadlines.mjs` — closing-date urgency tracker: ranks applications not sent yet and T1/T2 scouting entries with nothing decided (`lib/listing-decisions.mjs`) by deadline into act-today / this-week / watch buckets; exits 1 if anything is urgent (`npm run deadlines`).
 - `analyze-patterns.mjs` / `followup-cadence.mjs` — analysis.
 - `calibration-advisor.mjs` — scoring-calibration feedback (`npm run calibrate`): brand-bonus drift, rubric signal health, comp reality, and the outcome checks (archetype conversion + Ease vs outcomes) from the same analysis as `outcomes.mjs`. Suggest-only: never edits `user/*`; posts each gated suggestion to Messages keyed by its stable id (`--no-post` to skip; `--root`, `--today`).
 - `score-trend.mjs` — re-evaluation trajectory: adds the time axis to `data/score-history.tsv`, showing per-listing score movement across re-evaluations and whether landscape targeting is sharpening (`npm run score-trend`).
 - `peer-rank.mjs` — comparative peer-rank block for a listing's score vs. same-archetype history.
 - `positioning-intel.mjs` — corpus-level archetype fingerprints + cheapest-lever analysis for the `positioning` mode.
-- `comp-bench.mjs` — compensation benchmarking: mines the evaluated landscape for salary-proxy and disclosed-comp anchors by archetype/city, then flags where the user's stated target band sits vs. that landscape (`npm run comp-bench`).
-- `cv-gap.mjs` — CV vs. landscape gap; aggregates keyword demand across all reports (`npm run cv-gap`).
+- `comp-bench.mjs` — compensation benchmarking: mines the evaluated landscape for salary-proxy and disclosed-comp anchors by archetype/city, then flags where the user's stated target band sits vs. that landscape (`npm run comp-bench`). Estimated salaries are counted but never used as disclosed anchors.
+- `cv-gap.mjs` — CV vs. landscape gap; aggregates keyword demand across the saved job descriptions (`jds/`), or a report's Gaps section when none was saved (`npm run cv-gap`).
 - `ats-coverage.mjs` — CV keyword coverage vs. a single JD (`npm run ats-coverage`).
 
 **Applying, interviews, outreach**

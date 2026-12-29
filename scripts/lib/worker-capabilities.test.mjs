@@ -356,6 +356,10 @@ const NOT_THEIRS = {
   positioning: [...EVALUATION_STEPS, 'node scripts/generate-pdf.mjs', 'node scripts/fetch-posting.mjs'],
 }
 
+// Steps a mode file keeps for a session with the user in it: recording that they
+// sent the application (modes/apply.md § Paso 6 says an unattended run never gets there).
+const ATTENDED_ONLY = ['node scripts/set-status.mjs']
+
 const escapeRe = (t) => t.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
 
 /** Does one Bash(...) rule match one simple command, as the CLI matches it? */
@@ -419,6 +423,7 @@ test("every command a worker's instructions name is one it may run, arguments in
       for (const c of commands) {
         if (mayRun(kind, c)) continue
         if (f === 'modes/_shared.md' && (NOT_THEIRS[kind] ?? []).some((p) => c === p || c.startsWith(`${p} `))) continue
+        if (ATTENDED_ONLY.some((p) => c.startsWith(`${p} `))) continue
         refused.push(`${f}: ${c}`)
       }
     }

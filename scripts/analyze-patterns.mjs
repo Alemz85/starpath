@@ -142,11 +142,13 @@ function analyze() {
   const loadReport = (rel) => parseReport(join(CAREER_OPS, rel));
   // Reports without an archetype fall back to score-history.tsv (same evaluation, same value).
   const scoreRows = existsSync(SCORE_HISTORY_FILE) ? parseScoreHistory(readFileSync(SCORE_HISTORY_FILE, 'utf-8')) : [];
-  const enriched = enrichEntries(entries, loadReport, { archetypeFor: buildArchetypeLookup(scoreRows) });
-  // Rejections read from the status log (dates, stages), gated per
-  // docs/scoring-statistical-design.md § 3.7; present even when the
-  // status-text analysis below its threshold returns an error.
-  const rejections = rejectionPatterns(analyzeApplicationOutcomes(loadOutcomeInputs(CAREER_OPS)));
+  // What was sent and what came back, from the status log, gated per
+  // docs/scoring-statistical-design.md § 3.7: the same records as
+  // scripts/outcomes.mjs. The rejections block is present even when the
+  // analysis below its threshold returns an error.
+  const outcomes = analyzeApplicationOutcomes(loadOutcomeInputs(CAREER_OPS));
+  const rejections = rejectionPatterns(outcomes);
+  const enriched = enrichEntries(entries, loadReport, { archetypeFor: buildArchetypeLookup(scoreRows), records: outcomes.records });
   return { ...analyzeOutcomes(enriched, { minThreshold: MIN_THRESHOLD }), rejections };
 }
 
@@ -198,7 +200,7 @@ function printSummary(result) {
   if (conversionFunnel && conversionFunnel.reached.applied > 0) {
     console.log('\nSTAGE CONVERSION (where you lose applications)');
     console.log('-'.repeat(40));
-    const fromLabel = { applied: 'applied', responded: 'got a response', interview: 'reached interview' };
+    const fromLabel = { resolved: 'have an answer (or got none in time)', responded: 'got a response', interview: 'reached interview' };
     for (const s of conversionFunnel.stages) {
       const rateStr = s.rate === null ? '   —' : `${String(s.rate).padStart(3)}%`;
       const fromStr = s.fromPrev ? ` of those who ${fromLabel[s.fromPrev] || s.fromPrev}` : '';
@@ -240,7 +242,7 @@ function printSummary(result) {
     console.log('-'.repeat(40));
     for (const a of archetypeBreakdown.slice(0, 10)) {
       const act = a.actionableRate === null ? '' : `, ${a.actionableRate}% actionable`;
-      console.log(`  ${a.archetype.slice(0, 32).padEnd(33)} ${String(a.total).padStart(3)} total, ${a.conversionRate}% positive${act}`);
+      console.log(`  ${a.archetype.slice(0, 32).padEnd(33)} ${String(a.total).padStart(3)} total, ${a.positive} of ${a.resolved} resolved got a reply${a.conversionRate === null ? '' : ` (${a.conversionRate}%)`}${act}`);
     }
   }
 
@@ -259,7 +261,7 @@ function printSummary(result) {
   console.log('\nREMOTE POLICY');
   console.log('-'.repeat(40));
   for (const r of remotePolicy) {
-    console.log(`  ${r.policy.padEnd(20)} ${String(r.total).padStart(2)} total, ${r.positive} positive (${r.conversionRate}%)`);
+    console.log(`  ${r.policy.padEnd(20)} ${String(r.total).padStart(2)} total, ${r.positive} of ${r.resolved} resolved got a reply${r.conversionRate === null ? '' : ` (${r.conversionRate}%)`}`);
   }
 
   // Tech gaps

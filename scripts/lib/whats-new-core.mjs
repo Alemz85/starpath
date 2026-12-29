@@ -22,6 +22,7 @@
 // targeting-core.mjs and the verdict rules from score-bands.mjs, so the score
 // semantics stay single-sourced.
 
+import { parsePendingEntries } from './triage-core.mjs'
 import { parseEligibilityFlags } from './targeting-core.mjs'
 import { assignVerdict, computePriority, VERDICT_ORDER, VERDICT_LABELS } from './score-bands.mjs'
 
@@ -254,6 +255,22 @@ export const priorityOf = bucketOf
 
 const finiteOrNull = (n) => (Number.isFinite(n) ? n : null)
 
+/**
+ * Posting URLs data/pipeline.md already dealt with: every line outside the
+ * Pending inbox (filtered out, ticked, parked for a browser read). A URL that
+ * is also still pending is not one of them.
+ */
+export function settledUrls(pipelineMd) {
+  const text = String(pipelineMd ?? '')
+  const pending = new Set(parsePendingEntries(text).map((e) => normalizeUrl(e.url)))
+  const out = new Set()
+  for (const m of text.matchAll(/https?:\/\/[^\s|<>)\]]+/g)) {
+    const url = normalizeUrl(m[0])
+    if (!pending.has(url)) out.add(url)
+  }
+  return out
+}
+
 /* ───── Core digest builder ─────────────────────────────────────────────────
  *
  * Returns a structured digest object:
@@ -276,9 +293,14 @@ const finiteOrNull = (n) => (Number.isFinite(n) ? n : null)
  *   since / days        — passed to resolveCutoff.
  *   includeNoise        — keep scanner-skipped rows (default false).
  *   asOf                — "today" for freshness math (default = latestRun).
+ *   pipelineMd          — data/pipeline.md: an unscored posting it already
+ *                         filtered out, ticked or parked counts as noise.
+ *   decide              — listing-decisions.mjs lookup: a scored posting already
+ *                         applied to, rejected or discarded counts as noise.
  */
 export function buildDigest(scanRows, scoreRows, opts = {}) {
-  const { includeNoise = false } = opts
+  const { includeNoise = false, decide = null } = opts
+  const settled = settledUrls(opts.pipelineMd)
   const { cutoff, latestRun, basis } = resolveCutoff(scanRows, opts)
   const asOf = (opts.asOf && isValidDate(opts.asOf)) ? opts.asOf : latestRun
   const scoresByUrl = indexScoresByUrl(scoreRows)
@@ -289,7 +311,9 @@ export function buildDigest(scanRows, scoreRows, opts = {}) {
     if (cutoff && r.first_seen < cutoff) continue // not new
 
     const scoreRow = scoresByUrl.get(normalizeUrl(r.url)) || null
-    const bucket = bucketOf(r, scoreRow)
+    let bucket = bucketOf(r, scoreRow)
+    if (bucket === 'needs-eval' && settled.has(normalizeUrl(r.url))) bucket = 'noise'
+    if (scoreRow && decide && ['sent', 'closed'].includes(decide(scoreRow).state)) bucket = 'noise'
     if (bucket === 'noise' && !includeNoise) continue
 
     const verdict = scoreRow ? (verdictOf(scoreRow) || null) : null

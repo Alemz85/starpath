@@ -63,11 +63,13 @@ import {
   parseScoutingDeadlines,
   classifyDeadlines,
 } from './lib/deadlines-core.mjs'
+import { listingDecisions } from './lib/listing-decisions.mjs'
+import { indexEvaluations } from './lib/evaluated-before.mjs'
+import { todayLocal } from './lib/status-ledger.mjs'
 import { parseAppRow } from './lib/tracker-core.mjs'
 import {
   parsePendingEntries,
   buildScanIndex,
-  buildDedupKeySet,
   triagePending,
 } from './lib/triage-core.mjs'
 import { triageOptsFromConfig } from './lib/triage-config.mjs'
@@ -94,8 +96,8 @@ const OUTREACH_FILE = join(DATA, 'data/outreach.md')
 const NETWORK_FILE = join(DATA, 'data/network.md')
 const APPS_FILE = join(DATA, 'data/applications.md')
 const SCOUTING_FILE = join(DATA, 'data/scouting.md')
+const DISCARDED_FILE = join(DATA, 'data/discarded.tsv')
 const PIPELINE_FILE = join(DATA, 'data/pipeline.md')
-const DEDUP_FILE = join(DATA, 'data/dedup-index.tsv')
 const PROFILE_FILE = join(DATA, 'user/profile.yml')
 const PORTALS_FILE = join(DATA, 'user/portals.yml')
 const FOLLOWUP_SCRIPT = join(ROOT, 'scripts/followup-cadence.mjs')
@@ -116,10 +118,7 @@ const explicitOut = getVal('--out')
 const since = getVal('--since')
 const asOfArg = getVal('--as-of')
 
-function todayStr() {
-  return new Date().toISOString().slice(0, 10)
-}
-const asOf = asOfArg && /^\d{4}-\d{2}-\d{2}$/.test(asOfArg) ? asOfArg : todayStr()
+const asOf = asOfArg && /^\d{4}-\d{2}-\d{2}$/.test(asOfArg) ? asOfArg : todayLocal()
 
 function read(path) {
   return existsSync(path) ? readFileSync(path, 'utf8') : ''
@@ -134,7 +133,11 @@ function getDigest() {
   const scoreRows = parseScoreHistory(read(SCORE_FILE))
   // Weekly → 7-day window; daily → "since the previous scan" default. An
   // explicit --since always wins.
-  const opts = { asOf }
+  const opts = {
+    asOf,
+    pipelineMd: read(PIPELINE_FILE),
+    decide: listingDecisions({ applications: read(APPS_FILE), discarded: read(DISCARDED_FILE), history: read(SCORE_FILE) }),
+  }
   if (since) opts.since = since
   else if (weekly) opts.days = 7
   return buildDigest(scanRows, scoreRows, opts)
@@ -198,7 +201,10 @@ function getOutreachResult() {
 function getWarmOutreach() {
   const contacts = parseNetwork(read(NETWORK_FILE))
   if (contacts.length === 0) return null
-  const pipeline = parsePipeline(read(APPS_FILE), read(SCOUTING_FILE))
+  const pipeline = parsePipeline(read(APPS_FILE), read(SCOUTING_FILE), {
+    discarded: read(DISCARDED_FILE),
+    history: read(SCORE_FILE),
+  })
   if (pipeline.length === 0) return null
   const collapsedContacts = collapse(parseLog(read(OUTREACH_FILE)))
   const opportunities = warmOutreachOpportunities({ contacts, pipeline, collapsedContacts, today: asOf })
@@ -217,13 +223,23 @@ function getPositioningIntel() {
 }
 
 // 5. Deadline urgency — deadlines-core.classifyDeadlines over applications.md +
-//    scouting.md. Read-only import-only: deadlines-core is never modified.
+//    scouting.md: what is not sent, closed or discarded yet, as deadlines.mjs
+//    lists it. `readData` takes a canonical path ('data/…').
+function openDeadlineEntries(readData) {
+  const applications = readData('data/applications.md')
+  const decide = listingDecisions({
+    applications,
+    discarded: readData('data/discarded.tsv'),
+    history: readData('data/score-history.tsv'),
+  })
+  return [
+    ...parseApplicationsDeadlines(applications),
+    ...parseScoutingDeadlines(readData('data/scouting.md'), { decide }),
+  ]
+}
+
 function getClassifiedDeadlines() {
-  const appsMd = read(APPS_FILE)
-  const scoutingMd = read(SCOUTING_FILE)
-  const appEntries = parseApplicationsDeadlines(appsMd)
-  const scoutEntries = parseScoutingDeadlines(scoutingMd)
-  const allEntries = [...appEntries, ...scoutEntries]
+  const allEntries = openDeadlineEntries((rel) => read(join(DATA, rel)))
   if (allEntries.length === 0) return null
   return classifyDeadlines(allEntries, asOf)
 }
@@ -284,7 +300,7 @@ function getTriage() {
   return triagePending(entries, {
     today: asOf,
     scanIndex: buildScanIndex(read(SCAN_FILE)),
-    dedupKeys: buildDedupKeySet(read(DEDUP_FILE)),
+    evaluations: indexEvaluations(parseScoreHistory(read(SCORE_FILE))),
     ...companyOpts,
   })
 }
@@ -356,9 +372,7 @@ function getCrossProfileSummaries() {
     // the urgent bucket count).
     let urgentDeadlines = 0
     try {
-      const appEntries = parseApplicationsDeadlines(readProfileFile(slug, 'data/applications.md'))
-      const scoutEntries = parseScoutingDeadlines(readProfileFile(slug, 'data/scouting.md'))
-      const classified = classifyDeadlines([...appEntries, ...scoutEntries], asOf)
+      const classified = classifyDeadlines(openDeadlineEntries((rel) => readProfileFile(slug, rel)), asOf)
       urgentDeadlines = classified.counts.urgent
     } catch {
       urgentDeadlines = 0

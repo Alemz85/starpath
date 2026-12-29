@@ -2,8 +2,10 @@
 // deadlines mode (`/career-ops deadlines` → scripts/deadlines.mjs).
 //
 // Reads closing dates from TWO sources:
-//   • data/applications.md  (all rows with a Deadline cell)
-//   • data/scouting.md      (T1/T2 rows with a Deadline cell; Blocked rows skipped)
+//   • data/applications.md  (rows not sent yet with a Deadline cell)
+//   • data/scouting.md      (T1/T2 rows with a Deadline cell; Blocked rows and
+//                            listings already applied to, rejected or discarded
+//                            skipped, see listing-decisions.mjs)
 //
 // Parses every deadline value, buckets each entry by true urgency, and renders
 // a clear "act today / this week / watch" breakdown — the three questions the
@@ -19,6 +21,7 @@
 
 import { parseAppRow } from './tracker-core.mjs';
 import { parseScoutingRow } from './scouting-core.mjs';
+import { decisionForStatus, listingDecisions } from './listing-decisions.mjs';
 
 /* ───── Bucket definitions ──────────────────────────────────────────────────
  *
@@ -145,8 +148,9 @@ export function assignBucket(daysLeft) {
  * Each entry:
  *   { source: 'applications', num, company, role, status, deadline, parsed }
  *
- * Rows with status Discarded / SKIP / Rejected are excluded — they are terminal
- * and tracking their deadline adds noise.
+ * Only applications not sent yet count: the closing date of one already sent
+ * (Applied, Responded, Interview, Offer) or over (Rejected, Discarded, SKIP)
+ * asks nothing of the user.
  */
 export function parseApplicationsDeadlines(content) {
   const lines = String(content || '').split('\n');
@@ -155,11 +159,7 @@ export function parseApplicationsDeadlines(content) {
     const row = parseAppRow(line);
     if (!row) continue;
 
-    // Skip terminal statuses
-    const statusClean = row.status.replace(/\*\*/g, '').trim().toLowerCase();
-    if (['discarded', 'rejected', 'skip', 'descartado', 'descartada', 'rechazado', 'rechazada', 'no aplicar', 'no_aplicar'].includes(statusClean)) {
-      continue;
-    }
+    if (decisionForStatus(row.status) !== 'open') continue; // sent or over
 
     const deadline = row.deadline;
     if (!deadline || deadline === 'n/d') continue; // no deadline → count only
@@ -183,6 +183,14 @@ function isBlockedScoutingRow(row) {
   return row.eligibilityStatus === 'red' || row.matchNum === null || row.easeNum === null;
 }
 
+/** True when an application (or a discard) already speaks for this scouting row. */
+function isDecided(row, decide) {
+  if (!decide) return false;
+  const { state, app } = decide(row);
+  if (state === 'sent' || state === 'closed') return true;
+  return state === 'open' && parseDeadline(app.deadline).kind !== 'unknown';
+}
+
 /** "M8.3 · E5.6" display label for a scouting row. */
 function scoreLabelOf(row) {
   return `M${row.matchNum} · E${row.easeNum}`;
@@ -198,8 +206,12 @@ function scoreLabelOf(row) {
  *   { source: 'scouting', num, company, role, tier, match, ease, scoreLabel, deadline, parsed }
  *
  * Rows with Deadline = n/d are excluded (no deadline data to track).
+ *
+ * `decide` (listing-decisions.mjs `listingDecisions(...)`) drops listings
+ * already sent or closed, and listings whose unsent application carries its own
+ * deadline, so nothing shows twice.
  */
-export function parseScoutingDeadlines(content) {
+export function parseScoutingDeadlines(content, { decide = null } = {}) {
   const lines = String(content || '').split('\n');
   const entries = [];
   for (const line of lines) {
@@ -212,6 +224,7 @@ export function parseScoutingDeadlines(content) {
 
     const deadline = row.deadline;
     if (!deadline || deadline === 'n/d') continue;
+    if (isDecided(row, decide)) continue;
 
     const parsed = parseDeadline(deadline);
     entries.push({
@@ -299,18 +312,15 @@ export function classifyDeadlines(entries, todayIso) {
  */
 
 /**
- * Count rows with Deadline = n/d in applications.md content that are NOT
- * terminal (same filter as parseApplicationsDeadlines).
+ * Count rows with Deadline = n/d in applications.md content that are not sent
+ * yet (same filter as parseApplicationsDeadlines).
  */
 export function countMissingApplicationsDeadlines(content) {
   let count = 0;
   for (const line of String(content || '').split('\n')) {
     const row = parseAppRow(line);
     if (!row) continue;
-    const statusClean = row.status.replace(/\*\*/g, '').trim().toLowerCase();
-    if (['discarded', 'rejected', 'skip', 'descartado', 'descartada', 'rechazado', 'rechazada', 'no aplicar', 'no_aplicar'].includes(statusClean)) {
-      continue;
-    }
+    if (decisionForStatus(row.status) !== 'open') continue;
     const deadline = row.deadline;
     if (!deadline || deadline === 'n/d') count++;
   }
@@ -320,7 +330,7 @@ export function countMissingApplicationsDeadlines(content) {
 /**
  * Count T1/T2 scouting rows with Deadline = n/d.
  */
-export function countMissingScoutingDeadlines(content) {
+export function countMissingScoutingDeadlines(content, { decide = null } = {}) {
   let count = 0;
   for (const line of String(content || '').split('\n')) {
     const row = parseScoutingRow(line);
@@ -328,6 +338,8 @@ export function countMissingScoutingDeadlines(content) {
     const tier = String(row.tier || '').trim().toUpperCase();
     if (tier !== 'T1' && tier !== 'T2') continue;
     if (isBlockedScoutingRow(row)) continue;
+    // An application, sent or not, is counted (or not) on its own side.
+    if (decide && decide(row).state) continue;
     const deadline = row.deadline;
     if (!deadline || deadline === 'n/d') count++;
   }
@@ -472,7 +484,7 @@ export function renderDeadlines(classified, ndApps, ndScouting) {
   if (ndTotal > 0) {
     const parts = [];
     if (ndScouting > 0) parts.push(`${ndScouting} T1/T2 scouting entr${ndScouting === 1 ? 'y' : 'ies'}`);
-    if (ndApps > 0) parts.push(`${ndApps} active application${ndApps === 1 ? '' : 's'}`);
+    if (ndApps > 0) parts.push(`${ndApps} unsent application${ndApps === 1 ? '' : 's'}`);
     lines.push('### NO DEADLINE DATA');
     lines.push(`${parts.join(' and ')} have Deadline = \`n/d\`.`);
     lines.push('Run `/career-ops scouting` or check the JD to fill in missing deadlines.');
@@ -493,16 +505,16 @@ export function renderDeadlines(classified, ndApps, ndScouting) {
  * @param {string}  appsMd      content of data/applications.md
  * @param {string}  scoutingMd  content of data/scouting.md
  * @param {string}  todayIso    YYYY-MM-DD
+ * @param {object}  decided     { discarded, history } raw TSV contents (listing-decisions.mjs)
  * @returns {string} markdown string ready to print
  */
-export function buildDeadlinesMarkdown(appsMd, scoutingMd, todayIso) {
-  const appEntries = parseApplicationsDeadlines(appsMd);
-  const scoutEntries = parseScoutingDeadlines(scoutingMd);
-  const allEntries = [...appEntries, ...scoutEntries];
+export function buildDeadlinesMarkdown(appsMd, scoutingMd, todayIso, decided = {}) {
+  const decide = listingDecisions({ applications: appsMd, ...decided });
+  const allEntries = [...parseApplicationsDeadlines(appsMd), ...parseScoutingDeadlines(scoutingMd, { decide })];
 
   const classified = classifyDeadlines(allEntries, todayIso);
   const ndApps = countMissingApplicationsDeadlines(appsMd);
-  const ndScouting = countMissingScoutingDeadlines(scoutingMd);
+  const ndScouting = countMissingScoutingDeadlines(scoutingMd, { decide });
 
   return renderDeadlines(classified, ndApps, ndScouting);
 }

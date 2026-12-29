@@ -440,17 +440,31 @@ test('parseSalary captures a decimal-percent bonus (15.5%)', () => {
   assert.equal(r.annualEur, Math.round(50000 * DEFAULT_GBP_TO_EUR))
 })
 
-test('parseSalary with "€35K-50K" (K before dash) is NOT detected as a range — only point estimate', () => {
-  // The range detector regex /\d\s*[-–]\s*\d/ requires a digit immediately before
-  // the dash. "35K-50K" has a "K" between the digit and the dash, so rangeLike=false
-  // and parseSalary reads only the first numeric token (35) × 1000 → €35K point est.
-  // This is a documented parser limitation, not a bug — the K-before-dash form is
-  // not in the observed landscape and was never a stated supported input.
-  const r = parseSalary('€35K-50K')
-  assert.ok(r !== null)
-  assert.equal(r.period, 'year')
-  assert.equal(r.isRange, false)
-  assert.equal(r.annualEur, 35000) // first numeric token only
+test('parseSalary reads "€35K-50K" and "€35K-50" as the same range', () => {
+  for (const cell of ['€35K-50K', '€35K-50']) {
+    const r = parseSalary(cell)
+    assert.deepEqual([r.period, r.annualEurLow, r.annualEurHigh], ['year', 35000, 50000], cell)
+  }
+})
+
+test('parseSalary reads the figure at the currency, not other numbers or letters in the sentence', () => {
+  const at = (cell) => { const r = parseSalary(cell, { gbpToEur: 1 }); return r && [r.annualEurLow, r.annualEurHigh, r.period, r.estimated] }
+  assert.deepEqual(at('n/d (estimate GBP 51,000/yr, salary site, ZPM grade, 2-3 yrs)'), [51000, 51000, 'year', true])
+  assert.deepEqual(at('EUR 61,000/yr (band 58-64K) + EUR 90/month bike'), [61000, 61000, 'year', false])
+  assert.deepEqual(at('EUR 55K + EUR 90/month bike'), [55000, 55000, 'year', false])
+  assert.deepEqual(at('€1,100-1,300/month gross + €200/month rent'), [13200, 15600, 'month', false])
+  assert.deepEqual(at('EUR 1,900 gross/month'), [22800, 22800, 'month', false])
+  assert.deepEqual(at('Monthly stipend: €750'), [9000, 9000, 'month', false])
+  assert.deepEqual(at('€58,000 + 13th month'), [58000, 58000, 'year', false])
+  assert.deepEqual(at('30.000 € brut'), [30000, 30000, 'year', false])
+  assert.equal(at('n/d (Gdansk office: PLN 9,000/month)'), null)
+})
+
+test('an estimate is not a disclosed anchor', () => {
+  const [a, b] = enrichRows([{ salary_raw: '~EUR 52K, salary site' }, { salary_raw: 'EUR 52K' }])
+  assert.deepEqual([a.disclosed, a.estimatedPay], [null, true])
+  assert.equal(b.disclosed.annualEur, 52000)
+  assert.equal(b.estimatedPay, false)
 })
 
 test('parseSalary reads a bare annual EUR figure "€42K"', () => {

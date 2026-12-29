@@ -36,12 +36,16 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parseNetwork, parsePipeline, pathsForCompany } from './lib/network-core.mjs';
-import { slugify, freshness, validateArtifact, parseFrontmatter } from './lib/company-research-core.mjs';
+import { resolveSlug, freshness, validateArtifact, parseFrontmatter } from './lib/company-research-core.mjs';
+import { pickArtifactFile } from './lib/apply-kit-core.mjs';
 import { parseStoryBank } from './lib/story-bank.mjs';
 import { parseLog, collapse } from './outreach-cadence.mjs';
+import { dataRootFor } from './lib/data-root.mjs';
+import { todayLocal } from './lib/status-ledger.mjs';
 import { companyThreads, assemblePlan, renderPlan } from './lib/outreach-plan-core.mjs';
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+// Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
+const ROOT = dataRootFor(dirname(dirname(fileURLToPath(import.meta.url))));
 const NETWORK_FILE = join(ROOT, 'data/network.md');
 const APPLICATIONS_FILE = join(ROOT, 'data/applications.md');
 const SCOUTING_FILE = join(ROOT, 'data/scouting.md');
@@ -79,78 +83,49 @@ if (!company) {
   process.exit(2);
 }
 
-function todayStr() {
-  return new Date().toISOString().slice(0, 10);
-}
 function read(path) {
   return existsSync(path) ? readFileSync(path, 'utf8') : '';
 }
 
 /* ───── fact resolvers (the only code that touches disk) ───────────────────── */
 
-// Filename-token normalization for "{Company} - {Role}.md" artifacts — same
-// scheme apply-kit.mjs uses so both CLIs resolve the same files.
-function normToken(s) {
-  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-}
-
-function matchArtifactFile(file, matchCo, matchRo) {
-  if (!file.endsWith('.md')) return false;
-  const stem = file.replace(/\.md$/, '');
-  const dash = stem.indexOf(' - ');
-  const fileCo = normToken(dash === -1 ? stem : stem.slice(0, dash));
-  const fileRo = normToken(dash === -1 ? '' : stem.slice(dash + 3));
-  const coMatch = fileCo === matchCo || (matchCo && fileCo.startsWith(matchCo));
-  const roMatch = !matchRo || fileRo === matchRo || (fileRo && fileRo.includes(matchRo));
-  return coMatch && roMatch;
-}
-
-// Scouting report: scan tier-1..4 for "{Company} - {Role}.md" (role optional).
+// Scouting report: tier-1..4 "{Company} - {Role}.md" (role optional), matched
+// as apply-kit.mjs matches it.
 function resolveReport(co, ro) {
-  const matchCo = normToken(co);
-  const matchRo = normToken(ro);
-  for (let t = 0; t < TIER_DIRS.length; t++) {
-    const dir = join(REPORTS_DIR, TIER_DIRS[t]);
-    if (!existsSync(dir)) continue;
-    for (const file of readdirSync(dir)) {
-      if (matchArtifactFile(file, matchCo, matchRo)) {
-        return { exists: true, path: `reports/${TIER_DIRS[t]}/${file}`, tier: t + 1 };
-      }
-    }
-  }
-  return { exists: false };
+  const files = TIER_DIRS.flatMap((t) => {
+    const dir = join(REPORTS_DIR, t);
+    return existsSync(dir) ? readdirSync(dir).map((f) => `reports/${t}/${f}`) : [];
+  });
+  const path = pickArtifactFile(files, co, ro);
+  return path ? { exists: true, path, tier: Number(/tier-(\d)/.exec(path)[1]) } : { exists: false };
 }
 
 // Per-listing prep file: interview-prep/{Company} - {Role}.md.
 function resolvePrep(co, ro) {
   if (!existsSync(PREP_DIR)) return { exists: false };
-  const matchCo = normToken(co);
-  const matchRo = normToken(ro);
-  for (const file of readdirSync(PREP_DIR)) {
-    if (file === 'story-bank.md') continue;
-    if (matchArtifactFile(file, matchCo, matchRo)) {
-      return { exists: true, path: `interview-prep/${file}` };
-    }
-  }
-  return { exists: false };
+  const file = pickArtifactFile(readdirSync(PREP_DIR), co, ro);
+  return file ? { exists: true, path: `interview-prep/${file}` } : { exists: false };
 }
 
 // Cached deep research: data/companies/{slug}.md + freshness verdict.
 function resolveResearch(co) {
-  const slug = slugify(co);
+  const slug = resolveSlug(co, existsSync(COMPANIES_DIR) ? readdirSync(COMPANIES_DIR).map((f) => f.replace(/\.md$/, '')) : []);
   const abs = join(COMPANIES_DIR, `${slug}.md`);
   if (!existsSync(abs)) return { exists: false };
   const content = readFileSync(abs, 'utf8');
   const v = validateArtifact(content, { expectedSlug: slug });
-  const f = freshness(parseFrontmatter(content), todayStr());
+  const f = freshness(parseFrontmatter(content), todayLocal());
   return { exists: true, path: `data/companies/${slug}.md`, state: f.state, ageDays: f.ageDays, valid: v.ok };
 }
 
 /* ───── assemble ───────────────────────────────────────────────────────────── */
 
-const today = todayStr();
+const today = todayLocal();
 const contacts = parseNetwork(read(NETWORK_FILE));
-const pipeline = parsePipeline(read(APPLICATIONS_FILE), read(SCOUTING_FILE));
+const pipeline = parsePipeline(read(APPLICATIONS_FILE), read(SCOUTING_FILE), {
+  discarded: read(join(ROOT, 'data/discarded.tsv')),
+  history: read(join(ROOT, 'data/score-history.tsv')),
+});
 const { contacts: paths, roles } = pathsForCompany(company, contacts, pipeline, today);
 const threads = companyThreads(collapse(parseLog(read(OUTREACH_FILE))), company, today);
 const stories = parseStoryBank(read(STORY_BANK));

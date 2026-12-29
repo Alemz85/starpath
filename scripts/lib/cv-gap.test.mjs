@@ -21,6 +21,8 @@ import {
   gapRecommendations,
   analyzeCvGap,
   CV_LEVER_DIMS,
+  demandDocuments,
+  gapSections,
 } from './cv-gap.mjs';
 import { parseScoreHistory } from './targeting-core.mjs';
 import { historyTsv } from './testing/score-history-fixture.mjs';
@@ -589,4 +591,48 @@ test('analyzeCvGap passes opts.keyword through to keywordGaps', () => {
   const res = analyzeCvGap({ cvText: cv, demandDocs: docs, opts: { keyword: { minRoles: 999 } } });
   assert.ok(!res.error);
   assert.equal(res.keyword.gaps.length, 0, 'minRoles=999 should suppress all gaps');
+});
+
+/* ───── Demand comes from the postings, not from our own reports ──────────── */
+
+const REPORT = `# Scouting: Contoso — Ops Analyst
+
+**URL:** https://jobs.example.com/2
+
+## Dimensional scoring
+
+| Dimension | Ease | Verdict |
+
+## Fit / gaps
+
+### Hard gaps
+
+- **Strongest match:** SQL reporting.
+- **Biggest gap:** No Tableau experience.
+
+## Recommendation
+
+Ease is green, Match is green.
+`;
+
+test('gapSections keeps only the gaps part of a report', () => {
+  assert.equal(gapSections(REPORT), '-  No Tableau experience.');
+  assert.equal(gapSections('## Recommendation\n\nApply.'), '');
+});
+
+test('demandDocuments: saved postings first, the Gaps section where no posting was saved', () => {
+  const jd = '# Contoso — Data Analyst\n\n- **Company:** Contoso\n- **URL:** https://jobs.example.com/1\n- **Fetched:** 2031-03-01\n\n---\nContoso needs Looker dashboards. You\u2019ll build them.';
+  const docs = demandDocuments({
+    jds: [{ name: '001-contoso-data-analyst.md', text: jd }, { name: 'contoso-data-analyst.md', text: jd }],
+    reports: [
+      { path: 'reports/tier-1/Contoso - Ops Analyst.md', text: REPORT },
+      { path: 'reports/tier-1/Contoso - Data Analyst.md', text: REPORT.replace('/2', '/1') },
+    ],
+  });
+  assert.deepEqual(docs.map((d) => [d.from, d.company]), [['jd', 'Contoso'], ['report', 'Contoso']]);
+  assert.match(docs[0].text, /^Contoso needs Looker/);
+  const terms = aggregateDemand(docs).map((d) => d.term.toLowerCase()).join(' ');
+  assert.match(terms, /looker/);
+  assert.match(terms, /tableau/);
+  assert.doesNotMatch(terms, /contoso|ease|green|verdict|biggest|\bll\b/);
 });

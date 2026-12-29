@@ -42,15 +42,16 @@ Parse the JSON output. It contains:
 | Key | Contents |
 |-----|----------|
 | `metadata` | Total entries, date range, analysis date, counts by outcome |
-| `funnel` | Count per status stage (evaluated, applied, interview, offer, etc.) |
+| `funnel` | Count per status (evaluated, applied, interview, offer, etc.) |
+| `conversionFunnel` / `funnelDiagnosis` | Applications actually sent, how far they got, and stage rates. A rate is `null` until its base has 8 applications (`OUTCOME_GATES`, docs § 3.7); then `funnelDiagnosis.reason` says how many more are needed. Give the counts, not a rate or a leak |
 | `scoreComparison` | Avg/min/max score per outcome group (positive, negative, self_filtered, pending) |
-| `archetypeBreakdown` | Per-archetype: total, positive, negative, self_filtered, conversion rate |
+| `archetypeBreakdown` | Per-archetype: total, positive, negative, self_filtered, `resolved`, conversion rate (`null` below 8 resolved) |
 | `blockerAnalysis` | Most frequent hard blockers: geo-restriction, stack-mismatch, seniority, onsite |
 | `remotePolicy` | Per-policy bucket: total, positive, negative, conversion rate |
 | `companySizeBreakdown` | Per-size bucket: startup, scaleup, enterprise |
-| `scoreThreshold` | Recommended minimum score + reasoning |
+| `verdictFloor` | Lowest verdict among applications that progressed + reasoning |
 | `techStackGaps` | Most frequent tech gaps in negative outcomes |
-| `recommendations` | Top 5 actionable items with reasoning and impact level |
+| `recommendations` | Actionable items with reasoning and impact level. Advice drawn from outcomes appears only past its gate; an empty list means there is nothing to conclude yet, so don't write your own |
 | `rejections` | **Read from the status log, not from status text** (`scripts/lib/outcome-stats.mjs`): `rejections`, `afterProgress` (rejected after a reply or interview), `byStage` (where they happened: the explicit stage, else the status rejected from), `timing` (fast ≤ 2 days after sending / normal / late > 30 days, with its gated `medianDays` and `fastShare`), and per-slice rejection counts (`slices.easeBand / archetype / city / companySize`) each with its `sample` |
 
 If the script returns `error` (fewer than 5 applications beyond Evaluated), display the error message, then still show the `rejections` block: it is always present and states its own gates.
@@ -93,8 +94,8 @@ Show each status with count and percentage of total. Use a simple table:
 
 ## Archetype Performance
 
-Table with each archetype, total applications, positive outcomes, conversion rate.
-Highlight the best-performing archetype and the worst.
+Table with each archetype, total applications, positive outcomes, conversion rate ("withheld, n of 8" when `null`).
+Name a best or worst archetype only when its rate is not withheld.
 
 ## Top Blockers
 
@@ -109,9 +110,9 @@ Table showing conversion rate by remote policy bucket (global, regional, geo-res
 
 List of most common missing skills in negative/self-filtered outcomes with frequency.
 
-## Recommended Score Threshold
+## Verdict Floor
 
-State the data-driven minimum score and reasoning.
+State `verdictFloor.reasoning`; with none, say no application has progressed yet.
 
 ## Recommendations
 
@@ -183,11 +184,11 @@ Recommendations from `--scouting` map to the same Step 4 actions below (portal k
 
 ## Outcome Classification
 
-For reference, outcomes are classified as:
+For reference, outcomes are classified from the status log, as `scripts/outcomes.mjs` does:
 
 | Status | Outcome |
 |--------|---------|
-| Interview, Offer, Responded, Applied | **Positive** (invested effort or got traction — *not* "it worked": for that, use `rejections` and `scripts/outcomes.mjs`, which read the dated history) |
-| Rejected, Discarded | **Negative** (company said no or offer closed) |
-| SKIP, NO APLICAR | **Self-filtered** (user decided not to apply) |
-| Evaluated | **Pending** (no action taken yet) |
+| Reached Responded, Interview or Offer | **Positive** |
+| Rejected, or no reply past the no-response limit | **Negative** |
+| SKIP, or Discarded | **Self-filtered** (never sent, or withdrawn by the user) |
+| Applied without an answer yet, or Evaluated | **Pending** |

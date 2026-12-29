@@ -54,6 +54,26 @@ export function slugify(name) {
     .replace(/^-+|-+$/g, '');
 }
 
+const LEGAL_SUFFIX = /-(?:b-?v|n-?v|gmbh|mbh|ag|se|kg|kgaa|s-?a|s-?a-?s|sarl|s-?r-?l|s-?p-?a|s-?l|s-?l-?u|ltd|limited|inc|llc|llp|plc|oyj?|ab|aps|a-?s|co|corp|corporation)$/;
+
+/** The slug without trailing legal forms: "contoso-b-v" → "contoso", "contoso-gmbh-co-kg" → "contoso". */
+function bareSlug(slug) {
+  let s = slug;
+  while (LEGAL_SUFFIX.test(s)) s = s.replace(LEGAL_SUFFIX, '');
+  return s;
+}
+
+/**
+ * The slug a company's artifact is filed under, given the slugs on disk: its
+ * own, else one that differs only by a legal form ("Contoso B.V." and
+ * contoso.md, or the other way round). Its own slug when neither exists.
+ */
+export function resolveSlug(name, existing = []) {
+  const own = slugify(name);
+  if (!own || existing.includes(own)) return own;
+  return existing.find((s) => bareSlug(s) === bareSlug(own)) ?? own;
+}
+
 /** Path (relative to repo root) where a company's artifact lives. */
 export function artifactPath(name) {
   return `data/companies/${slugify(name)}.md`;

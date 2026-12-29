@@ -36,10 +36,12 @@
 import { readFileSync, existsSync, readdirSync, statSync } from 'fs';
 import { join, dirname, extname } from 'path';
 import { fileURLToPath } from 'url';
-import { analyzeCvGap, htmlToText } from './lib/cv-gap.mjs';
+import { analyzeCvGap, demandDocuments, htmlToText } from './lib/cv-gap.mjs';
+import { dataRootFor } from './lib/data-root.mjs';
 import { parseScoreHistory } from './lib/targeting-core.mjs';
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+// Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
+const ROOT = dataRootFor(dirname(dirname(fileURLToPath(import.meta.url))));
 
 // ── args ───────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
@@ -61,7 +63,8 @@ const HELP = `cv-gap — compare user/cv.md against the recurring demand of your
   node scripts/cv-gap.mjs [--json] [--cv <path>] [--reports <dir>]
                           [--jd <file> ...] [--min-roles <n>]
 
-Reads user/cv.md, every report under reports/**, and data/score-history.tsv,
+Reads user/cv.md, the saved job descriptions in jds/ (the Gaps section of the
+report for a role without one), and data/score-history.tsv,
 then prints the keyword gaps, weak (unquantified) proof points, and the
 scoring dimensions that systematically drag. Use --json for the full object.`;
 
@@ -72,32 +75,18 @@ function loadCvText(cvPath) {
   return ext === '.html' || ext === '.htm' ? htmlToText(raw) : raw;
 }
 
-/**
- * Collect one demand document per evaluated role: the body text of every
- * report under reports/**. Reports carry that role's vocabulary (archetype,
- * role summary, gaps, JD-derived language), which is the closest landscape-wide
- * demand signal available without re-fetching JDs. Markdown is kept as-is —
- * the keyword extractor tolerates it.
- */
-function harvestReports(reportsDir) {
-  if (!existsSync(reportsDir)) return [];
-  const docs = [];
-  const walk = (dir) => {
-    for (const name of readdirSync(dir)) {
-      const full = join(dir, name);
-      let st;
-      try { st = statSync(full); } catch { continue; }
-      if (st.isDirectory()) walk(full);
-      else if (name.toLowerCase().endsWith('.md')) {
-        try {
-          const text = readFileSync(full, 'utf-8').trim();
-          if (text) docs.push(text);
-        } catch { /* skip unreadable */ }
-      }
-    }
-  };
-  walk(reportsDir);
-  return docs;
+/** Every .md under `dir` as { path, name, text }, unreadable files skipped. */
+function readMarkdown(dir) {
+  if (!existsSync(dir)) return [];
+  const files = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    try {
+      if (statSync(full).isDirectory()) files.push(...readMarkdown(full));
+      else if (name.toLowerCase().endsWith('.md')) files.push({ path: full, name, text: readFileSync(full, 'utf-8') });
+    } catch { /* skip unreadable */ }
+  }
+  return files;
 }
 
 function loadJdDocs(paths) {
@@ -177,7 +166,13 @@ if (!existsSync(cvPath)) {
 const cvText = loadCvText(cvPath);
 
 const reportsDir = args.reports || join(ROOT, 'reports');
-const demandDocs = [...harvestReports(reportsDir), ...loadJdDocs(args.jd)];
+// Evaluation reports only (reports/tier-N/): briefs, kits and earlier analyses
+// are not roles.
+const reports = readMarkdown(reportsDir).filter((f) => args.reports || /[\\/]tier-\d[\\/]/.test(f.path));
+const demandDocs = [
+  ...demandDocuments({ jds: readMarkdown(join(ROOT, 'jds')), reports }),
+  ...loadJdDocs(args.jd),
+];
 
 const scorePath = join(ROOT, 'data/score-history.tsv');
 const scoreRows = existsSync(scorePath)

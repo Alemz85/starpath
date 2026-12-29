@@ -15,6 +15,7 @@ import {
   SECTIONS,
   REQUIRED_KEYS,
   slugify,
+  resolveSlug,
   artifactPath,
   parseFrontmatter,
   daysBetween,
@@ -195,4 +196,13 @@ test('REQUIRED_KEYS and SECTIONS are stable contract surfaces', () => {
   assert.equal(SECTIONS.length, 8);
   assert.ok(SECTIONS.includes('Interview Style'));
   assert.ok(SECTIONS.includes('Compensation Hints'));
+});
+
+test('resolveSlug: a legal form on either side finds the cached artifact', () => {
+  assert.equal(resolveSlug('Nimbus Robotics B.V.', ['contoso', 'nimbus-robotics']), 'nimbus-robotics');
+  assert.equal(resolveSlug('Contoso', ['contoso-gmbh']), 'contoso-gmbh');
+  assert.equal(resolveSlug('Contoso GmbH & Co. KG', ['contoso']), 'contoso');
+  assert.equal(resolveSlug('Contoso Ltd', ['contoso', 'contoso-ltd']), 'contoso-ltd'); // its own first
+  assert.equal(resolveSlug('Contoso Energy', ['contoso']), 'contoso-energy'); // another company
+  assert.equal(resolveSlug('Fabrikam B.V.', []), 'fabrikam-b-v');
 });

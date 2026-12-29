@@ -3,7 +3,8 @@
  * followup-cadence.mjs — Follow-up Cadence Tracker for career-ops
  *
  * Parses applications.md + follow-ups.md, calculates follow-up cadence for
- * active applications, extracts contacts, and flags overdue entries.
+ * active applications (from the day each was sent: application-meta.yml, else
+ * status-log.tsv), extracts contacts, and flags overdue entries.
  *
  * All cadence math, parsing, ranking and rendering lives in the pure, unit-tested
  * scripts/lib/followup-cadence-core.mjs — this file is only I/O + invocation, so
@@ -24,6 +25,8 @@ import { readFileSync, existsSync } from 'fs';
 import { dataRootFor } from './lib/data-root.mjs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { readMeta } from './lib/app-meta.mjs';
+import { ledgerPathFor, readLedger, todayLocal } from './lib/status-ledger.mjs';
 import { analyze, renderSummary, buildCadence } from './lib/followup-cadence-core.mjs';
 
 const CAREER_OPS = dataRootFor(dirname(dirname(fileURLToPath(import.meta.url))));  // data root (STARPATH_DATA / private / this checkout)
@@ -42,7 +45,7 @@ const todayIdx = args.indexOf('--today');
 const todayArg = todayIdx !== -1 ? args[todayIdx + 1] : null;
 const todayIso = todayArg && /^\d{4}-\d{2}-\d{2}$/.test(todayArg)
   ? todayArg
-  : new Date().toISOString().slice(0, 10);
+  : todayLocal();
 
 // --- Read source files (the only I/O) ---
 function read(path) {
@@ -55,6 +58,8 @@ const followupsContent = read(FOLLOWUPS_FILE);
 const result = analyze({
   appsContent,
   followupsContent,
+  ledger: existsSync(APPS_FILE) ? readLedger(ledgerPathFor(APPS_FILE)).rows : [],
+  meta: existsSync(APPS_FILE) ? readMeta(APPS_FILE) : [],
   todayIso,
   cadence: buildCadence(appliedDaysArg),
   overdueOnly,

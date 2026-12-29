@@ -37,13 +37,17 @@ import { readFileSync, existsSync, readdirSync, mkdirSync, writeFileSync } from 
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { slugify, freshness, validateArtifact, parseFrontmatter } from './lib/company-research-core.mjs'
+import { slugify, resolveSlug, freshness, validateArtifact, parseFrontmatter } from './lib/company-research-core.mjs'
 import { parseStoryBank, validateBank } from './lib/story-bank.mjs'
 import { parseLog, collapse } from './outreach-cadence.mjs'
 import { classifyContact } from './outreach-core.mjs'
-import { assembleKit, renderKit, atsSidecarName, cvFactsFromFiles } from './lib/apply-kit-core.mjs'
+import { assembleKit, renderKit, atsSidecarName, cvFactsFromFiles, normToken, pickArtifactFile, pickCvFile } from './lib/apply-kit-core.mjs'
+import { parseAppRow, normalizeStatus } from './lib/tracker-core.mjs'
+import { todayLocal } from './lib/status-ledger.mjs'
+import { dataRootFor } from './lib/data-root.mjs'
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+// Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
+const ROOT = dataRootFor(dirname(dirname(fileURLToPath(import.meta.url))))
 const REPORTS_DIR = join(ROOT, 'reports')
 const OUTPUT_DIR = join(ROOT, 'output')
 const PREP_DIR = join(ROOT, 'interview-prep')
@@ -80,68 +84,37 @@ for (let i = 0; i < argv.length; i++) {
 const company = getVal('--company') || positionals[0] || null
 const role = getVal('--role') || positionals[1] || null
 
-function today() {
-  return new Date().toISOString().slice(0, 10)
-}
 function read(path) {
   return existsSync(path) ? readFileSync(path, 'utf8') : ''
 }
 
 /* ───── Fact resolvers (the only place that touches disk) ──────────────────────*/
 
-// Normalize a company/role token the way report/prep filenames are written, so a
-// case- or spacing-variant still matches. Filenames are "{Company} - {Role}.md".
-function normToken(s) {
-  return String(s || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-}
-
-// 1. Scouting report: scan tier-1..4 for a "{Company} - {Role}.md" whose company
-//    and role tokens match. We match on normalized company+role so minor casing
-//    or punctuation differences in the query still resolve.
+// 1. Scouting report: tier-1..4 "{Company} - {Role}.md", exact match first.
 function resolveReport(co, ro) {
-  const targetCo = normToken(co)
-  const targetRo = normToken(ro)
-  for (let t = 0; t < TIER_DIRS.length; t++) {
-    const dir = join(REPORTS_DIR, TIER_DIRS[t])
-    if (!existsSync(dir)) continue
-    for (const file of readdirSync(dir)) {
-      if (!file.endsWith('.md')) continue
-      const stem = file.replace(/\.md$/, '')
-      const dash = stem.indexOf(' - ')
-      const fileCo = normToken(dash === -1 ? stem : stem.slice(0, dash))
-      const fileRo = normToken(dash === -1 ? '' : stem.slice(dash + 3))
-      const coMatch = fileCo === targetCo || (targetCo && fileCo.startsWith(targetCo))
-      // If a role was given, require it to match too; otherwise company-only match.
-      const roMatch = !targetRo || fileRo === targetRo || (fileRo && fileRo.includes(targetRo)) || (targetRo.includes(fileRo) && fileRo.length > 0)
-      if (coMatch && roMatch) {
-        return { exists: true, path: `reports/${TIER_DIRS[t]}/${file}`, tier: t + 1 }
-      }
-    }
-  }
-  return { exists: false }
+  const files = TIER_DIRS.flatMap((t) => {
+    const dir = join(REPORTS_DIR, t)
+    return existsSync(dir) ? readdirSync(dir).map((f) => `reports/${t}/${f}`) : []
+  })
+  const path = pickArtifactFile(files, co, ro)
+  return path ? { exists: true, path, tier: Number(/tier-(\d)/.exec(path)[1]) } : { exists: false }
 }
 
-// 2. Tailored CV: output/cv-…-{date}.{pdf,html}. The company token is embedded in
-//    the filename (cv-{candidate}-{company}-{date}). Match on the company slug
-//    token; prefer the most recent (filenames sort lexicographically by date).
+// 2. Tailored CV: output/cv-{candidate}-{company}[-{role}]-{date}.{pdf,html},
+//    the newest one for this role. Without the role in the name, a company with
+//    several applications on file makes it a guess, and the check says so.
 //    Then read the ATS-coverage sidecar pdf mode wrote next to the CV
 //    (cv-….ats.json) so the readiness verdict reflects whether the CV is actually
 //    tailored to this role — not just that some PDF exists. No sidecar → the CV
 //    reads as ATS-unverified (stale), which honestly nudges a re-tailor. All the
-//    sidecar-parsing / fact-shaping logic lives in the pure apply-kit-core.
-function resolveCv(co) {
+//    matching and fact-shaping logic lives in the pure apply-kit-core.
+function resolveCv(co, ro) {
   if (!existsSync(OUTPUT_DIR)) return { exists: false }
-  const coSlug = slugify(co)
-  if (!coSlug) return { exists: false }
-  const matches = readdirSync(OUTPUT_DIR)
-    .filter((f) => /^cv-.*\.(pdf|html)$/i.test(f))
-    .filter((f) => slugify(f).includes(coSlug))
-    .sort() // date suffix → lexicographic = chronological; last = newest
-  if (matches.length === 0) return { exists: false }
-  const cvFile = matches[matches.length - 1]
+  const cv = pickCvFile(readdirSync(OUTPUT_DIR), co, ro)
+  if (!cv) return { exists: false }
+  const cvFile = cv.file
+  const otherRoles = ro && parseApplications(read(APPLICATIONS_FILE))
+    .some((a) => normToken(a.company) === normToken(co) && normToken(a.role) !== normToken(ro))
   const cvPath = `output/${cvFile}`
   // The sidecar shares the CV's stem with a .ats.json extension. A PDF and its
   // HTML twin produce the same sidecar name, so a coverage record written for
@@ -149,36 +122,25 @@ function resolveCv(co) {
   const sidecarRel = atsSidecarName(cvPath)
   const sidecarAbs = join(ROOT, sidecarRel)
   const sidecarText = existsSync(sidecarAbs) ? readFileSync(sidecarAbs, 'utf8') : null
-  return cvFactsFromFiles({ exists: true, path: cvPath, sidecarText })
+  return cvFactsFromFiles({ exists: true, path: cvPath, sidecarText, roleUncertain: Boolean(otherRoles && !cv.roleNamed) })
 }
 
 // 3. Drafted answers: interview-prep/{Company} - {Role}.md (mirrors report naming).
 function resolveAnswers(co, ro) {
   if (!existsSync(PREP_DIR)) return { exists: false }
-  const targetCo = normToken(co)
-  const targetRo = normToken(ro)
-  for (const file of readdirSync(PREP_DIR)) {
-    if (!file.endsWith('.md') || file === 'story-bank.md') continue
-    const stem = file.replace(/\.md$/, '')
-    const dash = stem.indexOf(' - ')
-    const fileCo = normToken(dash === -1 ? stem : stem.slice(0, dash))
-    const fileRo = normToken(dash === -1 ? '' : stem.slice(dash + 3))
-    const coMatch = fileCo === targetCo || (targetCo && fileCo.startsWith(targetCo))
-    const roMatch = !targetRo || fileRo === targetRo || (fileRo && fileRo.includes(targetRo))
-    if (coMatch && roMatch) return { exists: true, path: `interview-prep/${file}` }
-  }
-  return { exists: false }
+  const file = pickArtifactFile(readdirSync(PREP_DIR), co, ro)
+  return file ? { exists: true, path: `interview-prep/${file}` } : { exists: false }
 }
 
 // 4. Company research: data/companies/{slug}.md + freshness via company-research-core.
 function resolveResearch(co) {
-  const slug = slugify(co)
+  const slug = resolveSlug(co, existsSync(COMPANIES_DIR) ? readdirSync(COMPANIES_DIR).map((f) => f.replace(/\.md$/, '')) : [])
   const rel = `data/companies/${slug}.md`
   const abs = join(COMPANIES_DIR, `${slug}.md`)
   if (!existsSync(abs)) return { exists: false }
   const content = readFileSync(abs, 'utf8')
   const v = validateArtifact(content, { expectedSlug: slug })
-  const f = freshness(parseFrontmatter(content), today())
+  const f = freshness(parseFrontmatter(content), todayLocal())
   return { exists: true, path: rel, state: f.state, ageDays: f.ageDays, valid: v.ok }
 }
 
@@ -214,7 +176,7 @@ function resolveStoryBank() {
 function gatherFacts(co, ro) {
   return {
     report: resolveReport(co, ro),
-    cv: resolveCv(co),
+    cv: resolveCv(co, ro),
     answers: resolveAnswers(co, ro),
     research: resolveResearch(co),
     outreach: resolveOutreach(co),
@@ -224,22 +186,12 @@ function gatherFacts(co, ro) {
 
 /* ───── --all: every Applied/Evaluated listing from applications.md ────────────*/
 
-// Parse applications.md (| # | Date | Company | Role | Score | Status | … |) into
-// {company, role} pairs. We use this only to enumerate listings for --all; the
-// per-listing readiness comes from the artifact files, not this table.
+// The applications in applications.md as { company, role, status }. We use this
+// only to enumerate listings; the per-listing readiness comes from the artifact
+// files, not this table.
 function parseApplications(content) {
-  const out = []
-  for (const line of content.split('\n')) {
-    if (!line.trim().startsWith('|')) continue
-    const cells = line.split('|').map((s) => s.trim())
-    if (cells.length < 6) continue
-    const num = parseInt(cells[1], 10)
-    if (Number.isNaN(num)) continue // header/separator
-    const co = cells[3]
-    const ro = cells[4]
-    if (co) out.push({ company: co, role: ro || '' })
-  }
-  return out
+  return content.split('\n').map(parseAppRow).filter((r) => r && r.company)
+    .map((r) => ({ company: r.company, role: r.role || '', status: normalizeStatus(r.status).status }))
 }
 
 /* ───── Emit ───────────────────────────────────────────────────────────────────*/
@@ -260,20 +212,21 @@ function usage(msg) {
 }
 
 if (doAll) {
-  const apps = parseApplications(read(APPLICATIONS_FILE))
+  // Rejected, discarded and answered applications have nothing left to prepare.
+  const apps = parseApplications(read(APPLICATIONS_FILE)).filter((a) => ['Evaluated', 'Applied'].includes(a.status))
   const kits = apps.map((a) => buildOne(a.company, a.role))
   if (asJson) {
     process.stdout.write(JSON.stringify({ count: kits.length, kits }, null, 2) + '\n')
     process.exit(0)
   }
   if (kits.length === 0) {
-    process.stdout.write('No applications in data/applications.md to check.\n')
+    process.stdout.write('No Evaluated or Applied listings in data/applications.md to check.\n')
     process.exit(0)
   }
   // Compact roster: one line per listing, least-ready first.
   const rank = { blocked: 0, 'sendable-with-gaps': 1, ready: 2 }
   kits.sort((a, b) => (rank[a.verdict] - rank[b.verdict]) || (a.completeness - b.completeness))
-  process.stdout.write('Application-kit readiness — all tracked listings\n')
+  process.stdout.write('Application-kit readiness — Evaluated and Applied listings\n')
   process.stdout.write('─'.repeat(64) + '\n')
   for (const k of kits) {
     const mark = k.verdict === 'ready' ? '✓' : k.verdict === 'blocked' ? '✗' : '○'

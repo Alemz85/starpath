@@ -12,7 +12,7 @@
 //   classifyCompanySize    — numeric thresholds, keyword fallback, unknown
 //   extractBlockerType     — soft-gap skip, geo/stack/seniority/onsite/other
 //   computeFunnel          — cumulative furthest-stage semantics + conversion rates
-//   diagnoseFunnel         — weakest-gate selection, min-base gating, tie-break
+//   diagnoseFunnel         — weakest-gate selection, outcome gate, tie-break
 //   scoreInfo / scoreStats — v2 "M.. E.." + legacy "X/10" cells via tracker-core,
 //                            verdict from M/E (eligibility green), report fallback
 //   enrichEntries          — report resolver injection, notes fallback
@@ -67,8 +67,8 @@ test('normalizeStatus: empty / nullish', () => {
 
 /* ───── classifyOutcome ──────────────────────────────────────────────────────*/
 
-test('classifyOutcome: positive includes applied/responded/interview/offer', () => {
-  assert.equal(classifyOutcome('Applied'), 'positive');
+test('classifyOutcome: an answer is positive; applying is not an answer', () => {
+  assert.equal(classifyOutcome('Applied'), 'pending');
   assert.equal(classifyOutcome('Responded'), 'positive');
   assert.equal(classifyOutcome('Interview'), 'positive');
   assert.equal(classifyOutcome('Offer'), 'positive');
@@ -76,9 +76,13 @@ test('classifyOutcome: positive includes applied/responded/interview/offer', () 
 
 test('classifyOutcome: negative / self_filtered / pending', () => {
   assert.equal(classifyOutcome('Rejected'), 'negative');
-  assert.equal(classifyOutcome('Discarded'), 'negative');
+  assert.equal(classifyOutcome('Discarded'), 'self_filtered'); // the user's own call
   assert.equal(classifyOutcome('SKIP'), 'self_filtered');
   assert.equal(classifyOutcome('Evaluated'), 'pending');
+  // The outcome-stats record decides when there is one.
+  assert.equal(classifyOutcome('Applied', { outcome: 'no-response' }), 'negative');
+  assert.equal(classifyOutcome('Rejected', { outcome: 'progressed' }), 'positive');
+  assert.equal(classifyOutcome('Discarded', { outcome: 'withdrawn' }), 'self_filtered');
 });
 
 /* ───── parseTracker ─────────────────────────────────────────────────────────*/
@@ -221,10 +225,13 @@ test('computeFunnel: cumulative reached-counts respect furthest-stage', () => {
   // reachedInterview = interview(2)+offer(1) = 3
   assert.equal(f.reached.interview, 3);
   assert.equal(f.reached.offer, 1);
-  // rates
-  assert.equal(f.responseRate, Math.round((6 / 13) * 100)); // 46
-  assert.equal(f.interviewRate, Math.round((3 / 6) * 100));  // 50
-  assert.equal(f.offerRate, Math.round((1 / 3) * 100));      // 33
+  // Rates: over resolved applications (6 answered + 2 rejected; 5 still wait),
+  // and only past the outcome gate (8).
+  assert.equal(f.resolved, 8);
+  assert.equal(f.responseRate, 75);
+  assert.equal(f.interviewRate, null); // 6 replies
+  assert.equal(f.offerRate, null);     // 3 interviews
+  assert.equal(computeFunnel(enriched, { gate: 3 }).interviewRate, 50);
 });
 
 test('computeFunnel: stages array carries reached + per-gate rate', () => {
@@ -247,51 +254,30 @@ test('computeFunnel: no applications → null rates, zero reached', () => {
 
 /* ───── diagnoseFunnel ───────────────────────────────────────────────────────*/
 
-test('diagnoseFunnel: picks the weakest meaningful gate', () => {
-  // Strong response (8/10=80%), weak interview (1/8=12%): interview is the leak.
-  const enriched = enrichedFromStatuses([
-    ...Array(2).fill('Applied'),       // applied-but-no-response, terminal-ish via reached
-    ...Array(7).fill('Responded'),     // responded, stalled
-    'Interview',                       // one got through
-  ]);
-  const f = computeFunnel(enriched);
-  const d = diagnoseFunnel(f, { minBase: 3 });
+test('diagnoseFunnel: picks the weakest gate', () => {
+  // 80% response (8 of 10), 12% interview (1 of 8): interview is the leak.
+  const f = computeFunnel(enrichedFromStatuses([...Array(2).fill('Rejected'), ...Array(7).fill('Responded'), 'Interview']));
+  const d = diagnoseFunnel(f);
   assert.equal(d.hasDiagnosis, true);
   assert.equal(d.bottleneck, 'interview');
-  assert.match(d.headline, /interview/i);
+  assert.match(d.headline, /interview.*of 8, \w+ confidence/i);
   assert.ok(d.lever.length > 0);
 });
 
-test('diagnoseFunnel: gates below min-base are ignored', () => {
-  // Only 2 applications total — below the default minBase of 3 → no diagnosis.
-  const f = computeFunnel(enrichedFromStatuses(['Applied', 'Rejected']));
-  const d = diagnoseFunnel(f, { minBase: 3 });
+test('diagnoseFunnel: nothing is diagnosed below the outcome gate', () => {
+  const d = diagnoseFunnel(computeFunnel(enrichedFromStatuses([...Array(7).fill('Rejected'), 'Applied', ...Array(5).fill('Discarded')])));
   assert.equal(d.hasDiagnosis, false);
-  assert.match(d.reason, /not enough/i);
+  assert.match(d.reason, /7 of 8 sent applications .* 8 needed/);
 });
 
 test('diagnoseFunnel: ties break toward the earlier (upstream) gate', () => {
-  // Construct equal 50% response and 50% interview rates; response gate wins.
-  // applied base 4, responded 2 (50%); responded base 2, interview 1 (50%).
-  const enriched = enrichedFromStatuses([
-    'Applied', 'Applied',   // applied, no response
-    'Responded',            // responded, stalled
-    'Interview',            // responded→interview
-  ]);
-  const f = computeFunnel(enriched);
-  // reachedApplied = 4, reachedResponded = 2 → 50%; reachedInterview = 1 → 50%
-  const d = diagnoseFunnel(f, { minBase: 2 });
-  assert.equal(d.hasDiagnosis, true);
-  assert.equal(d.bottleneck, 'response');
+  // 50% response (2 of 4) and 50% interview (1 of 2).
+  const f = computeFunnel(enrichedFromStatuses(['Rejected', 'Rejected', 'Responded', 'Interview']), { gate: 2 });
+  assert.equal(diagnoseFunnel(f).bottleneck, 'response');
 });
 
 test('diagnoseFunnel: impact is high when the weakest rate is very low', () => {
-  const enriched = enrichedFromStatuses([
-    ...Array(10).fill('Applied'),
-    'Responded', // 1/11 response ≈ 9%
-  ]);
-  const f = computeFunnel(enriched);
-  const d = diagnoseFunnel(f, { minBase: 3 });
+  const d = diagnoseFunnel(computeFunnel(enrichedFromStatuses([...Array(10).fill('Rejected'), 'Responded'])));
   assert.equal(d.bottleneck, 'response');
   assert.equal(d.impact, 'high');
 });
@@ -310,7 +296,7 @@ test('enrichEntries: resolves report link via injected loader + notes fallback',
     : null;
   const enriched = enrichEntries(entries, loadReport);
   assert.equal(enriched[0].report.archetype, 'Data Analyst');
-  assert.equal(enriched[0].outcome, 'positive');
+  assert.equal(enriched[0].outcome, 'pending');
   // remote fell back to notes ("US only") → geo-restricted
   assert.equal(enriched[0].remoteBucket, 'geo-restricted');
   assert.equal(enriched[0].companySize, 'startup'); // 40 people
@@ -386,9 +372,10 @@ test('computeVerdictFloor: worst verdict among progressed rows + rows below it',
     { normalizedStatus: 'interview', verdict: 'go' },
     { normalizedStatus: 'responded', verdict: 'solid' },
     { normalizedStatus: 'offer', verdict: 'stretch' },
-    { normalizedStatus: 'rejected', verdict: 'thin' },
-    { normalizedStatus: 'applied', verdict: 'skip' },
-    { normalizedStatus: 'applied', verdict: 'go' },
+    { normalizedStatus: 'rejected', outcome: 'negative', verdict: 'thin' },
+    { normalizedStatus: 'rejected', outcome: 'negative', verdict: 'skip' },
+    { normalizedStatus: 'applied', outcome: 'pending', verdict: 'skip' }, // no answer yet
+    { normalizedStatus: 'rejected', outcome: 'negative', verdict: 'go' },
     { normalizedStatus: 'responded', verdict: null }, // legacy, no verdict → ignored
   ];
   const f = computeVerdictFloor(rows);
@@ -425,8 +412,7 @@ test('analyzeOutcomes: under threshold → guidance error', () => {
   assert.equal(r.threshold, 5);
 });
 
-test('analyzeOutcomes: full assembly surfaces the conversion funnel + funnel-led rec', () => {
-  // 6 applications: a clear response-stage leak (most never respond).
+test('analyzeOutcomes: full assembly; below the gate the funnel counts but gives no advice', () => {
   const tracker = `| # | Date | Company | Role | Score | Status | PDF | Report | Notes |
 | 1 | 2026-06-01 | A | Analyst | M8.4 E7.2 | Applied | ✅ | n/a | remote EU |
 | 2 | 2026-06-02 | B | Analyst | M8.1 E5.5 | Applied | ✅ | n/a | remote EU |
@@ -442,18 +428,17 @@ test('analyzeOutcomes: full assembly surfaces the conversion funnel + funnel-led
   assert.equal(r.conversionFunnel.reached.applied, 6);   // all 6 left "evaluated"
   assert.equal(r.conversionFunnel.reached.responded, 2); // responded(1)+interview(1)
   assert.equal(r.conversionFunnel.reached.interview, 1);
-  assert.ok(r.funnelDiagnosis.hasDiagnosis);
-  assert.equal(r.funnelDiagnosis.bottleneck, 'response'); // 2/6 = 33% is the weakest gate
-  // the funnel diagnosis leads the recommendations
-  assert.ok(r.recommendations.length >= 1);
-  assert.equal(r.recommendations[0].action, r.funnelDiagnosis.headline);
+  assert.equal(r.conversionFunnel.resolved, 4); // two still wait for an answer
+  assert.equal(r.funnelDiagnosis.hasDiagnosis, false);
+  assert.deepEqual(r.recommendations, []);
+  assert.equal(r.archetypeBreakdown[0].conversionRate, null);
   // v2 score aggregates: 5 rows with a verdict (go, stretch, thin, go, solid); legacy row has none
   assert.deepEqual(
     { go: r.verdictMix.go, stretch: r.verdictMix.stretch, solid: r.verdictMix.solid, thin: r.verdictMix.thin },
     { go: 2, stretch: 1, solid: 1, thin: 1 },
   );
   assert.equal(r.actionableRate, 80); // 4 of 5
-  assert.equal(r.scoreComparison.positive.count, 4);
+  assert.equal(r.scoreComparison.positive.count, 2);
   assert.equal(r.scoreComparison.negative.count, 1);           // the legacy 7.8 is excluded…
   assert.equal(r.scoreComparison.negative.excluded.legacy, 1);  // …and counted
   assert.equal(r.scoreComparison.negative.matchEaseCount, 1);
@@ -466,22 +451,36 @@ test('analyzeOutcomes: full assembly surfaces the conversion funnel + funnel-led
   assert.equal(r.scoreComparison.positive.avg, undefined);
 });
 
-test('analyzeOutcomes: verdict-floor and skip-application recommendations', () => {
-  const tracker = `| # | Date | Company | Role | Score | Status | PDF | Report | Notes |
-| 1 | 2026-06-01 | A | Analyst | M8.4 E7.2 | Interview | ✅ | n/a | x |
-| 2 | 2026-06-02 | B | Analyst | M8.1 E7.5 | Responded | ✅ | n/a | x |
-| 3 | 2026-06-03 | C | Analyst | M7.4 E7.6 | Offer | ✅ | n/a | x |
-| 4 | 2026-06-04 | D | Analyst | M6.0 E8.0 | Rejected | ✅ | n/a | x |
-| 5 | 2026-06-05 | E | Analyst | M5.5 E6.0 | Applied | ✅ | n/a | x |
-| 6 | 2026-06-06 | F | Analyst | M7.0 E5.5 | Applied | ✅ | n/a | x |`;
-  const r = analyzeOutcomes(enrichEntries(parseTracker(tracker), null), { minThreshold: 5 });
+test('analyzeOutcomes: past the gate, the diagnosis leads and floor / archetype advice appears with its n', () => {
+  const row = (n, score, status) => `| ${n} | 2026-06-0${(n % 9) + 1} | C${n} | Analyst | ${score} | ${status} | ✅ | n/a | x |`;
+  const tracker = [
+    row(1, 'M8.4 E7.2', 'Interview'), row(2, 'M8.1 E7.5', 'Responded'), row(3, 'M7.4 E7.6', 'Offer'),
+    row(4, 'M6.0 E8.0', 'Rejected'), row(5, 'M5.5 E6.0', 'Rejected'), row(6, 'M7.0 E5.5', 'Rejected'),
+    row(7, 'M8.4 E7.2', 'Rejected'), row(8, 'M8.4 E7.2', 'Rejected'),
+  ].join('\n');
+  const r = analyzeOutcomes(enrichEntries(parseTracker(tracker), null), { minThreshold: 5, today: '2026-07-01' });
+  assert.equal(r.metadata.analysisDate, '2026-07-01');
   assert.equal(r.verdictFloor.lowest, 'solid');
   assert.equal(r.verdictFloor.belowFloor, 3); // skip, skip, thin
   assert.equal(r.skipApplications, 2);
+  assert.equal(r.recommendations[0].action, r.funnelDiagnosis.headline);
   const actions = r.recommendations.map(x => x.action).join('\n');
   assert.match(actions, /verdict Good fit or better/);
   assert.match(actions, /Stop applying to Poor fit roles -- 2 applications/);
+  assert.match(actions, /38% of 8 got a reply/);
   assert.doesNotMatch(actions, /\/5|\/10/);
+});
+
+test('enrichEntries with outcome records: discarded before sending is not an application sent', () => {
+  const tracker = [
+    '| 1 | 2026-06-01 | Contoso | Analyst | M8.4 E7.2 | Discarded | ✅ | n/a | x |',
+    '| 2 | 2026-06-01 | Fabrikam | Analyst | M8.4 E7.2 | Applied | ✅ | n/a | x |',
+    '| 3 | 2026-06-01 | Litware | Analyst | M8.4 E7.2 | Evaluated | ✅ | n/a | x |',
+  ].join('\n');
+  const enriched = enrichEntries(parseTracker(tracker), null, { records: [{ num: 2, outcome: 'no-response', reach: 'Applied' }] });
+  assert.deepEqual(enriched.map(e => [e.outcome, e.reach]), [['self_filtered', 0], ['negative', 1], ['pending', 0]]);
+  const f = computeFunnel(enriched);
+  assert.deepEqual([f.reached.applied, f.resolved], [1, 1]);
 });
 
 /* ───── archetype sources (v2 reports have no | Archetype | row) ─────────── */

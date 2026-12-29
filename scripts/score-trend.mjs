@@ -36,12 +36,15 @@
 
 import { readFileSync, existsSync } from 'fs'
 import { join, dirname } from 'path'
+import { dataRootFor } from './lib/data-root.mjs'
+import { listingDecisions } from './lib/listing-decisions.mjs'
 import { fileURLToPath } from 'url'
 import { parseScoreHistory, analyzeTrend } from './lib/score-trend-core.mjs'
 import { GATES, MATCH_NOISE_FLOOR, EASE_NOISE_FLOOR } from './lib/scoring-stats.mjs'
 import { VERDICT_LABELS } from './lib/score-bands.mjs'
 
-const CAREER_OPS = dirname(dirname(fileURLToPath(import.meta.url)))
+// Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
+const CAREER_OPS = dataRootFor(dirname(dirname(fileURLToPath(import.meta.url))))
 const SCORE_HISTORY_FILE = join(CAREER_OPS, 'data/score-history.tsv')
 
 // --- CLI args ---
@@ -169,7 +172,7 @@ function printSummary(result) {
     console.log('\nBIGGEST MOVERS (first → latest)')
     console.log('-'.repeat(48))
     for (const t of listingTrajectories.slice(0, 12)) {
-      const name = `${t.company} — ${t.role}`.slice(0, 40)
+      const name = `${t.company} — ${t.role}${t.location ? ` (${t.location})` : ''}`.slice(0, 40)
       const verdict = t.verdictChanged
         ? `  [${label(t.verdictFrom)} → ${label(t.verdictTo)}${t.verdictMoveDetectable ? '' : ', sub-floor wobble'}]`
         : `  [${label(t.verdictTo)}]`
@@ -198,6 +201,11 @@ function printSummary(result) {
 
 // --- Run ---
 const tsvText = existsSync(SCORE_HISTORY_FILE) ? readFileSync(SCORE_HISTORY_FILE, 'utf-8') : ''
+const readData = (name) => {
+  const file = join(CAREER_OPS, 'data', name)
+  return existsSync(file) ? readFileSync(file, 'utf-8') : ''
+}
+opts.decide = listingDecisions({ applications: readData('applications.md'), discarded: readData('discarded.tsv'), history: tsvText })
 const result = analyzeTrend(parseScoreHistory(tsvText), opts)
 
 if (summaryMode) {

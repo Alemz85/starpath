@@ -53,6 +53,7 @@
 // (the scouting engine ran it at evaluation time), so the proxy backbone reads
 // those scores directly rather than re-deriving them. What a given score DOES
 // to Match comes from score-bands' hygieneTerm / veto constants — never restated.
+import { todayLocal } from './status-ledger.mjs'
 import { normalizeArchetype, isBlocked } from './targeting-core.mjs'
 import { hygieneTerm, HYGIENE_STEPS, HYGIENE_VETO_BELOW, HYGIENE_VETO_CAP } from './score-bands.mjs'
 
@@ -99,6 +100,26 @@ export const DEFAULT_GBP_TO_EUR = 1.17
 // back-of-envelope landscape benchmark).
 const MONTHS_PER_YEAR = 12
 
+/* A salary cell is a sentence, not a number: "n/d (estimate GBP 51,000/yr,
+ * salary site, 2-3 yrs)". Only the figure written next to the currency counts,
+ * with the range and the period attached to that figure. */
+const CURRENCY = String.raw`(?:€|£|\bEUR|\bGBP)`
+const AMOUNT = String.raw`(\d[\d.,]*)\s*(k\b)?`
+const RANGE = String.raw`${AMOUNT}(?:\s*[-–—]\s*${CURRENCY}?\s*${AMOUNT})?`
+const FIGURE_AFTER = new RegExp(String.raw`${CURRENCY}\s*${RANGE}`, 'i')
+const FIGURE_BEFORE = new RegExp(String.raw`${RANGE}\s*(?:€|£|EUR\b|GBP\b)`, 'i')
+const PERIOD_RE = /(\/\s*mo(?:nth)?\b|\bper month\b|\ba month\b|\bmonthly\b|\bpcm\b|\bp\.?\s*\/?\s*m\b)|(\/\s*y(?:ea)?r\b|\bper (?:year|annum)\b|\bannual(?:ly)?\b|\byearly\b|\bp\.?a\b)/i
+
+/** Is the cell someone's estimate rather than what the posting states? */
+const ESTIMATE_RE = /^\s*n\/?d\b|\bestimat|\best\.|(?:~|\b(?:about|around|approx\.?|approximately|circa))\s*(?:€|£|EUR|GBP)|\b(?:market average|glassdoor|levels\.fyi|payscale|indeed|repvue)\b/i
+
+/** "40,157" → 40157 · "30.000" → 30000 · "2.2" → 2.2 */
+function amount(text, k) {
+  const t = String(text).replace(/[.,]+$/, '')
+  const n = Number(/^\d{1,3}(?:\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t.replace(/,/g, ''))
+  return Number.isFinite(n) && n > 0 ? (k ? n * 1000 : n) : null
+}
+
 /**
  * Parse one disclosed-salary string to annual gross EUR with provenance.
  *
@@ -114,6 +135,7 @@ const MONTHS_PER_YEAR = 12
  *   isRange: boolean,
  *   bonusPct: number|null,    // disclosed bonus %, if any (e.g. 0.10)
  *   fxApplied: boolean,       // true if a non-EUR currency was converted
+ *   estimated: boolean,       // an estimate ("n/d (estimate …)", "~EUR 40K"), not disclosed pay
  *   source: string,           // the trimmed source string
  * }}
  */
@@ -136,52 +158,30 @@ export function parseSalary(raw, { gbpToEur = DEFAULT_GBP_TO_EUR } = {}) {
   // and never silently convert krone→EUR.
   if (/\bdkk\b|\bnok\b|\bsek\b|\bkr\b|kr\./i.test(s)) return null
 
-  // Currency: € / EUR  vs  £ / GBP. If neither symbol appears, we can't trust
-  // the unit, so bail (avoids reading a bare "40-65" as euros).
-  let currency
-  if (/€|eur/i.test(s)) currency = 'EUR'
-  else if (/£|gbp/i.test(s)) currency = 'GBP'
-  else return null
-
-  // Period: monthly if "/mo", "/month", "per month", "pcm"; else annual. Annual
-  // is the default for K-scaled figures (£42K) which are virtually always yearly.
-  const period = /\/\s*mo|\/\s*month|per month|p\s*\/?\s*m\b|pcm/i.test(s) ? 'month' : 'year'
-
   // Bonus %, if disclosed ("+ 10% bonus" / "10% bonus").
   const bonusMatch = s.match(/(\d+(?:\.\d+)?)\s*%\s*(?:target\s*)?bonus/i)
   const bonusPct = bonusMatch ? round2(Number(bonusMatch[1]) / 100) : null
 
-  // Strip the bonus clause BEFORE pulling base numbers, so "42K + 10%" doesn't
-  // read 10 as a salary figure.
-  const base = bonusMatch ? s.slice(0, bonusMatch.index) : s
+  // The first figure with a currency. Without a currency we can't trust the
+  // unit, so bail (avoids reading a bare "40-65" as euros).
+  const m = FIGURE_AFTER.exec(s) ?? FIGURE_BEFORE.exec(s)
+  if (!m) return null
+  const currency = /£|gbp/i.test(m[0]) ? 'GBP' : 'EUR'
 
-  // Pull the numeric figure(s). Each may carry a trailing K/k multiplier
-  // ("2.2", "3.3K", "42K", "65"). We capture number + optional K per token.
-  const numTokens = [...base.matchAll(/(\d+(?:[.,]\d+)?)\s*([kK])?/g)]
-    .map((m) => {
-      const n = Number(m[1].replace(/,/g, ''))
-      if (!Number.isFinite(n)) return null
-      return m[2] ? n * 1000 : n
-    })
-    .filter((n) => n != null && n > 0)
+  // Its period: the first one stated after it, before any other amount; else
+  // one stated ahead of it ("Monthly stipend: €750"); else annual, which
+  // unlabelled figures virtually always are.
+  const after = s.slice(m.index + m[0].length).split(new RegExp(CURRENCY, 'i'))[0]
+  const stated = PERIOD_RE.exec(after) ?? PERIOD_RE.exec(s.slice(0, m.index))
+  const period = stated?.[1] ? 'month' : 'year'
 
-  if (numTokens.length === 0) return null
-
-  // A range like "2.2-3.3K/mo" or "40-65K": the K on the SECOND token scales
-  // both ends ("2.2-3.3K" = 2200–3300). Detect: a dash between two numbers and
-  // the low end is implausibly small for the high end's magnitude.
-  let low, high
-  const rangeLike = /\d\s*[-–]\s*\d/.test(base) && numTokens.length >= 2
-  if (rangeLike) {
-    low = numTokens[0]
-    high = numTokens[1]
-    // Trailing-K-scales-both heuristic: "2.2-3.3K" parses low=2.2, high=3300.
-    // If low is < 5% of high, the low end almost certainly shares the K scale.
-    if (low < high * 0.05) low *= 1000
-    if (low > high) [low, high] = [high, low]
-  } else {
-    low = high = numTokens[0]
-  }
+  let low = amount(m[1], m[2])
+  let high = m[3] === undefined ? low : amount(m[3], m[4])
+  if (low === null || high === null) return null
+  // One K scales both ends: "2.2-3.3K" = 2200–3300, "£30K-55" = 30000–55000.
+  if (m[4] && !m[2] && low < 1000) low *= 1000
+  if (m[2] && m[3] !== undefined && !m[4] && high < 1000) high *= 1000
+  if (low > high) [low, high] = [high, low]
 
   // Annualize monthly figures.
   if (period === 'month') {
@@ -207,6 +207,7 @@ export function parseSalary(raw, { gbpToEur = DEFAULT_GBP_TO_EUR } = {}) {
     isRange: annualEurLow !== annualEurHigh,
     bonusPct,
     fxApplied,
+    estimated: ESTIMATE_RE.test(s),
     source: s,
   }
 }
@@ -296,7 +297,8 @@ export function cleanCity(raw) {
 }
 
 /**
- * Attach `disclosed` (parseSalary result or null), `city` and `blocked` to each
+ * Attach `disclosed` (parseSalary result, or null; an estimate is not
+ * disclosed pay, so it only sets `estimatedPay`), `city` and `blocked` to each
  * row. Rows without a finite `salary_adj_city` are kept (the proxy filter
  * happens in the aggregators). A Blocked row's salary_adj_city is forced to
  * NaN (missing, never 0) so no aggregator can read it as a score.
@@ -304,11 +306,13 @@ export function cleanCity(raw) {
 export function enrichRows(rows, opts = {}) {
   return rows.map((r) => {
     const blocked = isBlocked(r)
+    const pay = parseSalary(r.salary_raw, opts)
     return {
       ...r,
       ...(blocked ? { salary_adj_city: NaN } : {}),
       blocked,
-      disclosed: parseSalary(r.salary_raw, opts),
+      disclosed: pay && !pay.estimated ? pay : null,
+      estimatedPay: Boolean(pay?.estimated),
       city: cleanCity(r.location) || cleanCity(r.best_cities),
     }
   })
@@ -673,10 +677,12 @@ export function benchmarkComp(rows, comp = {}, opts = {}) {
       withSalaryAdj: allAdj.length,
       disclosedAnchors: drift.anchorsTotal,
       blockedAnchors: drift.blockedAnchors,
+      // Salary cells that hold an agent's estimate, not the employer's figure.
+      estimatedSalaries: enriched.filter((r) => r.estimatedPay).length,
       minRoles,
       gbpToEur,
       dateRange: { from: dates[0], to: dates[dates.length - 1] },
-      analysisDate: new Date().toISOString().split('T')[0],
+      analysisDate: todayLocal(),
     },
     landscape: {
       adjMedian: landscapeAdjMedian,

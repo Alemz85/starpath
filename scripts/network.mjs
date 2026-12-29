@@ -32,8 +32,11 @@ import {
   pathsForCompany,
   pathLabel,
 } from './lib/network-core.mjs';
+import { dataRootFor } from './lib/data-root.mjs';
+import { todayLocal } from './lib/status-ledger.mjs';
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+// Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
+const ROOT = dataRootFor(dirname(dirname(fileURLToPath(import.meta.url))));
 const NETWORK_FILE = join(ROOT, 'data/network.md');
 const APPLICATIONS_FILE = join(ROOT, 'data/applications.md');
 const SCOUTING_FILE = join(ROOT, 'data/scouting.md');
@@ -44,9 +47,6 @@ const gapsOnly = args.includes('--gaps');
 const companyFlagIdx = args.findIndex((a) => a === '--company');
 const companyName = companyFlagIdx >= 0 ? args[companyFlagIdx + 1] : null;
 
-function todayStr() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 function readIf(path) {
   return existsSync(path) ? readFileSync(path, 'utf-8') : '';
@@ -58,7 +58,10 @@ function loadContacts() {
 }
 
 function loadPipeline() {
-  return parsePipeline(readIf(APPLICATIONS_FILE), readIf(SCOUTING_FILE));
+  return parsePipeline(readIf(APPLICATIONS_FILE), readIf(SCOUTING_FILE), {
+    discarded: readIf(join(ROOT, 'data/discarded.tsv')),
+    history: readIf(join(ROOT, 'data/score-history.tsv')),
+  });
 }
 
 function emptyNotice(json) {
@@ -68,14 +71,14 @@ function emptyNotice(json) {
     'surfaces your warmest referral path for each application. The roster lives ' +
     'in data/network.md.';
   if (json) {
-    console.log(JSON.stringify({ metadata: { date: todayStr(), hasNetwork: false }, message: msg }, null, 2));
+    console.log(JSON.stringify({ metadata: { date: todayLocal(), hasNetwork: false }, message: msg }, null, 2));
   } else {
-    console.log(`Referral Network — ${todayStr()}\n\n${msg}`);
+    console.log(`Referral Network — ${todayLocal()}\n\n${msg}`);
   }
 }
 
 function main() {
-  const today = todayStr();
+  const today = todayLocal();
   const { contacts } = loadContacts();
 
   if (contacts === null) {

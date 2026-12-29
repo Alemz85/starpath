@@ -13,13 +13,15 @@
 //      differing city). A similar title alone never matches.
 //
 // A mark in discarded.tsv (company, role, date[, url]) covers the same posting
-// URL, and evaluations of that company + role dated on or before the mark. A
-// later posting with another URL is a new listing.
+// URL, evaluations of that company + role dated on or before the mark, and so
+// every later re-evaluation of their URLs. A later posting with another URL is
+// a new listing. Same rule as frontend/src/lib/listingMarks.ts.
 //
 // Pure: file contents in, answers out. Unit-tested in listing-decisions.test.mjs.
 
 import { parseAppRow, normalizeStatus } from './tracker-core.mjs';
 import { applicationKey, applicationKeyAliases } from './application-key.mjs';
+import { parseScoreHistory } from './targeting-core.mjs';
 import { compareListing, indexScoreHistory, postingKey, resolveIdentity } from './scouting-identity.mjs';
 
 /** Statuses that mean the application went out and is still open. */
@@ -72,6 +74,12 @@ const reportPath = (cell) => /\]\(([^)]+)\)/.exec(String(cell ?? ''))?.[1]?.trim
 export function listingDecisions({ applications = '', discarded = '', history = '' } = {}) {
   const index = indexScoreHistory(history);
   const marks = parseMarks(discarded);
+  // Posting URLs a mark reaches through the evaluations it covers.
+  const markedKeys = new Set(marks.map((m) => postingKey(m.url)));
+  if (marks.length) {
+    for (const r of parseScoreHistory(history)) if (marks.some((m) => markCovers(m, r))) markedKeys.add(postingKey(r.url));
+  }
+  markedKeys.delete('');
   const apps = String(applications ?? '').split('\n').map(parseAppRow).filter(Boolean).map((app) => ({
     app,
     // No `num`: application and scouting rows are numbered separately.
@@ -95,7 +103,7 @@ export function listingDecisions({ applications = '', discarded = '', history = 
       hit = same[0] ?? null;
     }
     if (hit) return { state: decisionForStatus(hit.app.status), app: hit.app };
-    if (marks.some((m) => markCovers(m, { ...row, key: identity.key }))) return { state: 'closed', app: null };
+    if (markedKeys.has(identity.key) || marks.some((m) => markCovers(m, { ...row, key: identity.key }))) return { state: 'closed', app: null };
     return { state: null, app: null };
   };
 }

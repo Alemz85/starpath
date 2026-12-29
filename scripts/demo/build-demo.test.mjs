@@ -343,7 +343,8 @@ test('daily-brief.mjs reads the demo through STARPATH_DATA', () => {
     encoding: 'utf8',
   })
   const brief = JSON.parse(out)
-  const empty = brief.sections.filter(s => !s.items || s.items.length === 0).map(s => s.id)
+  // `headsup` stays empty until enough applications are resolved to say anything.
+  const empty = brief.sections.filter(s => s.id !== 'headsup' && (!s.items || s.items.length === 0)).map(s => s.id)
   assert.deepEqual(empty, [], 'every brief section has items')
   for (const id of ['followups', 'deadlines', 'outreach', 'warmpaths', 'newhits', 'triage', 'insight']) {
     assert.ok(brief.sections.some(s => s.id === id), `brief has a ${id} section`)

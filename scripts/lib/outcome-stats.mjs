@@ -92,6 +92,57 @@ function chronological(entries) {
     .map((x) => x.e)
 }
 
+/** Order of the stages a status move can take back. */
+const STAGE = Object.freeze({ Evaluated: 0, ...REACH })
+
+/**
+ * The history without what the user took back. A move to an earlier stage
+ * (Responded → Applied) corrects the log: the later stage never happened, so
+ * its entries go, and so does a Rejected / Discarded the application was
+ * reopened from. When nothing kept already says when that earlier stage was
+ * reached, the correction stands in for it, at the date of the entry it
+ * corrects and approximate (the day it was corrected is not the day it was sent).
+ */
+export function effectiveHistory(history) {
+  let kept = []
+  for (const e of chronological(history)) {
+    const stage = STAGE[e.to]
+    if (stage === undefined) { kept.push(e); continue }
+    const wrong = kept.filter((k) => STAGE[k.to] > stage)
+    kept = kept.filter((k) => STAGE[k.to] <= stage)
+    if (!wrong.length) { kept.push(e); continue }
+    if (!kept.some((k) => k.to === e.to)) kept.push({ ...e, from: '', date: wrong[0].date, source: 'backfill', note: '' })
+  }
+  return kept
+}
+
+/**
+ * When the application was sent: the hand-entered applied_at
+ * (application-meta.yml), else the materials index, else the logged move to
+ * Applied, else the tracker row's date (the evaluation date, approximate).
+ * An application that predates the status log (no history, or a backfilled
+ * origin row) was reconstructed, so a materials date for it is approximate
+ * too; an exact logged move then wins over it.
+ * → { date, exact, source: 'meta' | 'materials' | 'ledger' | 'tracker' | null }
+ */
+export function sentDateOf(app, { history = [], material = null, meta = null } = {}) {
+  const move = effectiveHistory(history).find((e) => e.to === 'Applied' && isIso(e.date))
+  const predatesLog = !history.length || history.some((e) => e.from === '' && e.source === 'backfill')
+  const materialSent = material && isIso(material.sent) ? material.sent : null
+  if (isIso(meta?.applied_at)) return { date: meta.applied_at, exact: true, source: 'meta' }
+  if (materialSent && !predatesLog) return { date: materialSent, exact: true, source: 'materials' }
+  if (move && ledgerDateExact(move)) return { date: move.date, exact: true, source: 'ledger' }
+  if (materialSent) return { date: materialSent, exact: false, source: 'materials' }
+  if (move) return { date: move.date, exact: false, source: 'ledger' }
+  if (isIso(app.date)) return { date: app.date, exact: false, source: 'tracker' }
+  return { date: null, exact: false, source: null }
+}
+
+/** This application's status-log rows (a reused number never borrows another listing's history). */
+export function historyOf(app, grouped) {
+  return (grouped.get(applicationKey(app.company, app.role)) ?? []).filter((e) => !e.num || !app.num || Number(e.num) === Number(app.num))
+}
+
 function cityOf(location) {
   const first = String(location ?? '').split(/[,;/|]/)[0].trim()
   return first || 'unknown'
@@ -106,7 +157,7 @@ function latestScore(prev, next) {
  * (only Evaluated / SKIP, or Discarded / Rejected straight from Evaluated).
  */
 export function buildRecord(app, { history = [], score = null, material = null, size = null, meta = null, today, rules = OUTCOME_RULES } = {}) {
-  const hist = chronological(history)
+  const hist = effectiveHistory(history)
   const statuses = new Set([app.status, ...hist.map((e) => e.to), ...hist.map((e) => e.from)].filter(Boolean))
   const rejection = [...hist].reverse().find((e) => e.to === 'Rejected') ?? null
   const rejectedFromEvaluated = rejection?.from === 'Evaluated'
@@ -118,29 +169,7 @@ export function buildRecord(app, { history = [], score = null, material = null, 
   for (const s of statuses) reach = Math.max(reach, REACH[s] ?? 0)
   if (reach === 0) reach = 1 // rejected after applying: reached Applied
 
-  // Sent date: the hand-entered applied_at (application-meta.yml), else the
-  // materials index, else the logged move to Applied, else the tracker row.
-  // An application that predates the status log (no history, or a backfilled
-  // origin row) was reconstructed, so a materials date for it is approximate
-  // too; an exact logged move then wins over it.
-  const appliedMove = hist.find((e) => e.to === 'Applied')
-  const predatesLog = !hist.length || hist.some((e) => e.from === '' && e.source === 'backfill')
-  const materialSent = material && isIso(material.sent) ? material.sent : null
-  const metaApplied = isIso(meta?.applied_at) ? meta.applied_at : null
-  let sentDate = null, sentExact = false, sentSource = null
-  if (metaApplied) {
-    sentDate = metaApplied; sentExact = true; sentSource = 'meta'
-  } else if (materialSent && !predatesLog) {
-    sentDate = materialSent; sentExact = true; sentSource = 'materials'
-  } else if (appliedMove && isIso(appliedMove.date) && ledgerDateExact(appliedMove)) {
-    sentDate = appliedMove.date; sentExact = true; sentSource = 'ledger'
-  } else if (materialSent) {
-    sentDate = materialSent; sentExact = false; sentSource = 'materials'
-  } else if (appliedMove && isIso(appliedMove.date)) {
-    sentDate = appliedMove.date; sentExact = false; sentSource = 'ledger'
-  } else if (isIso(app.date)) {
-    sentDate = app.date; sentExact = false; sentSource = 'tracker'
-  }
+  const { date: sentDate, exact: sentExact, source: sentSource } = sentDateOf(app, { history, material, meta })
 
   let rejected = null
   if (rejection && !rejectedFromEvaluated) {
@@ -515,8 +544,7 @@ export function analyzeApplicationOutcomes({ applications = [], ledger = [], sco
     if (!key) continue
     const byNum = materialByNum.get(Number(app.num))
     const material = byNum && applicationKey(byNum.company, byNum.role) === key ? byNum : lookupApplication(materialIndex, app.company, app.role) ?? null
-    // A reused number never borrows another listing's history (same guard as status-ledger entryMatches).
-    const hist = (history.get(key) ?? []).filter((e) => !e.num || !app.num || Number(e.num) === Number(app.num))
+    const hist = historyOf(app, history)
     const rec = buildRecord(app, {
       history: hist,
       score: lookupApplication(scoreIndex, app.company, app.role) ?? null,

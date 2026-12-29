@@ -20,12 +20,14 @@ import {
   blockedReasonOf,
   verdictStars,
   buildDigest,
+  settledUrls,
   BUCKET_LABELS,
   BUCKET_ORDER,
   PRIORITY_LABELS,
   PRIORITY_ORDER,
 } from './whats-new-core.mjs'
 import { parseScoreHistory } from './targeting-core.mjs'
+import { listingDecisions } from './listing-decisions.mjs'
 import { historyTsv } from './testing/score-history-fixture.mjs'
 
 const SCAN_HEADER = [
@@ -308,4 +310,45 @@ test('bucket labels cover every bucket; v1 aliases point at the same objects', (
   for (const b of BUCKET_ORDER) assert.ok(BUCKET_LABELS[b], `label for ${b}`)
   assert.equal(PRIORITY_LABELS, BUCKET_LABELS)
   assert.equal(PRIORITY_ORDER, BUCKET_ORDER)
+})
+
+/* ───── What the pipeline and the tracker already settled ────────── */
+
+const PIPELINE_MD = `# Pipeline
+
+## Pending
+
+- [ ] https://x.test/pending | Contoso | Ops Intern
+- [x] https://x.test/ticked | Contoso | Data Intern
+
+## Needs a browser read
+
+- [!] BROWSER READ | https://x.test/parked | Contoso | Buyer | 2026-06-24: 403
+
+## Filtered Out
+
+- https://x.test/filtered | Contoso | Welder | posting closed
+- https://x.test/pending | Contoso | Ops Intern | older line
+`
+
+test('settledUrls: everything the pipeline names outside the pending inbox', () => {
+  assert.deepEqual([...settledUrls(PIPELINE_MD)].map((u) => u.split('/').pop()).sort(), ['filtered', 'parked', 'ticked'])
+  assert.equal(settledUrls('').size, 0)
+})
+
+test('buildDigest: filtered-out, ticked and parked postings are not "evaluate next"', () => {
+  const rows = ['pending', 'ticked', 'parked', 'filtered', 'unlisted'].map((n) => scanRow({ url: `https://x.test/${n}`, title: n }))
+  const d = buildDigest(parseScanHistory(scanTsv(...rows)), [], { pipelineMd: PIPELINE_MD })
+  assert.deepEqual(d.needsEval.map((i) => i.title).sort(), ['pending', 'unlisted'])
+  assert.equal(d.totalNew, 2)
+  assert.equal(buildDigest(parseScanHistory(scanTsv(...rows)), [], { pipelineMd: PIPELINE_MD, includeNoise: true }).counts.noise, 3)
+})
+
+test('buildDigest: a posting already applied to or discarded is not a priority', () => {
+  const url = 'https://x.test/jobs/1'
+  const score = scores({ date: '2026-06-24', company: 'Acme', role: 'Strategy Intern', url, ...GO })
+  const scan = parseScanHistory(scanTsv(scanRow({ url })))
+  const applied = listingDecisions({ applications: '| 1 | 2026-06-24 | Acme | Strategy Intern | M8.5 E7.5 | Applied | ✅ | n/d | — |  |' })
+  assert.equal(buildDigest(scan, score).prioritize.length, 1)
+  assert.equal(buildDigest(scan, score, { decide: applied }).prioritize.length, 0)
 })

@@ -1735,6 +1735,8 @@ interface NetworkLensModule {
     applicationsRaw: string | null
     scoutingRaw: string | null
     outreachRaw: string | null
+    discardedRaw: string | null
+    historyRaw: string | null
     today: string
   }) => unknown
 }
@@ -1745,14 +1747,16 @@ ipcMain.handle('network:overview', async () => {
   try {
     // Code from the repo, data through the data root (readPersonal).
     const lens = await importRepoModule<NetworkLensModule>(repoPath, 'scripts/lib/network-lens-core.mjs')
-    const [networkRaw, applicationsRaw, scoutingRaw, outreachRaw] = await Promise.all([
+    const [networkRaw, applicationsRaw, scoutingRaw, outreachRaw, discardedRaw, historyRaw] = await Promise.all([
       readPersonal('data/network.md'),
       readPersonal('data/applications.md'),
       readPersonal('data/scouting.md'),
       readPersonal('data/outreach.md'),
+      readPersonal('data/discarded.tsv'),
+      readPersonal('data/score-history.tsv'),
     ])
     return lens.buildNetworkOverview({
-      networkRaw, applicationsRaw, scoutingRaw, outreachRaw,
+      networkRaw, applicationsRaw, scoutingRaw, outreachRaw, discardedRaw, historyRaw,
       today: localToday(),
     })
   } catch (e) {

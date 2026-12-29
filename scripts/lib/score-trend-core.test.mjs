@@ -588,3 +588,22 @@ test('analyzeTrend errors on empty or all-blocked input', () => {
   const allBlocked = analyzeTrend(parse(blockedEv('A Co', 'Analyst', EARLY), blockedEv('B Co', 'Analyst', LATE)))
   assert.match(allBlocked.error, /No scored evaluations .*2 blocked/)
 })
+
+/* ───── One title, several listings ──────────────────────────────── */
+
+test('the same title in two cities is two listings, not a re-evaluation', () => {
+  const at = (date, location, url, over = {}) => ({ date, company: 'Contoso', role: 'Summer Analyst', match: 8, ease: 7, verdict: 'go', location, url, ...over })
+  const blocked = { match: NaN, ease: NaN, verdict: 'blocked', blocked: true }
+  assert.deepEqual(listingTrajectories([
+    at('2031-03-01', 'Lyon, France', 'https://x.test/1'), at('2031-03-20', 'Porto, Portugal', 'https://x.test/2', blocked),
+  ]), [])
+  const two = listingTrajectories([
+    at('2031-03-01', 'Lyon, France', 'https://x.test/1'), at('2031-03-05', 'Porto, Portugal', 'https://x.test/2'),
+    at('2031-03-20', 'Lyon', 'https://x.test/9'), at('2031-03-25', 'n/d', 'https://x.test/2', blocked),
+  ])
+  assert.deepEqual(two.map((t) => [t.location, t.evals]).sort(), [['Lyon, France', 2], ['Porto, Portugal', 2]])
+  assert.equal(new Set(two.map((t) => t.key)).size, 2)
+  // Rows that state neither city nor posting still belong together.
+  const [old] = listingTrajectories([at('2031-03-01', '', ''), at('2031-03-20', 'n/d', '')])
+  assert.deepEqual([old.evals, old.location], [2, ''])
+})

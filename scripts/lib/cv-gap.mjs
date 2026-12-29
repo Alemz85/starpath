@@ -32,8 +32,10 @@
 //   - dimensionDrag from ./targeting-core.mjs (v2 dimensions; Blocked rows
 //     — eligibility red, empty score cells — are excluded there)
 
+import { todayLocal } from './status-ledger.mjs';
 import { extractKeywords, stemLite, htmlToText } from './ats-keywords.mjs';
 import { dimensionDrag, isBlocked } from './targeting-core.mjs';
+import { buildArchiveIndex, findArchive, numOfFileName, parseArchive, parseReport } from './jd-archive-core.mjs';
 
 export { htmlToText };
 
@@ -87,16 +89,73 @@ export function termInCv(term, idx) {
 
 /* ───── Demand aggregation across the evaluated landscape ────────────────────
  *
- * Each "demand document" is the text of one evaluated role — a report body, a
- * stored JD, or any blob that carries that role's vocabulary. We run the SAME
+ * Each "demand document" is one evaluated role in the employer's words: its
+ * saved job description, or, without one, the Gaps section of its report (the
+ * rest of a report is our own scoring vocabulary, not demand). We run the SAME
  * keyword extractor used for single-JD ATS coverage on each document, then
  * tally, per keyword, in how many DISTINCT roles it appears (documentFrequency)
  * — the landscape-level signal a single JD can't give. A term demanded by 1 of
  * 30 roles is noise; a term demanded by 18 of 30 is a real, systematic ask.
  */
 
+const toDocs = (demandDocs) => (demandDocs || [])
+  .map((d) => (typeof d === 'string' ? { text: d, company: '' } : d))
+  .filter((d) => d && d.text && d.text.trim());
+
 /**
- * @param {string[]} demandDocs   one text blob per evaluated role
+ * What a report says the CV lacks: its gaps section ("## Fit / gaps", "## B)
+ * Gaps…"), without headings, the "Strongest match" line (not a gap) and the
+ * bold labels of our own template.
+ */
+export function gapSections(report) {
+  const out = [];
+  let level = 0; // 0 = outside a gaps section, else its heading level
+  for (const line of String(report ?? '').split('\n')) {
+    const h = /^(#{2,6})\s+(.*)$/.exec(line);
+    if (h && (!level || h[1].length <= level)) {
+      level = /\bgaps?\b/i.test(h[2]) ? h[1].length : 0;
+      continue;
+    }
+    if (!level || h || /^[-*\s]*\*\*Strongest match/i.test(line)) continue;
+    out.push(line.replace(/\*\*[^*\n]{1,40}:\*\*/g, ''));
+  }
+  return out.join('\n').trim();
+}
+
+/**
+ * One demand document per evaluated role: every saved job description, plus
+ * the Gaps section of each report whose posting text was not saved. Pure.
+ *
+ * @param {object} files
+ *   - jds      [{ name, text }]  files of jds/
+ *   - reports  [{ path, text }]  report files (any path; the name gives company and role)
+ * @returns {Array<{ text, company, from: 'jd' | 'report' }>}
+ */
+export function demandDocuments({ jds = [], reports = [] } = {}) {
+  const docs = [];
+  const seen = new Set();
+  const usable = jds.filter((f) => /\.md$/i.test(f.name));
+  for (const f of usable) {
+    const jd = parseArchive(f.text);
+    const key = jd.url || f.name; // one posting saved twice is one role
+    if (!jd.body.trim() || seen.has(key)) continue;
+    seen.add(key);
+    docs.push({ text: jd.body, company: jd.company || /^#\s+(.+?)\s+[—–]\s/m.exec(f.text)?.[1] || '', from: 'jd' });
+  }
+  const index = buildArchiveIndex(usable.map((f) => ({ name: f.name, head: f.text })));
+  for (const f of reports) {
+    const report = parseReport(f.text, f.path);
+    const num = numOfFileName(String(f.path).split('/').pop());
+    if (findArchive({ ...report, num }, index)) continue;
+    const text = gapSections(f.text);
+    if (text) docs.push({ text, company: report.company, from: 'report' });
+  }
+  return docs;
+}
+
+/**
+ * @param {Array<string|{text, company?}>} demandDocs   one per evaluated role;
+ *   a document's own company name is never counted as demand
  * @param {object}  [opts]
  * @param {number}  [opts.perDocLimit=24]  keywords extracted per role doc
  * @returns {Array<{term, type, documentFrequency, totalCount, share}>}
@@ -105,14 +164,17 @@ export function termInCv(term, idx) {
  */
 export function aggregateDemand(demandDocs, opts = {}) {
   const { perDocLimit = 24 } = opts;
-  const docs = (demandDocs || []).filter((d) => d && d.trim());
+  const docs = toDocs(demandDocs);
   const nDocs = docs.length;
   if (nDocs === 0) return [];
 
   // term key (stem-folded) -> aggregate; keep a human display form + type.
   const agg = new Map();
   for (const doc of docs) {
-    const kws = extractKeywords(doc, { limit: perDocLimit });
+    const own = new Set(tokenizeWords(doc.company).map(stemLite));
+    // "we'll" would otherwise read as the word "ll".
+    const kws = extractKeywords(doc.text.replace(/['’](?:ll|re|ve|s|d|m|t)\b/gi, ''), { limit: perDocLimit })
+      .filter((kw) => !kw.term.split(/\s+/).some((w) => own.has(stemLite(w.toLowerCase()))));
     // de-dupe within a single doc by stem key so one role counts a term once.
     const seenInDoc = new Set();
     for (const kw of kws) {
@@ -155,7 +217,7 @@ export function keywordGaps(cvText, demandDocs, opts = {}) {
   const { minRoles = 2, perDocLimit = 24, limit = 30 } = opts;
   const demand = aggregateDemand(demandDocs, { perDocLimit });
   const idx = buildCvIndex(cvText);
-  const totalRoles = (demandDocs || []).filter((d) => d && d.trim()).length;
+  const totalRoles = toDocs(demandDocs).length;
 
   const annotated = demand.map((d) => ({ ...d, present: termInCv(d.term, idx) }));
   const gaps = annotated
@@ -370,7 +432,7 @@ export function gapRecommendations(report, opts = {}) {
  *
  * @param {object} input
  * @param {string} input.cvText                 plain text of user/cv.md
- * @param {string[]} input.demandDocs           one text blob per evaluated role
+ * @param {Array} input.demandDocs              one per evaluated role (demandDocuments())
  * @param {Array}  [input.scoreRows]            parsed score-history rows
  * @param {object} [input.opts]                 thresholds (see sub-functions)
  */
@@ -380,10 +442,10 @@ export function analyzeCvGap(input = {}) {
   if (!cvText.trim()) {
     return { error: 'No CV text provided. Pass the plain text of user/cv.md.' };
   }
-  if ((demandDocs.filter((d) => d && d.trim()).length === 0) && (scoreRows.length === 0)) {
+  if ((toDocs(demandDocs).length === 0) && (scoreRows.length === 0)) {
     return {
       error:
-        'No target-landscape signal: provide evaluated-role demand documents (reports) and/or score-history rows.',
+        'No target-landscape signal: provide evaluated-role demand documents (saved job descriptions or reports) and/or score-history rows.',
     };
   }
 
@@ -393,7 +455,7 @@ export function analyzeCvGap(input = {}) {
 
   const report = {
     metadata: {
-      analysisDate: new Date().toISOString().split('T')[0],
+      analysisDate: todayLocal(),
       rolesAnalyzed: keyword.totalRoles,
       scoreRows: scoreRows.length,
       // Blocked rows (eligibility red) carry no scores; they're counted here

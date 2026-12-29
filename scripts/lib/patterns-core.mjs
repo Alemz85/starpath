@@ -44,6 +44,8 @@ import { computePriority, verdictRank, VERDICT_ORDER, VERDICT_LABELS } from './s
 import { ACTIONABLE_VERDICTS, normalizeArchetype } from './targeting-core.mjs'
 import { normalizeCompany, normalizeRole } from './dedup-index.mjs'
 import { reportLinkTarget } from './report-link.mjs'
+import { OUTCOME_GATES, describeSample } from './scoring-stats.mjs'
+import { todayLocal } from './status-ledger.mjs'
 
 /* ───── Status normalization (mirrors verify-pipeline.mjs) ──────────────────
  *
@@ -74,16 +76,40 @@ export function normalizeStatus(raw) {
 
 /* ───── Outcome classification ──────────────────────────────────────────────
  *
- * Coarse outcome buckets for score-by-outcome comparison. Note these are
- * distinct from the FUNNEL stages below: a row in "applied" is a `positive`
- * outcome (the user got past self-filtering) even though it hasn't progressed.
+ * What came back, per docs/scoring-statistical-design.md § 3.7. The CLI passes
+ * the outcome-stats record of each application that was sent (status log, dates,
+ * no-response rule), so this lens and scripts/outcomes.mjs count the same
+ * things:
+ *   positive       got a reply, an interview or an offer (progressed)
+ *   negative       rejected, or no reply past the no-response limit
+ *   pending        sent, no answer yet; or evaluated, no decision yet
+ *   self_filtered  never sent (SKIP, Discarded before sending) or withdrawn
+ * Without records the status alone decides: "Applied" is not an answer, so it
+ * is pending, and "Discarded" is the user's own call.
  */
-export function classifyOutcome(status) {
+const OUTCOME_BUCKET = {
+  progressed: 'positive', rejected: 'negative', 'no-response': 'negative', pending: 'pending', withdrawn: 'self_filtered',
+}
+export function classifyOutcome(status, record = null) {
+  if (record) return OUTCOME_BUCKET[record.outcome] ?? 'pending'
   const s = normalizeStatus(status)
-  if (['interview', 'offer', 'responded', 'applied'].includes(s)) return 'positive'
-  if (['rejected', 'discarded'].includes(s)) return 'negative'
-  if (['skip'].includes(s)) return 'self_filtered'
-  return 'pending' // evaluated
+  if (['interview', 'offer', 'responded'].includes(s)) return 'positive'
+  if (s === 'rejected') return 'negative'
+  if (['skip', 'discarded'].includes(s)) return 'self_filtered'
+  return 'pending' // evaluated, applied
+}
+
+const REACH = { applied: 1, responded: 2, interview: 3, offer: 4 }
+
+/** How far an application got: 0 = never sent, 1 applied … 4 offer. */
+function reachOf(e) {
+  if (Number.isFinite(e.reach)) return e.reach
+  return REACH[e.normalizedStatus] ?? (e.normalizedStatus === 'rejected' ? 1 : 0)
+}
+
+/** Share of `k` in `n` as a whole percent, or null under the outcome gate. */
+function gatedRate(k, n, gate = OUTCOME_GATES.minResolved) {
+  return describeSample(n, gate).sufficient ? Math.round((k / n) * 100) : null
 }
 
 /* ───── applications.md parsing ─────────────────────────────────────────────
@@ -262,51 +288,49 @@ export function scoreInfo(cell, report = null) {
  * that *ever reached* a stage is the sum of every listing now at or beyond it.
  * That cumulative count is what makes a conversion ratio meaningful.
  *
- * Reached-counts (cumulative, furthest-stage semantics):
- *   reachedApplied   = everything that left "evaluated" and wasn't self-filtered
- *   reachedResponded = responded + interview + offer
- *   reachedInterview = interview + offer
- *   reachedOffer     = offer
+ * Reached-counts (cumulative, furthest stage; outcome-stats `reach` when known):
+ *   applied   = applications that were SENT (never an evaluation the user
+ *               discarded before sending)
+ *   responded = responded + interview + offer
+ *   interview = interview + offer
+ *   offer     = offer
  *
- * `rejected`/`discarded` are terminal but we don't know which stage they died
- * at from the status alone, so they count toward `reachedApplied` (they were
- * applied to) but not toward later stages. That makes the response/interview/
- * offer rates *conservative* — they measure "of everything I sent, how much
- * progressed", which is exactly the funnel-leak question.
- *
- * Each stage rate is the conditional conversion from the prior stage, so a low
- * rate localizes the leak:
- *   responseRate  = reachedResponded / reachedApplied
- *   interviewRate = reachedInterview / reachedResponded
- *   offerRate     = reachedOffer     / reachedInterview
+ * The response rate is over RESOLVED applications (an answer, or silence past
+ * the no-response limit): one sent last week has not failed yet. The later
+ * rates are over the applications that reached the previous stage. Every rate
+ * is null until its base reaches OUTCOME_GATES.minResolved (docs § 3.7); the
+ * counts always stay.
  */
-export function computeFunnel(enriched) {
+export function computeFunnel(enriched, { gate = OUTCOME_GATES.minResolved } = {}) {
   const counts = { evaluated: 0, applied: 0, responded: 0, interview: 0, offer: 0, rejected: 0, discarded: 0, skip: 0 }
   for (const e of enriched) {
     const s = e.normalizedStatus
     if (counts[s] !== undefined) counts[s]++
   }
 
-  // Everything that left "evaluated" and wasn't self-filtered counts as "sent".
-  const reachedApplied = counts.applied + counts.responded + counts.interview + counts.offer + counts.rejected + counts.discarded
-  const reachedResponded = counts.responded + counts.interview + counts.offer
-  const reachedInterview = counts.interview + counts.offer
-  const reachedOffer = counts.offer
+  const sent = enriched.filter(e => reachOf(e) >= 1)
+  const reachedApplied = sent.length
+  const reachedResponded = sent.filter(e => reachOf(e) >= 2).length
+  const reachedInterview = sent.filter(e => reachOf(e) >= 3).length
+  const reachedOffer = sent.filter(e => reachOf(e) >= 4).length
+  const resolved = sent.filter(e => e.outcome === 'positive' || e.outcome === 'negative').length
 
-  const ratio = (num, den) => (den > 0 ? Math.round((num / den) * 100) : null)
+  const ratio = (num, den) => gatedRate(num, den, gate)
 
   const stages = [
     { stage: 'applied', label: 'Applied', reached: reachedApplied, fromPrev: null, rate: null },
-    { stage: 'responded', label: 'Got a response', reached: reachedResponded, fromPrev: 'applied', rate: ratio(reachedResponded, reachedApplied) },
+    { stage: 'responded', label: 'Got a response', reached: reachedResponded, fromPrev: 'resolved', rate: ratio(reachedResponded, resolved) },
     { stage: 'interview', label: 'Reached interview', reached: reachedInterview, fromPrev: 'responded', rate: ratio(reachedInterview, reachedResponded) },
     { stage: 'offer', label: 'Got an offer', reached: reachedOffer, fromPrev: 'interview', rate: ratio(reachedOffer, reachedInterview) },
   ]
 
   return {
     counts,
+    gate,
+    resolved,
     reached: { applied: reachedApplied, responded: reachedResponded, interview: reachedInterview, offer: reachedOffer },
     stages,
-    responseRate: ratio(reachedResponded, reachedApplied),
+    responseRate: ratio(reachedResponded, resolved),
     interviewRate: ratio(reachedInterview, reachedResponded),
     offerRate: ratio(reachedOffer, reachedInterview),
   }
@@ -316,9 +340,8 @@ export function computeFunnel(enriched) {
  *
  * Names the weakest conversion gate — the stage where the most applications are
  * lost — and turns it into a concrete "this is the bottleneck, here's the lever"
- * message. We only diagnose a gate once enough applications have reached its
- * *input* stage that the rate isn't pure noise (minBase), so we don't declare a
- * "0% interview rate" off a single response.
+ * message. Only rates computeFunnel did not withhold count, so nothing is
+ * diagnosed below the outcome gate.
  *
  * The fix hints are funnel-stage-specific, not company- or user-specific:
  *   response gate  → the CV/application isn't getting reads — targeting, CV
@@ -326,10 +349,10 @@ export function computeFunnel(enriched) {
  *   interview gate → responses aren't converting — screening prep / fit framing.
  *   offer gate     → interviews aren't closing — interview performance / negotiation.
  */
-export function diagnoseFunnel(funnel, { minBase = 3 } = {}) {
+export function diagnoseFunnel(funnel) {
   const gates = [
     {
-      stage: 'response', rate: funnel.responseRate, base: funnel.reached.applied,
+      stage: 'response', rate: funnel.responseRate, base: funnel.resolved,
       label: 'getting a response',
       lever: 'The application rarely gets read — the lever is upstream of the interview: sharper targeting (apply to fewer, better-fit roles), a more ATS-aligned CV, or a referral to skip the cold pile.',
     },
@@ -345,10 +368,9 @@ export function diagnoseFunnel(funnel, { minBase = 3 } = {}) {
     },
   ]
 
-  // Only gates with enough input volume to be meaningful, and a defined rate.
-  const meaningful = gates.filter(g => g.base >= minBase && g.rate !== null)
+  const meaningful = gates.filter(g => g.rate !== null)
   if (meaningful.length === 0) {
-    return { hasDiagnosis: false, reason: 'Not enough applications have moved through the funnel yet to localize where you are losing them.' }
+    return { hasDiagnosis: false, reason: `Rates withheld: ${funnel.resolved} of ${funnel.reached.applied} sent applications have an answer (or no reply in time), ${funnel.gate} needed.` }
   }
 
   // The weakest gate (lowest conversion) is the bottleneck. Tie-break toward the
@@ -362,7 +384,7 @@ export function diagnoseFunnel(funnel, { minBase = 3 } = {}) {
     bottleneck: weakest.stage,
     rate: weakest.rate,
     base: weakest.base,
-    headline: `Your biggest leak is ${weakest.label} (${weakest.rate}% across ${weakest.base}).`,
+    headline: `Your biggest leak is ${weakest.label} (${weakest.rate}% of ${weakest.base}, ${describeSample(weakest.base, funnel.gate).confidence} confidence).`,
     lever: weakest.lever,
     impact: weakest.rate <= 20 ? 'high' : 'medium',
   }
@@ -411,20 +433,28 @@ export function buildArchetypeLookup(scoreRows) {
  * Each enriched row keeps the raw `score` cell and adds the scoreInfo fields
  * (scoreLabel, priority, match, ease, legacyScore, verdict) and `archetype`
  * (the report's, else `archetypeFor(entry)` — see buildArchetypeLookup).
+ * `records` are outcome-stats records (analyzeApplicationOutcomes().records):
+ * one per application that was sent. With them, an entry without a record was
+ * never sent, whatever its status says.
  */
-export function enrichEntries(entries, loadReport, { archetypeFor = null } = {}) {
+export function enrichEntries(entries, loadReport, { archetypeFor = null, records = null } = {}) {
+  const byNum = records ? new Map(records.map(r => [r.num, r])) : null
   return entries.map(e => {
     const reportRel = reportLinkTarget(e.report)
     const reportData = reportRel && typeof loadReport === 'function'
       ? loadReport(reportRel)
       : null
-    const outcome = classifyOutcome(e.status)
+    const record = byNum?.get(e.num) ?? null
+    const outcome = byNum && !record && normalizeStatus(e.status) !== 'evaluated'
+      ? 'self_filtered'
+      : classifyOutcome(e.status, record)
     const remoteSource = reportData?.remote || e.notes || ''
     const teamSource = reportData?.teamSize || ''
     return {
       ...e,
       normalizedStatus: normalizeStatus(e.status),
       outcome,
+      ...(byNum ? { reach: record ? REACH[record.reach.toLowerCase()] ?? 1 : 0 } : {}),
       ...scoreInfo(e.score, reportData),
       archetype: reportData?.archetype || (typeof archetypeFor === 'function' ? archetypeFor(e) : null) || null,
       report: reportData,
@@ -439,7 +469,7 @@ export function enrichEntries(entries, loadReport, { archetypeFor = null } = {})
  * `enriched` is the output of enrichEntries. minThreshold gates the whole
  * analysis on having enough post-"Evaluated" rows to be worth reading.
  */
-export function analyzeOutcomes(enriched, { minThreshold = 5 } = {}) {
+export function analyzeOutcomes(enriched, { minThreshold = 5, today = todayLocal() } = {}) {
   if (!enriched || enriched.length === 0) {
     return { error: 'No applications found in tracker.' }
   }
@@ -487,7 +517,9 @@ export function analyzeOutcomes(enriched, { minThreshold = 5 } = {}) {
   }
   const archetypeBreakdown = [...archetypeMap.entries()].map(([archetype, { actionable, ...data }]) => ({
     archetype, ...data,
-    conversionRate: data.total > 0 ? Math.round((data.positive / data.total) * 100) : 0,
+    resolved: data.positive + data.negative,
+    // Null under the outcome gate (docs § 3.7).
+    conversionRate: gatedRate(data.positive, data.positive + data.negative),
     // Share of this archetype's rows with a known verdict that are go/stretch/solid.
     actionableRate: pct(actionable, data.verdictCount),
   })).sort((a, b) => b.total - a.total)
@@ -519,7 +551,9 @@ export function analyzeOutcomes(enriched, { minThreshold = 5 } = {}) {
   }
   const remotePolicy = [...remoteMap.entries()].map(([policy, data]) => ({
     policy, ...data,
-    conversionRate: data.total > 0 ? Math.round((data.positive / data.total) * 100) : 0,
+    resolved: data.positive + data.negative,
+    // Null under the outcome gate (docs § 3.7).
+    conversionRate: gatedRate(data.positive, data.positive + data.negative),
   })).sort((a, b) => b.total - a.total)
 
   // --- Company size breakdown ---
@@ -532,15 +566,16 @@ export function analyzeOutcomes(enriched, { minThreshold = 5 } = {}) {
   }
   const companySizeBreakdown = [...sizeMap.entries()].map(([size, data]) => ({
     size, ...data,
-    conversionRate: data.total > 0 ? Math.round((data.positive / data.total) * 100) : 0,
+    resolved: data.positive + data.negative,
+    // Null under the outcome gate (docs § 3.7).
+    conversionRate: gatedRate(data.positive, data.positive + data.negative),
   })).sort((a, b) => b.total - a.total)
 
   // --- Verdict floor (replaces the v1 numeric score threshold) ---
   const verdictFloor = computeVerdictFloor(enriched)
 
   // --- Skip-verdict applications actually sent ---
-  const SENT = new Set(['applied', 'responded', 'interview', 'offer', 'rejected', 'discarded'])
-  const skipApplications = enriched.filter(e => e.verdict === 'skip' && SENT.has(e.normalizedStatus)).length
+  const skipApplications = enriched.filter(e => e.verdict === 'skip' && reachOf(e) >= 1).length
 
   // --- Tech stack gaps (from negative + self_filtered outcomes) ---
   const stackGapCounts = new Map()
@@ -574,7 +609,7 @@ export function analyzeOutcomes(enriched, { minThreshold = 5 } = {}) {
     metadata: {
       total: enriched.length,
       dateRange: { from: dates[0], to: dates[dates.length - 1] },
-      analysisDate: new Date().toISOString().split('T')[0],
+      analysisDate: today,
       byOutcome: {
         positive: enriched.filter(e => e.outcome === 'positive').length,
         negative: enriched.filter(e => e.outcome === 'negative').length,
@@ -603,16 +638,15 @@ export function analyzeOutcomes(enriched, { minThreshold = 5 } = {}) {
 /* ───── Verdict floor ───────────────────────────────────────────────────────
  *
  * The worst verdict (VERDICT_ORDER) among applications that actually
- * PROGRESSED (responded / interview / offer), and how many sent-or-pending
- * rows sit below it. A band from the verdict, never a cut-off on a number
+ * PROGRESSED (responded / interview / offer), and how many resolved
+ * applications without progress sit below it. A band from the verdict, never a cut-off on a number
  * (docs/scoring-v2.md §9). Rows without a derivable verdict (legacy cells
  * with no v2 report) are left out.
  *
  *   { lowest, lowestLabel, progressedCount, progressedVerdicts, belowFloor, reasoning }
  */
 export function computeVerdictFloor(enriched) {
-  const PROGRESSED = new Set(['responded', 'interview', 'offer'])
-  const progressed = enriched.filter(e => PROGRESSED.has(e.normalizedStatus) && e.verdict)
+  const progressed = enriched.filter(e => reachOf(e) >= 2 && e.verdict)
   const progressedVerdicts = emptyVerdicts()
   for (const e of progressed) progressedVerdicts[e.verdict]++
   if (progressed.length === 0) {
@@ -623,7 +657,7 @@ export function computeVerdictFloor(enriched) {
   }
   const lowest = progressed.reduce((lo, e) => (verdictRank(e.verdict) < verdictRank(lo) ? e.verdict : lo), progressed[0].verdict)
   const belowFloor = enriched.filter(e =>
-    e.verdict && !PROGRESSED.has(e.normalizedStatus) && verdictRank(e.verdict) < verdictRank(lowest)).length
+    e.verdict && e.outcome === 'negative' && reachOf(e) === 1 && verdictRank(e.verdict) < verdictRank(lowest)).length
   const lowestLabel = VERDICT_LABELS[lowest]
   return {
     lowest,
@@ -642,7 +676,7 @@ export function computeVerdictFloor(enriched) {
  * heuristics follow.
  */
 export function buildOutcomeRecommendations({
-  funnelDiagnosis, blockerAnalysis, techStackGaps, verdictFloor,
+  funnelDiagnosis, conversionFunnel, blockerAnalysis, techStackGaps, verdictFloor,
   skipApplications = 0, archetypeBreakdown, remotePolicy, enriched,
 }) {
   const recommendations = []
@@ -677,9 +711,10 @@ export function buildOutcomeRecommendations({
     })
   }
 
-  // 3. Verdict floor — where effort stops paying off (needs ≥3 progressed
-  //    applications and ≥2 below the floor to be more than noise).
-  if (verdictFloor?.lowest && verdictFloor.progressedCount >= 3 && verdictFloor.belowFloor >= 2) {
+  // 3. Verdict floor — where effort stops paying off (needs the outcome gate,
+  //    ≥3 progressed applications and ≥2 below the floor to be more than noise).
+  const overall = describeSample(conversionFunnel?.resolved ?? 0, OUTCOME_GATES.minResolved)
+  if (overall.sufficient && verdictFloor?.lowest && verdictFloor.progressedCount >= 3 && verdictFloor.belowFloor >= 2) {
     const label = verdictFloor.lowestLabel
     recommendations.push({
       action: `Focus PDFs and applications on verdict ${label} or better -- every application that progressed was ${label} or better`,
@@ -697,22 +732,22 @@ export function buildOutcomeRecommendations({
     })
   }
 
-  // 4. Best archetype.
-  const bestArchetype = archetypeBreakdown.filter(a => a.total >= 2).sort((a, b) => b.conversionRate - a.conversionRate)[0]
+  // 4. Best archetype (a rate exists only past the gate).
+  const bestArchetype = archetypeBreakdown.filter(a => a.conversionRate !== null).sort((a, b) => b.conversionRate - a.conversionRate)[0]
   if (bestArchetype && bestArchetype.conversionRate > 0) {
     recommendations.push({
-      action: `Double down on "${bestArchetype.archetype}" roles (${bestArchetype.conversionRate}% conversion rate)`,
-      reasoning: `${bestArchetype.positive} of ${bestArchetype.total} applications in this archetype led to positive outcomes.`,
+      action: `Double down on "${bestArchetype.archetype}" roles (${bestArchetype.conversionRate}% of ${bestArchetype.resolved} got a reply)`,
+      reasoning: `${bestArchetype.positive} of ${bestArchetype.resolved} resolved applications in this archetype got a reply or further (${describeSample(bestArchetype.resolved, OUTCOME_GATES.minResolved).confidence} confidence).`,
       impact: 'medium',
     })
   }
 
   // 5. Worst remote policy.
-  const worstRemote = remotePolicy.filter(r => r.total >= 2 && r.conversionRate === 0)[0]
+  const worstRemote = remotePolicy.filter(r => r.conversionRate === 0)[0]
   if (worstRemote) {
     recommendations.push({
-      action: `Avoid "${worstRemote.policy}" roles (0% conversion across ${worstRemote.total} applications)`,
-      reasoning: `None of the ${worstRemote.total} applications with "${worstRemote.policy}" policy led to progress.`,
+      action: `Avoid "${worstRemote.policy}" roles (0 of ${worstRemote.resolved} resolved applications got a reply)`,
+      reasoning: `None of the ${worstRemote.resolved} resolved applications with "${worstRemote.policy}" policy led to progress (${describeSample(worstRemote.resolved, OUTCOME_GATES.minResolved).confidence} confidence).`,
       impact: 'medium',
     })
   }

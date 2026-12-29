@@ -6,7 +6,7 @@ import {
   easeBand, daysBetween, ledgerDateExact, rejectionTiming, buildRecord, agreementOf,
   sliceStats, compareBands, highNeverProgresses, easeCheck, gapSuggestion,
   analyzeApplicationOutcomes, formatOutcomesBlock, formatWhyTable, formatRate, rejectionPatterns,
-  cycleOf, compareGroups, referralCheck, cycleView, formatContextLines,
+  effectiveHistory, sentDateOf, cycleOf, compareGroups, referralCheck, cycleView, formatContextLines,
 } from './outcome-stats.mjs'
 import { OUTCOME_GATES, OUTCOME_RULES } from './scoring-stats.mjs'
 
@@ -60,6 +60,30 @@ test('a rejection a day after sending is fast and exact', () => {
   assert.equal(r.reach, 'Applied')
   assert.deepEqual([r.rejected.days, r.rejected.exact, r.rejected.timing, r.rejected.stage], [1, true, 'fast', 'Applied'])
   assert.equal(r.firstReply.days, 1)
+})
+
+test('a move back to an earlier stage corrects the log; it is not progress', () => {
+  const r = buildRecord(app({ status: 'Rejected' }), {
+    history: [
+      move('Responded', '', '2026-09-05', { source: 'backfill', note: 'seeded from applications.md' }),
+      move('Applied', 'Responded', '2026-09-20', { source: 'cli' }),
+      move('Rejected', 'Applied', '2026-09-20'),
+    ],
+    today: TODAY,
+  })
+  assert.deepEqual([r.reach, r.outcome, r.sentDate, r.sentExact], ['Applied', 'rejected', '2026-09-05', false])
+  assert.equal(r.rejected.timing, null, 'the correction day is not the sent day')
+
+  // Applied was logged when it happened: its own date stays, exact.
+  const logged = [move('Applied', 'Evaluated', '2026-09-05'), move('Interview', 'Applied', '2026-09-10'), move('Applied', 'Interview', '2026-09-11')]
+  assert.deepEqual(effectiveHistory(logged).map((e) => `${e.to} ${e.date}`), ['Applied 2026-09-05'])
+  assert.deepEqual(sentDateOf(app(), { history: logged }), { date: '2026-09-05', exact: true, source: 'ledger' })
+
+  // Applied by mistake: never sent.
+  assert.equal(buildRecord(app({ status: 'Evaluated' }), { history: [move('Applied', 'Evaluated', '2026-09-05'), move('Evaluated', 'Applied', '2026-09-05')], today: TODAY }), null)
+
+  // A real later stage still counts.
+  assert.equal(buildRecord(app({ status: 'Rejected' }), { history: [move('Applied', 'Evaluated', '2026-09-05'), move('Interview', 'Applied', '2026-09-10'), move('Rejected', 'Interview', '2026-09-15')], today: TODAY }).outcome, 'progressed')
 })
 
 test('backfilled dates are kept but never timed', () => {

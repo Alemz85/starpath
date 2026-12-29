@@ -32,17 +32,16 @@ import { readFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { classifyAll } from './outreach-core.mjs';
+import { todayLocal } from './lib/status-ledger.mjs';
+import { dataRootFor } from './lib/data-root.mjs';
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+// Personal files come from the data root ($STARPATH_DATA, private/, or this checkout).
+const ROOT = dataRootFor(dirname(dirname(fileURLToPath(import.meta.url))));
 const LOG_FILE = join(ROOT, 'data/outreach.md');
 
 const args = process.argv.slice(2);
 const summaryMode = args.includes('--summary');
 const dueOnly = args.includes('--due');
-
-function todayStr() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 // --- Parse data/outreach.md into raw touch rows ---
 export function parseLog(content) {
@@ -101,7 +100,7 @@ export function collapse(rows) {
 
 function main() {
   if (!existsSync(LOG_FILE)) {
-    const empty = { metadata: { date: todayStr(), total: 0, actionable: 0 }, entries: [], counts: { nudge: 0, waiting: 0, cold: 0, done: 0 } };
+    const empty = { metadata: { date: todayLocal(), total: 0, actionable: 0 }, entries: [], counts: { nudge: 0, waiting: 0, cold: 0, done: 0 } };
     if (summaryMode) {
       console.log(`Outreach Cadence — ${empty.metadata.date}\n\nNo outreach logged yet. Run \`/career-ops contacto {company}\` to find someone worth reaching, then the touch is recorded to data/outreach.md.`);
     } else {
@@ -112,7 +111,7 @@ function main() {
 
   const content = readFileSync(LOG_FILE, 'utf-8');
   const contacts = collapse(parseLog(content));
-  const today = todayStr();
+  const today = todayLocal();
   const { entries, counts, actionable } = classifyAll(contacts, today);
 
   const shown = dueOnly ? entries.filter((e) => e.action === 'nudge') : entries;

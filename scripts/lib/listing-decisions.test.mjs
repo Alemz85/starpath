@@ -7,7 +7,7 @@ const app = (num, date, company, role, status, { report = '—', notes = '' } = 
   `| ${num} | ${date} | ${company} | ${role} | M8.0 E7.0 | ${status} | ❌ | n/d | ${report} | ${notes} |`;
 const row = (num, date, company, role, { report = '—', hint = '' } = {}) =>
   parseScoutingRow(`| ${num} | ${date} | ${company} | ${role} | 8 | 7 | T1 | green | ${report} | n/d | ${hint} | |`);
-const HISTORY_HEADER = 'date\tcompany\trole\tlocation\turl';
+const HISTORY_HEADER = 'date\tcompany\trole\tlocation\turl\tarchetype';
 const hist = (...rows) => [HISTORY_HEADER, ...rows.map((r) => r.join('\t'))].join('\n');
 
 test('decisionForStatus groups the canonical states', () => {
@@ -59,4 +59,17 @@ test('a mark covers its URL and evaluations up to its date, not a later posting'
   const decide = listingDecisions({ discarded: 'company\trole\tdate\nContoso\tAnalyst\t2031-03-10' });
   assert.equal(decide(row(3, '2031-03-09', 'Contoso', 'Analyst')).state, 'closed');
   assert.equal(decide(row(4, '2031-04-09', 'Contoso', 'Analyst')).state, null);
+});
+
+test('a mark follows the posting: a later re-evaluation of a covered URL stays covered', () => {
+  const decide = listingDecisions({
+    discarded: 'company\trole\tdate\turl\nContoso\tAnalyst\t2031-03-10\t',
+    history: hist(
+      ['2031-03-09', 'Contoso', 'Analyst', 'Lyon', 'https://x.example/jobs/1'],
+      ['2031-05-01', 'Contoso', 'Analyst', 'Lyon', 'https://x.example/jobs/1'],
+      ['2031-05-02', 'Contoso', 'Analyst', 'Lyon', 'https://x.example/jobs/2'],
+    ),
+  });
+  assert.equal(decide(row(1, '2031-05-01', 'Contoso', 'Analyst')).state, 'closed');
+  assert.equal(decide(row(2, '2031-05-02', 'Contoso', 'Analyst')).state, null);
 });

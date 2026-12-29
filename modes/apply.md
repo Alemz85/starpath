@@ -201,7 +201,7 @@ Las respuestas se entregan listas para copy-paste; el candidato siempre revisa y
 ## Paso 6 — Post-apply (opcional)
 
 Si el candidato confirma que envió la aplicación:
-1. Actualizar estado en `applications.md` de "Evaluated" a "Applied"
+1. Pasar el estado a `Applied` con `node scripts/set-status.mjs <num> Applied --date YYYY-MM-DD` (la fecha de envío), nunca editando `applications.md` a mano: el script bloquea el fichero y registra el cambio. Una ejecución autónoma no llega aquí: la candidatura la envía el candidato
 2. Actualizar `interview-prep/{Company} - {Role}.md` con las respuestas finales (append a una sección `## Final form answers`)
 3. **Cerrar el loop del banco:** si una respuesta behavioral salió de una historia que aún no estaba en `interview-prep/story-bank.md` (la armaste ad-hoc desde el CV), añádela ahora con el formato canónico (`### {Título}` + beats STAR+R + `**Themes:**`) para que el banco crezca. Si detectaste un `[gap: no hay historia para '{competency}']`, anótalo para que el candidato lo construya. Nunca dupliques un título existente — actualiza el que ya está (dedup por `storyTitleKey`).
 4. Sugerir siguiente paso: `/career-ops contacto` para LinkedIn outreach
