@@ -160,5 +160,8 @@ test('sitemap: a worldwide list that starts titles with the city keeps the wante
   const entry = { name: 'Demo', careers_url: 'https://careers.ey.com' };
   assert.deepEqual(await run({ ...entry, cities: ['Lyon'] }, { locationAllowed: allow('porto') }), ['Lyon: Data Analyst 69002']);
   assert.deepEqual(await run(entry, { locationAllowed: (l) => l === 'Lyon' }), ['Lyon: Data Analyst 69002']);
+  const loose = { getText: async () => ({ status: 200, headers: {}, text: xml(...['Porto-Senior-Analyst-4000/1', 'Den-Haag-Analyst/2'].map((s) => `https://careers.ey.com/ey/job/${s}/`)) }) };
+  assert.deepEqual((await sitemap.fetch(entry, ctxFor(sitemap, entry, loose, { locationAllowed: (l) => /porto|den haag/i.test(l) }))).map((j) => `${j.location}: ${j.title}`),
+    ['Porto: Senior Analyst 4000', 'Den Haag: Analyst'], 'the word after the city stays in the title');
   assert.deepEqual(await run({ ...entry, cities: ['Nice'] }), [], 'no posting in the wanted cities is not an error');
 });
