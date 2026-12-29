@@ -402,6 +402,13 @@ export async function climbLadder(url, { http, now = new Date(), workdaySites = 
     attempted.push('api-job');
     try {
       const json = await http.getJson(perJob, { type: parsed.ats, retries: 1, ...(hosts ? { hosts } : {}) });
+      // SmartRecruiters keeps answering 200 for a closed posting and says so here.
+      if (parsed.ats === 'smartrecruiters' && json?.active === false) {
+        return {
+          verdict: { result: 'expired', reason: 'smartrecruiters per-job API: active is false', via: 'api-job' },
+          errors, attempted, ats: parsed.ats,
+        };
+      }
       if (perJobMatches(parsed.ats, json, parsed.id)) {
         const hit = parsed.ats === 'amazon' ? amazonHit(json, parsed.id) : json;
         return {

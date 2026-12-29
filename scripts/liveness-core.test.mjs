@@ -318,3 +318,11 @@ test('pollUntilDecisive: an HTTP 404 is decisive on the first sample', async () 
   assert.equal(v.polls, 1);
   assert.equal(slept, 0);
 });
+
+test('a refused page says nothing about the job: unreachable, never expired', () => {
+  for (const status of [401, 403, 429, 503]) {
+    assert.equal(classifyLiveness({ status, bodyText: 'Just a quick security check' }).result, 'unreachable', `status ${status}`);
+  }
+  assert.equal(classifyLiveness({ status: 403, bodyText: 'This job has expired' }).result, 'expired', 'an explicit statement still counts');
+  assert.equal(classifyLiveness({ status: 200, bodyText: 'Menu' }).result, 'expired');
+});

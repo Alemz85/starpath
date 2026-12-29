@@ -730,3 +730,51 @@ test('Workday detail: the country joins a bare city, so a country in the locatio
   assert.equal(info({ location: 'Rosewood, Germany', country: { descriptor: 'Germany' } }), 'Rosewood, Germany');
   assert.equal(info({ location: 'Rosewood' }), 'Rosewood');
 });
+
+test('Workday: a refused later search of a cut-off board keeps what was read', async () => {
+  const facets = [{ facetParameter: 'locationCountry', values: [{ id: 'c1', descriptor: 'Germany' }, { id: 'c2', descriptor: 'Aldervale' }] }];
+  const item = (id) => ({ title: 'Finance Analyst', externalPath: `/job/X/Finance-Analyst_${id}`, locationsText: 'X' });
+  const http = { getJson: async () => ({}), postJson: async (url, body) => {
+    const c = body.appliedFacets.locationCountry?.[0];
+    if (c === 'c1') throw Object.assign(new Error('HTTP 429'), { retryable: true });
+    return c ? { total: 1, jobPostings: [item('R-2')] } : { total: LIST_CAP, facets, jobPostings: [item('R-9')] };
+  } };
+  const entry = { name: 'Contoso Demo', careers_url: 'https://contoso.wd3.myworkdayjobs.com/ext' };
+  const logs = [];
+  const jobs = await workday.fetch(entry, makeProviderCtx(workday, { http, api: workday.detect(entry), entry, sleep: async () => {}, log: (l) => logs.push(l), locationAllowed: () => true }));
+  assert.deepEqual(jobs.map((j) => j.requisitionId), ['R-2']);
+  assert.match(logs.join('\n'), /stopped at page 1/);
+});
+
+test('Workday: "N Locations" postings get their detail first, and stay open when they get none', async () => {
+  const asked = [];
+  const http = { getJson: async (url) => { asked.push(url); if (url.endsWith('/job/late')) throw new Error('HTTP 500'); return { jobPostingInfo: { location: 'Aldervale' } }; }, postJson: async () => ({}) };
+  const entry = { name: 'Contoso Demo', careers_url: 'https://contoso.wd3.myworkdayjobs.com/ext' };
+  const ctx = makeProviderCtx(workday, { http, api: workday.detect(entry), entry, locationAllowed: (l) => l === 'Aldervale' });
+  const job = (id, location) => ({ title: 'T', url: `u/${id}`, location, _workdayPath: `/job/${id}` });
+  const jobs = [...Array.from({ length: 70 }, (_, i) => job(`fill${i}`, 'Aldervale')), job('away', 'Zenith Bay'), job('multi', '2 Locations'), job('late', '3 Locations')];
+  const out = new Map((await workday.enrich(jobs, ctx)).map((j) => [j.url, j]));
+  assert.equal(out.get('u/multi').location, 'Aldervale');
+  assert.equal(out.get('u/late').location, '', 'unknown, which the location gate keeps');
+  assert.ok(!asked.some((u) => u.endsWith('/job/away')), 'no request for a place the user does not look at');
+});
+
+test('SmartRecruiters: the place carries its country; EU Lever boards are detected', () => {
+  const at = (location) => parseSmartRecruiters([{ id: 1, name: 'T', location }], 'Demo')[0].location;
+  assert.equal(at({ city: 'Rosewood', country: 'fr', fullLocation: ', ' }), 'Rosewood, France');
+  assert.equal(at({ fullLocation: 'Rosewood, , France' }), 'Rosewood, , France');
+  assert.equal(at({ country: 'fr', fullLocation: ', ' }), 'France');
+});
+
+test('a re-post under a new id keeps the known role fresh, so it is not "new" a month later', async () => {
+  const dir = sandbox(historyWith([known({ url: 'https://boards.example.com/nimbus/1', posting_id: '1' })]));
+  const titles = async (today) => (await inDir(dir, () => runScan({ argv: [], http: fakeClient(TABLE), log: quiet, today }))).rankedOffers.map((o) => o.title);
+  try {
+    assert.ok(!(await titles('2026-10-10')).includes('Data Analyst'));
+    assert.ok(!(await titles('2026-10-30')).includes('Data Analyst'));
+    assert.ok(!(await titles('2026-11-20')).includes('Data Analyst'), 'open all along under its new id');
+    assert.ok((await titles('2027-02-01')).includes('Data Analyst'), 'gone for months, then back');
+    const { columns, rows } = parseHistoryFile(readFileSync(join(dir, 'data/scan-history.tsv'), 'utf-8'));
+    assert.equal(getCell(rows[0], columns, 'posting_id'), '1', 'only the dates change');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

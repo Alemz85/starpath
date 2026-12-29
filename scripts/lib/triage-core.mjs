@@ -27,7 +27,14 @@ import { normalizeCompany, normalizeRole } from './dedup-index.mjs'
 
 /* ───── Parsing ──────────────────────────────────────────────────── */
 
-const PENDING_LINE_RE = /^- \[ \] (https?:\/\/\S+)((?:\s*\|[^|\n]*)*)$/
+// `- [STALE] [ ] <url>` is a pending line pipeline mode has flagged as old.
+const PENDING_LINE_RE = /^- (?:\[STALE\] )?\[ \] (https?:\/\/\S+)((?:\s*\|[^|\n]*)*)$/
+
+/** Unticked Pending lines triage cannot rank (a `local:jds/…` file, a hand-written note): shown, never lost silently. */
+export function unrankedPendingLines(text) {
+  const section = String(text ?? '').split(/^## Pending$/m)[1]?.split(/^## /m)[0] ?? ''
+  return section.split('\n').map((l) => l.trim()).filter((l) => /^- (?:\[STALE\] )?\[ \] /.test(l) && !PENDING_LINE_RE.test(l))
+}
 
 /**
  * Parse the "## Pending" section of data/pipeline.md into structured entries.

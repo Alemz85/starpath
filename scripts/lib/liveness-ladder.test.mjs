@@ -386,3 +386,11 @@ test('a Greenhouse JD ends with what its application form asks', async () => {
   assert.equal(applicationFormAsks(undefined), '');
   assert.equal(extractJd('greenhouse', { ...job, questions: [] }).description, 'Run the depot.');
 });
+
+test('smartrecruiters: a posting its API calls inactive is closed, though it still answers 200', async () => {
+  const url = 'https://jobs.smartrecruiters.com/Orchard/744000012345678';
+  const answer = (o) => fakeHttp({ 'companies/Orchard/postings/744000012345678': { id: '744000012345678', name: 'Buyer', jobAd: { sections: {} }, ...o } });
+  assert.equal((await climbLadder(url, { http: answer({ active: false }) })).verdict.result, 'expired');
+  assert.equal((await climbLadder(url, { http: answer({ active: true }) })).verdict.result, 'active');
+  assert.equal((await climbLadder(url, { http: answer({}) })).verdict.result, 'active');
+});

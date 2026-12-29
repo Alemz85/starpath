@@ -27,6 +27,7 @@ import yaml from 'js-yaml'
 
 import {
   parsePendingEntries,
+  unrankedPendingLines,
   buildScanIndex,
   triagePending,
   renderTriagePlan,
@@ -34,6 +35,7 @@ import {
 } from './lib/triage-core.mjs'
 import { triageOptsFromConfig } from './lib/triage-config.mjs'
 import { indexEvaluations } from './lib/evaluated-before.mjs'
+import { todayLocal } from './lib/status-ledger.mjs'
 import { parseScoreHistory } from './lib/targeting-core.mjs'
 
 const PIPELINE_PATH = 'data/pipeline.md'
@@ -78,7 +80,7 @@ for (const w of companyOpts.warnings) process.stderr.write(`triage: warning — 
 const entries = parsePendingEntries(pipelineText)
 const ranked = triagePending(entries, {
   topN,
-  today: new Date().toISOString().slice(0, 10),
+  today: todayLocal(),
   scanIndex: buildScanIndex(readSafe(SCAN_HISTORY_PATH)),
   evaluations: indexEvaluations(parseScoreHistory(readSafe(SCORE_HISTORY_PATH))),
   ...companyOpts,
@@ -88,6 +90,8 @@ if (asJson) {
   process.stdout.write(JSON.stringify({ topN, total: ranked.length, entries: ranked }, null, 2) + '\n')
 } else {
   process.stdout.write(renderTriagePlan(ranked, { topN }) + '\n')
+  const unranked = unrankedPendingLines(pipelineText)
+  if (unranked.length) process.stdout.write(`\nNot ranked (no posting URL), still pending: ${unranked.length}\n${unranked.map((l) => `  ${l}`).join('\n')}\n`)
 }
 
 if (emitBatch) {

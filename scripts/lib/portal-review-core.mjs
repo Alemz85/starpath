@@ -261,14 +261,17 @@ export function reviewPortals({
         ].join('\n'),
         evidence: { scans: quiet.scans, spanDays: quiet.span, from: quiet.from, to: quiet.to },
       })
-    } else if (failingNow && !protectedKeys.has(k)) {
+    } else if (failingNow) {
+      // Before anything else, and for protected companies too: nothing is read
+      // from a dead board, however good the company is.
+      const keep = protectedKeys.has(k)
       out.push({
-        action: 'pause', variant: 'failing', company: name, key: `portal-review:pause:${slug(name)}`, rank: 60,
-        title: `Fix or pause ${name}? Its board keeps failing`,
+        action: 'pause', variant: 'failing', company: name, key: `portal-review:pause:${slug(name)}`, rank: 100,
+        title: keep ? `Fix ${name}: its board keeps failing` : `Fix or pause ${name}? Its board keeps failing`,
         body: [
           `The board for **${name}** has failed ${plural(f.n, 'scan')} in a row${f.is404 ? ' (not found)' : ''}${f.error ? `: ${f.error}` : ''}.`,
           '',
-          '- Check its `careers_url` / `api` in `user/portals.yml` (a moved board, a changed slug, a host that blocks the scanner), or pause it with `enabled: false`.',
+          '- Check its `careers_url` / `api` in `user/portals.yml` (a moved board, a changed slug, a host that blocks the scanner)' + (keep ? '. Until then no new posting of theirs is found.' : ', or pause it with `enabled: false`.'),
           `- Threshold: ${cfg.failingScans} failing scans in a row.`,
           '',
           'Resolve once you have decided; dismiss to keep it as is (I will not suggest it again).',

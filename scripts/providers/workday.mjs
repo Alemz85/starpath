@@ -197,8 +197,9 @@ export default {
       try {
         json = await ctx.postBoardJson(ctx.api.url, body(offset));
       } catch (err) {
-        // The first page failing is the board failing: let it surface.
-        if (page === 0 || !err?.retryable) throw err;
+        // The first page failing is the board failing: let it surface. In a later
+        // search of a cut-off board (`restart`) it must not cost what was read.
+        if ((page === 0 && !restart) || !err?.retryable) throw err;
         await ctx.sleep(RATE_LIMIT_PAUSE_MS);
         try {
           json = await ctx.postBoardJson(ctx.api.url, body(offset));
@@ -223,7 +224,11 @@ export default {
     const listSuffix = /\/jobs$/;
     if (!listSuffix.test(ctx.api.url)) return jobs;
     const base = ctx.api.url.replace(listSuffix, '');
-    const todo = jobs.filter((j) => j._workdayPath).slice(0, DETAIL_LIMIT);
+    // "3 Locations" names no place: only the detail can say, so those go first.
+    // A posting listed somewhere the user does not look gets no request at all.
+    const placeless = (j) => !j.location || /^\d+ Locations?$/i.test(j.location);
+    const wanted = jobs.filter((j) => j._workdayPath && (placeless(j) || !ctx.locationAllowed || ctx.locationAllowed(j.location)));
+    const todo = [...wanted.filter(placeless), ...wanted.filter((j) => !placeless(j))].slice(0, DETAIL_LIMIT);
     const byUrl = new Map();
     await ctx.parallel(todo.map((j) => async () => {
       try {
@@ -231,6 +236,7 @@ export default {
         byUrl.set(j.url, applyWorkdayDetail(j, detail));
       } catch { /* fail-open */ }
     }), DETAIL_CONCURRENCY);
-    return jobs.map((j) => byUrl.get(j.url) || j);
+    // Still "3 Locations": its place is unknown, which the location gate lets through.
+    return jobs.map((j) => byUrl.get(j.url) || (placeless(j) ? { ...j, location: '' } : j));
   },
 };

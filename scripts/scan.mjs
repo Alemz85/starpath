@@ -68,6 +68,8 @@ import {
   postingIdKey,
   companyRoleKey,
   lastSeenOn,
+  rowLocationTokens,
+  appendScanDate,
 } from './lib/merge-staging-core.mjs';
 import { parseScoreHistory } from './lib/targeting-core.mjs';
 import { parseAppRow } from './lib/tracker-core.mjs';
@@ -178,14 +180,19 @@ function saveHistory(columns, rows) {
  * changed the file since: re-read it under the lock and apply only this scan's
  * own changes to it.
  */
-function recordScan(scanned, { offers, reseen, date }) {
+function recordScan(scanned, { offers, reseen, stillOpen, date }) {
   withLockSync(lockPathFor(SCAN_HISTORY_PATH), () => {
     const now = loadHistory();
     now.columns = upgradeColumns(now.columns);
+    const rowNow = (idx) => now.urlToIndex.get(canonicalizeUrl(scanned.rows[idx].split('\t')[0]));
     const mine = new Map();
     for (const [idx, job] of reseen) {
-      const at = now.urlToIndex.get(canonicalizeUrl(scanned.rows[idx].split('\t')[0]));
+      const at = rowNow(idx);
       if (at !== undefined) mine.set(at, job);
+    }
+    for (const idx of stillOpen) {
+      const at = rowNow(idx);
+      if (at !== undefined && !mine.has(at)) now.rows[at] = appendScanDate(now.rows[at], date);
     }
     updateScanDates(now.rows, now.columns, mine, date);
     addToHistory(now, offers.filter((o) => !now.urlToIndex.has(canonicalizeUrl(o.url))), date);
@@ -480,6 +487,23 @@ export async function runScan({
     }
   }
 
+  // A role re-posted under a new id is still the same open job: keep the row we
+  // know it by fresh, or it would count as gone and come back as "new" in a month.
+  const markStillOpen = ({ key, places }) => {
+    const rows = (roleRows.get(key) || []).filter((idx) => {
+      const seenAt = rowLocationTokens(history.rows[idx], history.columns);
+      return places.size === 0 || seenAt.size === 0 || [...places].some((p) => seenAt.has(p));
+    });
+    const last = (idx) => lastSeenOn(history.rows[idx], history.columns);
+    if (rows.length) stillOpen.add(rows.reduce((a, b) => (last(b) > last(a) ? b : a)));
+  };
+  const roleRows = new Map();
+  history.rows.forEach((row, idx) => {
+    if (getCell(row, history.columns, 'status').startsWith('skipped_')) return;
+    const key = companyRoleKey(getCell(row, history.columns, 'company'), getCell(row, history.columns, 'title'));
+    if (key) roleRows.set(key, [...(roleRows.get(key) || []), idx]);
+  });
+
   // The ONE admission gate: blacklist → title → language → location → seen-set.
   const blacklistText = existsSync(BLACKLIST_PATH) ? readFileSync(BLACKLIST_PATH, 'utf-8') : '';
   const gate = gateFromPortals(config, { auditStats, blacklistText, seen });
@@ -519,6 +543,7 @@ export async function runScan({
   let totalReseen = 0;
   const newOffers = [];
   const reopened = [];          // postings the history knew, back in the inbox
+  const stillOpen = new Set();  // history rows whose role is on the board under another posting
   const reseen = new Map();     // history row index → fresh posting (scan_dates bump + back-fill)
   const batchByKey = new Map(); // (company, role) key → [{ offer, places }] kept this run (for location union)
   const errors = [];
@@ -580,7 +605,7 @@ export async function runScan({
           // request tells, so the verdict waits for it.
           const blockers = gate.seen.seenLocations.get(roleKey);
           if (provider.enrich && places.size === 0 && blockers && !blockers.has(ANY_LOCATION)) unsure.push(job);
-          else totalDupes++;
+          else { totalDupes++; markStillOpen({ key: roleKey, places }); }
           continue;
         }
         candidates.push(job);
@@ -602,6 +627,7 @@ export async function runScan({
         const c = gate.classify(job);
         if (c.decision !== 'new') {
           totalDupes++;
+          if (c.decision === 'duplicate-role' && !batchByKey.has(c.key)) markStillOpen(c);
           // The same role listed again in this very run, overlapping a city we
           // kept (or with no usable location): fold its extra cities into that
           // offer instead of dropping them. A new city of the role is its own
@@ -664,8 +690,8 @@ export async function runScan({
   // 5. Write results (ranked order — best matches first in pipeline + history)
   if (!dryRun) {
     appendToPipeline(rankedOffers);
-    if (newOffers.length > 0 || reseen.size > 0) {
-      recordScan(history, { offers: rankedOffers.filter((o) => newUrls.has(o.url)), reseen, date });
+    if (newOffers.length > 0 || reseen.size > 0 || stillOpen.size > 0) {
+      recordScan(history, { offers: rankedOffers.filter((o) => newUrls.has(o.url)), reseen, stillOpen, date });
     }
     if (serializeHealth(health) !== healthBefore) {
       writeFileSync(HEALTH_PATH, serializeHealth(health), 'utf-8');

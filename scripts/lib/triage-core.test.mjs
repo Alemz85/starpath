@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  unrankedPendingLines,
   parsePendingEntries,
   buildScanIndex,
   buildDedupKeySet,
@@ -373,4 +374,10 @@ test('triageOptsFromConfig with nothing configured leaves the core defaults in c
   assert.deepEqual(opts.weights, {})
   assert.equal('perCompanyCap' in opts, false)
   assert.equal(triageOptsFromConfig({ profile: { triage: { per_company_cap: -1 } } }).warnings.length, 1)
+})
+
+test('a [STALE] line is ranked; a pending line without a URL is reported, not lost', () => {
+  const text = '## Pending\n\n- [STALE] [ ] https://jobs.example.com/1 | Contoso | Data Analyst\n- [ ] local:jds/contoso-analyst.md | Contoso | Analyst\n- [x] local:jds/done.md\n\n## Processed\n- [ ] note\n'
+  assert.deepEqual(parsePendingEntries(text).map((e) => e.url), ['https://jobs.example.com/1'])
+  assert.deepEqual(unrankedPendingLines(text), ['- [ ] local:jds/contoso-analyst.md | Contoso | Analyst'])
 })
