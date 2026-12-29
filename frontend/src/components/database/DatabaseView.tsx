@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState, useMemo } from 'react'
-import { useDataStore } from '@/store/data'
+import { useDataStore, type PostingRef } from '@/store/data'
 import { useNavStore } from '@/store/nav'
 import { useDatabaseFilters, effectiveQuery, orderedChips } from '@/store/databaseFilters'
 import { useDiscardListing } from '@/components/shared/DiscardListingDialog'
@@ -13,14 +13,13 @@ import { ReportSlideOver } from '../reports/ReportSlideOver'
 import { RowActionPopover } from '@/components/shared/RowActionPopover'
 import { parseTokenQuery } from '@/lib/databaseQuery'
 import {
-  dedupeEntities,
+  markedRows,
   buildFacetOptions,
   buildActedKeys,
   filterAndGroupEntities,
   computeFacetCounts,
   flattenForExport,
 } from '@/lib/databaseRows'
-import { livenessKey } from '@/lib/scanHistory'
 import { EyeOff } from 'lucide-react'
 import { Button, PageHeader } from '@/components/ui'
 import type { ScoreEntry } from '@/types'
@@ -43,27 +42,13 @@ export function DatabaseView() {
   const showHidden    = useDatabaseFilters(s => s.showHidden)
   const setShowHidden = useDatabaseFilters(s => s.setShowHidden)
 
-  // Discarded listings never show; hidden ones only with "Show hidden" (then
-  // dimmed, with Unhide). Both sets are keyed by livenessKey(company, role),
-  // the liveness key, so one click covers every sibling row of the listing.
-  const scoreHistory = useMemo(
-    () => discarded.size === 0 && (hidden.size === 0 || showHidden)
-      ? scoreHistoryRaw
-      : scoreHistoryRaw.filter(r => {
-          const k = livenessKey(r.company, r.role)
-          return !discarded.has(k) && (showHidden || !hidden.has(k))
-        }),
+  // Discarded postings never show; hidden ones only with "Show hidden" (then
+  // dimmed, with Unhide). hiddenCount counts hidden listings still in the data,
+  // so the toggle's count is honest.
+  const { rows: scoreHistory, entities, hiddenCount } = useMemo(
+    () => markedRows(scoreHistoryRaw, { discarded, hidden }, showHidden),
     [scoreHistoryRaw, discarded, hidden, showHidden],
   )
-  // Hidden listings that are still in the data (so the toggle's count is honest).
-  const hiddenCount = useMemo(() => {
-    const keys = new Set<string>()
-    for (const r of scoreHistoryRaw) {
-      const k = livenessKey(r.company, r.role)
-      if (hidden.has(k) && !discarded.has(k)) keys.add(k)
-    }
-    return keys.size
-  }, [scoreHistoryRaw, hidden, discarded])
   // Once nothing is hidden the toggle goes away, so turn it off too: the next
   // Hide should hide.
   useEffect(() => {
@@ -100,13 +85,12 @@ export function DatabaseView() {
   const [popoverState, setPopoverState] = useState<{ entry: ScoreEntry; anchor: { x: number; y: number } } | null>(null)
   const [facetExpanded] = useState(true)
 
-  // Facet options, the engaged-key set, and the deduped entity universe —
-  // all pure derivations now living in lib/databaseRows. Multi-city entities
+  // Facet options and the engaged-key set —
+  // pure derivations living in lib/databaseRows. Multi-city entities
   // surface under every listed city; archetypes are bucketed via
   // canonicalizeArchetype so the chips stay readable.
   const options   = useMemo(() => buildFacetOptions(scoreHistory), [scoreHistory])
   const actedKeys = useMemo(() => buildActedKeys(applications),     [applications])
-  const entities  = useMemo(() => dedupeEntities(scoreHistory),     [scoreHistory])
 
   // Parse token query
   // Committed token chips plus the text still being typed.
@@ -119,8 +103,9 @@ export function DatabaseView() {
   const filtered = useMemo(
     () => filterAndGroupEntities(entities, {
       filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, liveness,
+      isHidden: e => hidden.covers(e),
     }),
-    [entities, filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, liveness],
+    [entities, filters, tokenFilters, freeText, showClosed, untappedOnly, actedKeys, liveness, hidden],
   )
 
   // Per-option facet counts (Amazon-style): each dimension counted with every
@@ -232,7 +217,7 @@ export function DatabaseView() {
           anchor={popoverState.anchor}
           onClose={() => setPopoverState(null)}
           onViewReport={() => setSelectedEntry(popoverState.entry)}
-          onDiscard={() => discard.request(popoverState.entry.company, popoverState.entry.role)}
+          onDiscard={() => discard.request(popoverState.entry.company, popoverState.entry.role, popoverState.entry)}
         />
       )}
       {discard.element}
@@ -311,7 +296,7 @@ function DatabaseTable({
   rows, setPopoverState, setSelectedEntry, onDiscard, popoverState, selectedEntry,
 }: {
   rows: ScoreEntry[]
-  onDiscard: (company: string, role: string) => void
+  onDiscard: (company: string, role: string, posting?: PostingRef) => void
   setPopoverState: React.Dispatch<React.SetStateAction<{ entry: ScoreEntry; anchor: { x: number; y: number } } | null>>
   setSelectedEntry: React.Dispatch<React.SetStateAction<ScoreEntry | null>>
   popoverState: { entry: ScoreEntry; anchor: { x: number; y: number } } | null
@@ -337,7 +322,7 @@ function DatabaseTable({
     [setSelectedEntry],
   )
   const onDiscardRow = useCallback(
-    (entry: ScoreEntry) => onDiscard(entry.company, entry.role),
+    (entry: ScoreEntry) => onDiscard(entry.company, entry.role, entry),
     [onDiscard],
   )
   const selectedId = popoverState

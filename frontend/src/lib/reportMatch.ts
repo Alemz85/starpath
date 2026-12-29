@@ -17,6 +17,7 @@
 // Pure, no I/O.
 
 import type { ReportFile } from '@/types'
+import { normalizeUrl } from './listingUrl'
 
 /** The characters `modes/scouting.md` § File Naming drops from a file name. */
 const FILENAME_DROP = /[()[\]:/\\?*"<>|]/g
@@ -108,6 +109,38 @@ export function resolveReport<R extends Pick<ReportFile, 'path' | 'company' | 'r
     if (hit) return hit
   }
   return reports.find(r => sameReportListing(r, listing)) ?? null
+}
+
+/** A posting URL in comparable form, or '' when there is none. */
+export function postingKey(url: string | null | undefined): string {
+  const u = (url ?? '').trim()
+  return /^https?:\/\//i.test(u) ? normalizeUrl(u) : ''
+}
+
+/** The posting URL behind a tracker row: rows carry none, but the report they
+ *  link does. '' when the row links no indexed report. */
+export function trackerRowUrl(
+  row: { report?: string },
+  reports: readonly Pick<ReportFile, 'path' | 'url'>[],
+): string {
+  const link = reportLinkTarget(row.report)
+  return (link && reports.find(r => normalizeReportPath(r.path) === link)?.url) || ''
+}
+
+/** The tracked application for a posting: same company + role, unless its
+ *  report shows it was for another posting with that title. */
+export function applicationOfListing<A extends { company: string; role: string; report?: string }>(
+  applications: readonly A[],
+  reports: readonly Pick<ReportFile, 'path' | 'url'>[],
+  listing: { company: string; role: string; url?: string },
+): A | null {
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+  const url = postingKey(listing.url)
+  return applications.find(a => {
+    if (!same(a.company, listing.company) || !same(a.role, listing.role)) return false
+    const appUrl = postingKey(trackerRowUrl(a, reports))
+    return !url || !appUrl || url === appUrl
+  }) ?? null
 }
 
 export const REPORT_TIER_DIRS = ['tier-1', 'tier-2', 'tier-3', 'tier-4'] as const

@@ -2,7 +2,12 @@ import { create } from 'zustand'
 import { ipc } from '@/lib/ipc'
 import { upsertApplicationRow, updateApplicationStatus } from '@/lib/applicationsDoc'
 import { livenessKey, deriveLiveness, countScansThisMonth } from '@/lib/scanHistory'
-import { addListingMark, parseListingMarks, removeListingMark } from '@/lib/listingMarks'
+import {
+  addListingMark, indexListingMarks, removeListingMark, resolveMarkedListing,
+  type ListingMarks, type MarkedListing,
+} from '@/lib/listingMarks'
+import { applicationOfListing } from '@/lib/reportMatch'
+import { localToday } from '@/lib/today'
 import { normalizeEligibility, normalizeVerdict } from '@/lib/scoreBands'
 import { normalizeTier } from '@/lib/tierLevers'
 import { canWriteNow } from './dataRoot'
@@ -23,6 +28,9 @@ export interface StatusChangeDetail {
   source?: 'app' | 'chat'
 }
 
+/** Which posting of a title a Hide / Discard is about. A ScoreEntry fits. */
+export type PostingRef = Pick<MarkedListing, 'url' | 'date'>
+
 interface DataState {
   scoreHistory: ScoreEntry[]
   scouting:     ScoutingEntry[]
@@ -31,13 +39,14 @@ interface DataState {
   reports:      ReportFile[]
   scansThisMonth: number   // unique scan-run dates in the current month
   liveness:     Record<string, 'active' | 'stale' | 'closed'>  // company|role key
-  /** Listings the user discarded (company|role keys, `data/discarded.tsv`).
-   *  Gone for good: the Database and Reports drop them. Their score-history
-   *  rows stay on disk so analytics keep counting them. */
-  discarded:    Set<string>
-  /** Listings the user hid (company|role keys, `data/hidden.tsv`): out of the
-   *  default Database and Reports view, back with Show hidden or Unhide. */
-  hidden:       Set<string>
+  /** Listings the user discarded (`data/discarded.tsv`). Gone for good: the
+   *  Database and Reports drop them. Their score-history rows stay on disk so
+   *  analytics keep counting them. Ask with `.covers(entry)`: a mark is about
+   *  a posting, not a title (lib/listingMarks). */
+  discarded:    ListingMarks
+  /** Listings the user hid (`data/hidden.tsv`): out of the default Database
+   *  and Reports view, back with Show hidden or Unhide. */
+  hidden:       ListingMarks
   /** Every status change on record (status-log.tsv beside applications.md),
    *  oldest first. Pair with `historyFor` / `rejectionStage` from
    *  `@/lib/statusLog` to read one application's history. */
@@ -87,15 +96,17 @@ interface DataState {
    *  scripts/lib/app-meta.mjs under the tracker lock; the store then holds
    *  the file's new state. Null when writes are off (demo). */
   updateAppMeta: (app: { num: number; company: string; role: string }, patch: AppMetaPatch) => Promise<AppMetaUpdateResult | null>
-  /** Hide a listing: added to data/hidden.tsv. Nothing else changes. */
-  hideListing: (company: string, role: string) => Promise<void>
-  /** Unhide: the listing's row leaves data/hidden.tsv. */
-  unhideListing: (company: string, role: string) => Promise<void>
+  /** Hide a listing: added to data/hidden.tsv. Nothing else changes. Pass the
+   *  row's `posting` (its URL and evaluation date) so the right one is marked
+   *  when two postings share a title; without it the newest one is meant. */
+  hideListing: (company: string, role: string, posting?: PostingRef) => Promise<void>
+  /** Unhide: the marks covering the listing leave data/hidden.tsv. */
+  unhideListing: (company: string, role: string, posting?: PostingRef) => Promise<void>
   /** Discard a listing for good: added to data/discarded.tsv (and taken out
    *  of hidden.tsv). A tracked application still open is moved to Discarded
    *  through the status ledger, so the move is logged; a rejected one keeps
    *  its status. Score-history rows stay so analytics remain intact. */
-  discardListing: (company: string, role: string) => Promise<void>
+  discardListing: (company: string, role: string, posting?: PostingRef) => Promise<void>
 }
 
 export const useDataStore = create<DataState>((set) => ({
@@ -106,8 +117,8 @@ export const useDataStore = create<DataState>((set) => ({
   reports:      [],
   scansThisMonth: 0,
   liveness:     {},
-  discarded:    new Set<string>(),
-  hidden:       new Set<string>(),
+  discarded:    indexListingMarks(null, []),
+  hidden:       indexListingMarks(null, []),
   statusLog:    [],
   appMeta:      [],
   listingDates: {},
@@ -195,67 +206,63 @@ export const useDataStore = create<DataState>((set) => ({
     return res
   },
 
-  hideListing: async (company, role) => {
+  hideListing: async (company, role, posting) => {
     if (!canWriteNow()) return
-    const path = 'data/hidden.tsv'
-    const raw = await ipc.readFile(path)
-    const next = addListingMark(raw, company, role, isoToday())
-    if (next !== (raw ?? '')) await ipc.writeFile(path, next)
-    const key = livenessKey(company, role)
-    set(state => ({ hidden: new Set(state.hidden).add(key) }))
+    const history = useDataStore.getState().scoreHistory
+    const listing = resolveMarkedListing({ company, role, url: posting?.url, date: posting?.date }, history)
+    const raw = await ipc.readFile(HIDDEN_PATH)
+    const next = addListingMark(raw, listing, localToday(), history)
+    if (next !== (raw ?? '')) await ipc.writeFile(HIDDEN_PATH, next)
+    set(state => ({ hidden: indexListingMarks(next, state.scoreHistory) }))
   },
 
-  unhideListing: async (company, role) => {
+  unhideListing: async (company, role, posting) => {
     if (!canWriteNow()) return
-    const path = 'data/hidden.tsv'
-    const raw = await ipc.readFile(path)
-    const next = removeListingMark(raw, company, role)
-    if (raw != null && next !== raw) await ipc.writeFile(path, next)
-    const key = livenessKey(company, role)
-    set(state => {
-      const hidden = new Set(state.hidden)
-      hidden.delete(key)
-      return { hidden }
-    })
+    const history = useDataStore.getState().scoreHistory
+    const listing = resolveMarkedListing({ company, role, url: posting?.url, date: posting?.date }, history)
+    const raw = await ipc.readFile(HIDDEN_PATH)
+    const next = removeListingMark(raw, listing, history)
+    if (raw != null && next !== raw) await ipc.writeFile(HIDDEN_PATH, next)
+    set(state => ({ hidden: indexListingMarks(next, state.scoreHistory) }))
   },
 
-  discardListing: async (company, role) => {
+  discardListing: async (company, role, posting) => {
     if (!canWriteNow()) return
-    const key = livenessKey(company, role)
+    const { scoreHistory: history, applications, reports } = useDataStore.getState()
+    const listing = resolveMarkedListing({ company, role, url: posting?.url, date: posting?.date }, history)
 
     // 1. The discard log, then out of the hidden log (a discarded listing is
     //    gone, not hidden).
-    const discardPath = 'data/discarded.tsv'
-    const rawDiscarded = await ipc.readFile(discardPath)
-    const nextDiscarded = addListingMark(rawDiscarded, company, role, isoToday())
-    if (nextDiscarded !== (rawDiscarded ?? '')) await ipc.writeFile(discardPath, nextDiscarded)
-    const hiddenPath = 'data/hidden.tsv'
-    const rawHidden = await ipc.readFile(hiddenPath)
-    const nextHidden = removeListingMark(rawHidden, company, role)
-    if (rawHidden != null && nextHidden !== rawHidden) await ipc.writeFile(hiddenPath, nextHidden)
+    const rawDiscarded = await ipc.readFile(DISCARDED_PATH)
+    const nextDiscarded = addListingMark(rawDiscarded, listing, localToday(), history)
+    if (nextDiscarded !== (rawDiscarded ?? '')) await ipc.writeFile(DISCARDED_PATH, nextDiscarded)
+    const rawHidden = await ipc.readFile(HIDDEN_PATH)
+    const nextHidden = removeListingMark(rawHidden, listing, history)
+    if (rawHidden != null && nextHidden !== rawHidden) await ipc.writeFile(HIDDEN_PATH, nextHidden)
 
     // 2. A tracked application still open moves to Discarded (logged in the
     //    status ledger, like the Applying board's discard). Rejected and
-    //    already-closed rows keep what they say.
-    const app = useDataStore.getState().applications.find(a => livenessKey(a.company, a.role) === key)
+    //    already-closed rows keep what they say, and so does an application
+    //    for another posting of the same title.
+    const app = applicationOfListing(applications, reports, listing)
     if (app && !DISCARD_KEEPS.has(app.status)) {
       await ipc.tracker.setStatus({ company: app.company, role: app.role, status: 'Discarded', note: 'discarded in the app', source: 'app' })
     }
 
     // 3. Drop it from view now; the watcher's resync confirms it.
-    set(state => {
-      const hidden = new Set(state.hidden)
-      hidden.delete(key)
-      return { discarded: new Set(state.discarded).add(key), hidden }
-    })
+    set(state => ({
+      discarded: indexListingMarks(nextDiscarded, state.scoreHistory),
+      hidden: indexListingMarks(nextHidden, state.scoreHistory),
+    }))
     await useDataStore.getState().refresh()
   },
 }))
 
+const HIDDEN_PATH = 'data/hidden.tsv'
+const DISCARDED_PATH = 'data/discarded.tsv'
+
 /** Statuses a discard leaves alone (the application already closed). */
 const DISCARD_KEEPS: ReadonlySet<AppStatus> = new Set<AppStatus>(['Rejected', 'Discarded', 'SKIP'])
-
-const isoToday = () => new Date().toISOString().slice(0, 10)
 
 let refreshInFlight: Promise<void> | null = null
 
@@ -285,8 +292,8 @@ async function loadAll() {
     reports:      (reportRows   ?? []).map(toReportFile),
     scansThisMonth: countScansThisMonth(scanHistRaw),
     liveness:     deriveLiveness(scanHistRaw),
-    discarded:    parseListingMarks(discardedRaw),
-    hidden:       parseListingMarks(hiddenRaw),
+    discarded:    indexListingMarks(discardedRaw, scoreHistory),
+    hidden:       indexListingMarks(hiddenRaw, scoreHistory),
     statusLog:    statusLog ?? [],
     appMeta:      appMeta ?? [],
   })

@@ -19,6 +19,8 @@ LOCK_FILE="$BATCH_DIR/batch-runner.pid"
 STATE_LOCK_DIR="$BATCH_DIR/.batch-state.lock"
 STATE_LOCK_PID_FILE="$STATE_LOCK_DIR/pid"
 STATE_LOCK_TIMEOUT_SECONDS=30
+# Present while this run has found Claude signed out: no further worker starts.
+AUTH_STOP_FILE="$BATCH_DIR/logs/.auth-stop"
 MAIN_PID="${BASHPID:-$$}"
 
 # Defaults
@@ -270,6 +272,13 @@ run_with_state_lock() {
   return "$status"
 }
 
+# A TSV with its tabs turned into unit separators, for `IFS=$'\037' read`. Tab is
+# whitespace to `read`: two tabs in a row (an empty cell) count as one, which
+# moved every later cell one column to the left.
+tsv_cells() {
+  tr '\t' '\037' < "$1"
+}
+
 # The posting a person saved for a URL parked for a browser read, once it is
 # back in Pending (`JD saved: jds/…` on its pipeline line); empty when none.
 saved_jd_for() {
@@ -314,13 +323,13 @@ get_retries() {
 max_state_report_num_unlocked() {
   local max_num=0
   if [[ -f "$STATE_FILE" ]]; then
-    while IFS=$'\t' read -r _ _ _ _ _ rnum _ _ _; do
+    while IFS=$'\037' read -r _ _ _ _ _ rnum _ _ _; do
       [[ "$rnum" =~ ^[0-9]+$ ]] || continue
       local n=$((10#$rnum))
       if (( n > max_num )); then
         max_num=$n
       fi
-    done < "$STATE_FILE"
+    done < <(tsv_cells "$STATE_FILE")
   fi
   printf '%s' "$max_num"
 }
@@ -362,7 +371,7 @@ state_file_target() {
 # Update or insert state for an offer.
 # Caller must hold STATE_LOCK_DIR while this runs.
 update_state_unlocked() {
-  local id="$1" url="$2" status="$3" started="$4" completed="$5" report_num="$6" score="$7" error="$8" retries="$9"
+  local id="$1" url="$2" status="$3" started="$4" completed="$5" report_num="$6" score="$7" error="${8:--}" retries="$9"
 
   if [[ ! -f "$STATE_FILE" ]]; then
     init_state
@@ -377,7 +386,7 @@ update_state_unlocked() {
   head -1 "$STATE_FILE" > "$tmp"
 
   # Process existing lines
-  while IFS=$'\t' read -r sid surl sstatus sstarted scompleted sreport sscore serror sretries; do
+  while IFS=$'\037' read -r sid surl sstatus sstarted scompleted sreport sscore serror sretries; do
     [[ "$sid" == "id" ]] && continue  # skip header
     if [[ "$sid" == "$id" ]]; then
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
@@ -385,9 +394,9 @@ update_state_unlocked() {
       found=true
     else
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-        "$sid" "$surl" "$sstatus" "$sstarted" "$scompleted" "$sreport" "$sscore" "$serror" "$sretries" >> "$tmp"
+        "$sid" "$surl" "$sstatus" "$sstarted" "$scompleted" "$sreport" "$sscore" "${serror:--}" "$sretries" >> "$tmp"
     fi
-  done < "$STATE_FILE"
+  done < <(tsv_cells "$STATE_FILE")
 
   if [[ "$found" == "false" ]]; then
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
@@ -420,8 +429,13 @@ reserve_report_num() {
 process_offer() {
   local id="$1" url="$2" source="$3" notes="$4"
 
+  # Another worker of this run found Claude signed out: leave the listing queued.
+  [[ -e "$AUTH_STOP_FILE" ]] && return 0
+
   local started_at
   started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  local status_before
+  status_before=$(get_status "$id")
   local retries
   retries=$(get_retries "$id")
   local report_num
@@ -503,7 +517,7 @@ process_offer() {
   # `score` is the worker's Priority (sqrt(match*ease)); a Blocked listing has no
   # Priority (score "-", verdict "blocked").
   local parsed
-  parsed=$(node "$PROJECT_DIR/scripts/parse-batch-result.mjs" "$log_file" 2>/dev/null || printf 'unknown\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\tcompleted\t-\n')
+  parsed=$(node "$PROJECT_DIR/scripts/parse-batch-result.mjs" "$log_file" 2>/dev/null || printf 'unknown\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\tfailed\tthe worker log could not be read\n')
   local p_status p_score p_in p_cc p_cr p_out p_cost p_dur p_turns p_verdict p_denied p_outcome p_rerror
   IFS=$'\t' read -r p_status p_score p_in p_cc p_cr p_out p_cost p_dur p_turns p_verdict p_denied p_outcome p_rerror <<< "$parsed"
 
@@ -521,8 +535,20 @@ process_offer() {
   append_usage_row "$id" "$report_num" "$completed_at" \
     "$p_status" "$p_score" "$p_verdict" "$p_in" "$p_cc" "$p_cr" "$p_out" "$p_cost" "$p_dur" "$p_turns" || true
 
+  # Claude is signed out. That says nothing about the listing, and every other
+  # one would die the same way: put it back as it was, spend no retry, and stop
+  # the batch (main exits 3 after its merges).
+  if [[ "$p_outcome" == "auth" ]]; then
+    [[ "$status_before" == "failed" ]] || status_before="pending"
+    update_state "$id" "$url" "$status_before" "$started_at" "-" "$report_num" "-" "claude-login-expired" "$retries"
+    : > "$AUTH_STOP_FILE"
+    echo "    🔑 Claude login expired: batch stopped, the listing stays queued (run: claude auth login)"
+    return 0
+  fi
+
   # A worker can exit 0 and still say `"status": "failed"` in its final JSON
-  # (JD unreachable, a denied call it reported, posting closed). Believe it:
+  # (JD unreachable, a denied call it reported, posting closed), or stop without
+  # any final JSON (nothing was evaluated). Believe it:
   # a failed run is retryable, not "completed". A posting that is closed is not
   # a failure to retry, so it is skipped with the reason; a listing the worker
   # skipped as already evaluated is skipped too, not counted completed.
@@ -531,7 +557,7 @@ process_offer() {
     case "$p_outcome" in
       failed)
         exit_code=125
-        worker_error="worker reported failure: ${p_rerror:--}"
+        worker_error="worker failed: ${p_rerror:--}"
         ;;
       closed)
         update_state "$id" "$url" "skipped" "$started_at" "$completed_at" "$report_num" "-" "posting-closed" "$retries"
@@ -592,6 +618,7 @@ process_offer() {
     else
       error_msg=$(tail -5 "$log_file" 2>/dev/null | tr '\n' ' ' | cut -c1-200 || echo "Unknown error (exit code $exit_code)")
     fi
+    [[ -n "${error_msg// /}" ]] || error_msg="no output (exit code $exit_code)"
     update_state "$id" "$url" "failed" "$started_at" "$completed_at" "$report_num" "-" "$error_msg" "$retries"
     if [[ $exit_code -eq 125 ]]; then
       echo "    ❌ Failed (attempt $retries, $error_msg)"
@@ -604,11 +631,28 @@ process_offer() {
 # Append one per-spawn token/cost accounting row to logs/usage.tsv.
 # Column order is defined by USAGE_TSV_HEADER in scripts/lib/batch-usage.mjs.
 USAGE_FILE="$LOGS_DIR/usage.tsv"
+USAGE_HEADER=$'timestamp\tbatch_id\treport_num\tstatus\tscore\tverdict\tinput_tokens\tcache_creation_tokens\tcache_read_tokens\toutput_tokens\tcost_usd\tduration_ms\tnum_turns'
+
+# A ledger started before the `verdict` column kept its 12-column header while
+# new rows got 13 cells, so readers took the cost from the wrong column. Give it
+# the current header; a 12-cell row gets an empty verdict, other rows stay.
+# Any header but that one is left alone.
+upgrade_usage_header() {
+  [[ -f "$USAGE_FILE" ]] || return 0
+  local old_header=${USAGE_HEADER/$'\tverdict'/}
+  [[ "$(head -1 "$USAGE_FILE")" == "$old_header" ]] || return 0
+  local tmp="$USAGE_FILE.tmp"
+  awk -F'\t' -v OFS='\t' -v header="$USAGE_HEADER" '
+    NR == 1 { print header; next }
+    NF == 12 { $5 = $5 OFS "-" }
+    { print }' "$USAGE_FILE" > "$tmp" && mv "$tmp" "$USAGE_FILE"
+}
+
 append_usage_row() {
   local id="$1" report_num="$2" ts="$3" status="$4" score="$5" verdict="$6"
   local in_tok="$7" cc_tok="$8" cr_tok="$9" out_tok="${10}" cost="${11}" dur="${12}" turns="${13}"
   if [[ ! -f "$USAGE_FILE" ]]; then
-    printf 'timestamp\tbatch_id\treport_num\tstatus\tscore\tverdict\tinput_tokens\tcache_creation_tokens\tcache_read_tokens\toutput_tokens\tcost_usd\tduration_ms\tnum_turns\n' > "$USAGE_FILE"
+    printf '%s\n' "$USAGE_HEADER" > "$USAGE_FILE"
   fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$ts" "$id" "$report_num" "$status" "$score" "$verdict" \
@@ -649,7 +693,7 @@ print_summary() {
   local total=0 completed=0 failed=0 pending=0 skipped=0
   local score_sum=0 score_count=0 blocked_count=0
 
-  while IFS=$'\t' read -r sid _ sstatus _ _ _ sscore _ _; do
+  while IFS=$'\037' read -r sid _ sstatus _ _ _ sscore _ _; do
     [[ "$sid" == "id" ]] && continue
     total=$((total + 1))
     case "$sstatus" in
@@ -665,7 +709,7 @@ print_summary() {
       skipped) skipped=$((skipped + 1)) ;;
       *) pending=$((pending + 1)) ;;
     esac
-  done < "$STATE_FILE"
+  done < <(tsv_cells "$STATE_FILE")
 
   echo "Total: $total | Completed: $completed | Failed: $failed | Skipped: $skipped | Pending: $pending"
 
@@ -686,6 +730,8 @@ main() {
 
   if [[ "$DRY_RUN" == "false" ]]; then
     acquire_lock
+    rm -f "$AUTH_STOP_FILE"
+    upgrade_usage_header || echo "WARN: could not update the header of $USAGE_FILE"
   fi
 
   init_state
@@ -711,7 +757,7 @@ main() {
   local -a pending_sources=()
   local -a pending_notes=()
 
-  while IFS=$'\t' read -r id url source notes; do
+  while IFS=$'\037' read -r id url source notes; do
     [[ "$id" == "id" ]] && continue  # skip header
     [[ -z "$id" || -z "$url" ]] && continue
 
@@ -757,7 +803,7 @@ main() {
         local retries
         retries=$(get_retries "$id")
         if (( retries >= MAX_RETRIES )); then
-          echo "SKIP #$id: failed and max retries reached (use --retry-failed to force)"
+          echo "SKIP #$id: failed and max retries reached (raise --max-retries to try it again)"
           continue
         fi
       fi
@@ -767,7 +813,7 @@ main() {
     pending_urls+=("$url")
     pending_sources+=("$source")
     pending_notes+=("$notes")
-  done < "$INPUT_FILE"
+  done < <(tsv_cells "$INPUT_FILE")
 
   local pending_count=${#pending_ids[@]}
 
@@ -797,6 +843,7 @@ main() {
   if (( PARALLEL <= 1 )); then
     # Sequential processing
     for i in "${!pending_ids[@]}"; do
+      [[ -e "$AUTH_STOP_FILE" ]] && break
       process_offer "${pending_ids[$i]}" "${pending_urls[$i]}" "${pending_sources[$i]}" "${pending_notes[$i]}"
     done
   else
@@ -823,6 +870,7 @@ main() {
         pid_ids=(${pid_ids[@]+"${pid_ids[@]}"})
         sleep 1
       done
+      [[ -e "$AUTH_STOP_FILE" ]] && break
 
       # Launch worker in background
       process_offer "${pending_ids[$i]}" "${pending_urls[$i]}" "${pending_sources[$i]}" "${pending_notes[$i]}" &
@@ -842,6 +890,12 @@ main() {
 
   # Print summary
   print_summary
+
+  if [[ -e "$AUTH_STOP_FILE" ]]; then
+    rm -f "$AUTH_STOP_FILE"
+    echo "ERROR: Claude is signed out. Run \`claude auth login\`, then start the batch again; the remaining listings are still queued."
+    exit 3
+  fi
 }
 
 main "$@"

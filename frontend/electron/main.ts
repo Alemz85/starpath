@@ -46,6 +46,10 @@ import { load as loadYaml } from 'js-yaml'
 import type { AgentMessage, MessageStatus, MessageStatusResult } from '../src/lib/messages'
 import type { AppMetaEntry, AppMetaPatch, AppMetaUpdateRequest, AppMetaUpdateResult } from '../src/lib/appMeta'
 import { openableUrl } from '../src/lib/listingUrl'
+import {
+  updateApplicationFieldsLocked, upsertApplicationLocked,
+  type ApplicationWriteResult, type TrackerModules,
+} from '../src/lib/trackerWrite'
 
 const execAsync = promisify(exec)
 
@@ -1021,6 +1025,36 @@ ipcMain.handle('tracker:amend-status', async (_e, req: unknown): Promise<StatusA
     return { ok: false, error: err.message, code: err.code ?? null }
   }
 })
+
+// Add / refresh an application row, or set its deadline and notes. The whole
+// read → transform → write runs here under the tracker lock
+// (src/lib/trackerWrite.ts), so a merge or a status change that lands between
+// the click and the write is kept.
+async function writeApplications(
+  write: (appsFile: string, mods: TrackerModules) => Promise<ApplicationWriteResult>,
+): Promise<ApplicationWriteResult> {
+  try {
+    const hit = await resolveForRenderer('data/applications.md')
+    if (!hit || !hit.s.repoPath) return { ok: false, error: 'No repo path configured', code: 'ENOREPO' }
+    const refusal = demoWriteRefusal(hit.s.kind, hit.r, hit.s.isPersonal)
+    if (refusal) return { ok: false, error: refusal, code: 'EDEMO' }
+    const [lock, atomic, ledger] = await Promise.all([
+      importRepoModule<TrackerModules['lock']>(hit.s.repoPath, 'scripts/lib/dir-lock.mjs'),
+      importRepoModule<TrackerModules['atomic']>(hit.s.repoPath, 'scripts/lib/write-file-atomic.mjs'),
+      importRepoModule<TrackerModules['ledger']>(hit.s.repoPath, 'scripts/lib/status-ledger.mjs'),
+    ])
+    return await write(hit.r.abs, { lock, atomic, ledger })
+  } catch (e) {
+    const err = e as Error & { code?: string }
+    return { ok: false, error: err.message, code: err.code ?? null }
+  }
+}
+
+ipcMain.handle('tracker:upsert-application', (_e, args: unknown) =>
+  writeApplications((file, mods) => upsertApplicationLocked(file, args, mods)))
+
+ipcMain.handle('tracker:update-application-fields', (_e, args: unknown) =>
+  writeApplications((file, mods) => updateApplicationFieldsLocked(file, args, mods)))
 
 ipcMain.handle('tracker:status-history', async (_e, query: unknown): Promise<StatusLogEntry[]> => {
   const q = (query && typeof query === 'object' ? query : {}) as StatusHistoryQuery

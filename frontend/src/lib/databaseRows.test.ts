@@ -507,3 +507,46 @@ test('buildFacetOptions lists the verdict and eligibility facets in fixed order'
   assert.deepEqual(opts.verdicts, ['go', 'stretch', 'solid', 'growth', 'thin', 'skip', 'blocked'])
   assert.deepEqual(opts.eligibilities, ['green', 'amber', 'red'])
 })
+
+// ─── Hide / Discard are about a posting, not a title ────────────────────────
+
+const markFile = (date: string, url = '') => `company\trole\tdate\turl\nNimbus Robotics\tData Graduate\t${date}\t${url}\n`
+const posting = (n: number, date: string, location: string, over = {}) => makeScoreEntry({
+  company: 'Nimbus Robotics', role: 'Data Graduate', date, location, url: `https://jobs.nimbus.test/${n}`,
+  match: 8, ease: 7, priority: 7.5, tier: 'T1', verdict: 'go', ...over,
+})
+const rowsFor = (history: ReturnType<typeof makeScoreEntry>[], raw: { hidden?: string; discarded?: string }, showHidden: boolean) => {
+  const hidden = indexListingMarks(raw.hidden ?? null, history)
+  const discarded = indexListingMarks(raw.discarded ?? null, history)
+  const m = markedRows(history, { hidden, discarded }, showHidden)
+  const grouped = filterAndGroupEntities(m.entities, {
+    filters: makeFilters(), tokenFilters: {}, freeText: '', showClosed: false,
+    untappedOnly: false, actedKeys: new Set(), liveness: {}, isHidden: e => hidden.covers(e),
+  })
+  return { ...m, grouped }
+}
+
+test('markedRows: a posting scored after a hide or discard shows, in another city or the same one', () => {
+  for (const city of ['Porto, Portugal', 'Lyon, France']) {
+    const history = [posting(1, '2031-03-01', 'Lyon, France'), posting(2, '2031-03-04', city)]
+    for (const raw of [{ hidden: markFile('2031-03-02') }, { discarded: markFile('2031-03-02') }]) {
+      const { grouped } = rowsFor(history, raw, false)
+      assert.deepEqual(grouped.map(r => r.url), ['https://jobs.nimbus.test/2'])
+      assert.equal(grouped[0].siblings, undefined)
+    }
+  }
+})
+
+test('markedRows: a re-scored hidden posting never covers the newer unmarked one', () => {
+  const history = [
+    posting(1, '2031-03-01', 'Lyon, France', { priority: 9 }),
+    posting(2, '2031-03-04', 'Lyon, France'),
+    posting(1, '2031-03-06', 'Lyon, France', { priority: 9 }),
+  ]
+  const hidden = markFile('2031-03-02', 'https://jobs.nimbus.test/1')
+  assert.deepEqual(rowsFor(history, { hidden }, false).grouped.map(r => r.url), ['https://jobs.nimbus.test/2'])
+  const shown = rowsFor(history, { hidden }, true)
+  assert.equal(shown.hiddenCount, 1)
+  assert.equal(shown.grouped[0].url, 'https://jobs.nimbus.test/2', 'the visible posting leads')
+  assert.deepEqual(shown.grouped[0].siblings?.map(r => r.url), ['https://jobs.nimbus.test/1'])
+})

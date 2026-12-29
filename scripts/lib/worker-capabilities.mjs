@@ -164,6 +164,7 @@ const EVAL_APP_COMMANDS = [
   'node scripts/cv-sync-check.mjs',
   'node scripts/check-liveness.mjs',
   'node scripts/triage-pipeline.mjs',
+  'npm run triage',
   'node scripts/rebuild-dedup-index.mjs',
   // Promotes a `go` hit through the locked, logged tracker path
   // (CLAUDE.md § Pipeline Integrity 2); the worker never edits the file.
@@ -293,8 +294,12 @@ export const WORKER_CAPABILITIES = {
       'node scripts/cv-sync-check.mjs',
       'node scripts/company-research.mjs check',
       'node scripts/check-story-bank.mjs',
+      // The posting text straight from the ATS (modes/_shared.md § Tools).
+      'node scripts/fetch-posting.mjs',
       ...AGENT_LOG,
       { exact: 'node scripts/outcomes.mjs --json' },
+      // The why table Prep reads past outcomes from (modes/interview-prep.md).
+      { exact: 'node scripts/outcomes.mjs --chat' },
       postMessage('apply'),
       { pattern: 'cp private/CV/applications/*.pdf output/*.pdf' },
     ],

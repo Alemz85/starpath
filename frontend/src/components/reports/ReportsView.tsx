@@ -18,7 +18,6 @@ import { CompanyLogo } from '@/components/shared/CompanyLogo'
 import { Button, Chip, Panel, PageHeader, SectionHeading, Segmented, Tip, isSecondaryClick, useContextMenu, type ContextMenuItemInput } from '@/components/ui'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { useDiscardListing } from '@/components/shared/DiscardListingDialog'
-import { livenessKey } from '@/lib/scanHistory'
 import { ReportSlideOver } from './ReportSlideOver'
 import { useSheetFocus } from './useSheetFocus'
 import {
@@ -28,6 +27,8 @@ import {
   type FixabilityRow,
 } from '@/lib/reportsList'
 import { reportFileStem, resolveReport } from '@/lib/reportMatch'
+import type { ListingMarks } from '@/lib/listingMarks'
+import { localToday } from '@/lib/today'
 import {
   normalizeEligibility, normalizeTier, parseEligibilityFlags,
 } from '@/lib/scoreBands'
@@ -269,15 +270,19 @@ export function ReportsView() {
   )
 
   // Hide and Discard act on the listing (the score-history row the report
-  // resolves to, else the report's own company and role), the same keys the
-  // Database uses. Discarded reports never show; hidden ones with Show hidden.
+  // resolves to, else the report's own name, URL and file date), the same rule
+  // the Database uses. Discarded reports never show; hidden ones with Show hidden.
   const listingOf = (r: DbReportRow & FixabilityRow) => ({
     company: r.scoreEntry?.company ?? r.company,
     role: r.scoreEntry?.role ?? r.role,
+    url: r.scoreEntry?.url || r.url,
+    date: r.scoreEntry?.date ?? localToday(new Date(r.mtime)),
   })
-  const marked = (set: Set<string>, r: DbReportRow & FixabilityRow) =>
-    set.has(livenessKey(r.company, r.role)) ||
-    (r.scoreEntry != null && set.has(livenessKey(r.scoreEntry.company, r.scoreEntry.role)))
+  const marked = (marks: ListingMarks, r: DbReportRow & FixabilityRow) => {
+    const listing = listingOf(r)
+    // A mark made while the report had no score row carries the report's spelling.
+    return marks.covers(listing) || marks.covers({ ...listing, company: r.company, role: r.role })
+  }
   const keptRows = useMemo(
     () => rowsWithFix.filter(r => !marked(discarded, r)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -360,10 +365,10 @@ export function ReportsView() {
           const store = useDataStore.getState()
           if (isHidden) {
             // Unhide every key the report answers to.
-            void store.unhideListing(listing.company, listing.role)
-            if (listing.company !== report.company || listing.role !== report.role) void store.unhideListing(report.company, report.role)
+            void store.unhideListing(listing.company, listing.role, listing)
+            if (listing.company !== report.company || listing.role !== report.role) void store.unhideListing(report.company, report.role, listing)
           } else {
-            void store.hideListing(listing.company, listing.role)
+            void store.hideListing(listing.company, listing.role, listing)
           }
         },
       },
@@ -373,7 +378,7 @@ export function ReportsView() {
         tone: 'danger',
         disabled: !canWrite,
         title: canWrite ? undefined : readOnlyTitle ?? undefined,
-        onSelect: () => discard.request(listing.company, listing.role),
+        onSelect: () => discard.request(listing.company, listing.role, listing),
       },
     ]
     return (

@@ -9,6 +9,7 @@ import type {
   StatusChangeRequest, StatusChangeResult, StatusHistoryQuery, StatusLogEntry,
   StatusAmendRequest, StatusAmendResult,
 } from './statusLog'
+import type { ApplicationFieldsArgs, ApplicationUpsertArgs, ApplicationWriteResult } from './trackerWrite'
 import type { ListingDatesMap, ListingDatesQuery } from './listingDates'
 import type { AgentMessage, MessageStatus, MessageStatusResult } from './messages'
 import type { AppMetaEntry, AppMetaUpdateRequest, AppMetaUpdateResult } from './appMeta'
@@ -97,6 +98,15 @@ export const ipc = {
      *  rejection recorded late, say). Only the status log changes. */
     amendStatus:   (req: StatusAmendRequest) =>
                      api().trackerAmendStatus(req) as Promise<StatusAmendResult | null>,
+    /** Add an application row, or refresh its score / report link. Main re-reads
+     *  applications.md under the tracker lock, applies upsertApplicationRow and
+     *  logs a new row's origin status; `content` is the file afterwards. */
+    upsertApplication: (args: ApplicationUpsertArgs) =>
+                     api().trackerUpsertApplication(args) as Promise<ApplicationWriteResult | null>,
+    /** Set the deadline / notes of a tracked application the same way
+     *  (`ENOAPP` when it isn't tracked). Status goes through `setStatus`. */
+    updateApplicationFields: (args: ApplicationFieldsArgs) =>
+                     api().trackerUpdateApplicationFields(args) as Promise<ApplicationWriteResult | null>,
   },
 
   /** Referral, timing and dated notes per application (application-meta.yml

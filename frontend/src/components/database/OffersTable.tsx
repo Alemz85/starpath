@@ -286,7 +286,7 @@ function BreakdownRow({
                   const live = LIVENESS_CHIP[s.livenessState ?? 'active']
                   return (
                     <button
-                      key={`${s.company}|${s.role}`}
+                      key={`${s.company}|${s.role}|${s.url}|${s.location}`}
                       type="button"
                       onClick={(evt) => onSelectSibling(s, evt)}
                       className={clsx(
@@ -343,7 +343,7 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
   // Hidden listings only reach the table with "Show hidden" on: dimmed, with
   // Unhide in place of Hide.
   const hidden = useDataStore(s => s.hidden)
-  const isHiddenRow = (e: ScoreEntry) => hidden.has(livenessKey(e.company, e.role))
+  const isHiddenRow = (e: ScoreEntry) => hidden.covers(e)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   // Batched peer-rank index — built ONCE per score-history change (dedupe +
@@ -450,7 +450,7 @@ export function OffersTable({ rows, onRowClick, onOpenReport, onDiscard, selecte
         title: canWrite ? undefined : readOnlyTitle ?? undefined,
         onSelect: () => {
           const store = useDataStore.getState()
-          void (isHiddenRow(entry) ? store.unhideListing : store.hideListing)(entry.company, entry.role)
+          void (isHiddenRow(entry) ? store.unhideListing : store.hideListing)(entry.company, entry.role, entry)
         },
       },
       {
