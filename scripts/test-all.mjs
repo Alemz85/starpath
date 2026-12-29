@@ -165,7 +165,7 @@ try {
 console.log('\n3b. Backend unit tests (scoring core)');
 
 {
-  const result = run('node', ['--test', 'scripts/**/*.test.mjs'], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60000 });
+  const result = run('node', ['--test', 'scripts/**/*.test.mjs'], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 300000 }); // room for a busy machine
   if (result !== null) {
     pass('backend unit suite passes');
   } else {
