@@ -90,7 +90,7 @@ test('assertAtsUrl: rejects wrong ATS host, http, creds, odd port, IP literals, 
 });
 
 test('ATS_HOSTS covers every type scan.mjs detects', () => {
-  assert.deepEqual(Object.keys(ATS_HOSTS).sort(), ['ashby', 'greenhouse', 'lever', 'smartrecruiters', 'workday']);
+  assert.deepEqual(Object.keys(ATS_HOSTS).sort(), ['amazon', 'ashby', 'deel', 'google-careers', 'greenhouse', 'lever', 'sitemap', 'smartrecruiters', 'workday']);
 });
 
 // ── guardedLookup ──────────────────────────────────────────────────────────

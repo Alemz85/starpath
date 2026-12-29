@@ -29,6 +29,7 @@
  * injectable, so the whole thing is unit-tested without a network.
  */
 
+import { SITEMAP_HOSTS } from './sitemap-sites.mjs';
 import https from 'node:https';
 import dns from 'node:dns';
 import net from 'node:net';
@@ -47,6 +48,11 @@ export const ATS_HOSTS = Object.freeze({
   lever: ['api.lever.co', 'api.eu.lever.co'],
   workday: ['*.myworkdayjobs.com'],
   smartrecruiters: ['api.smartrecruiters.com'],
+  // Career sites scan.mjs reads directly (scripts/providers).
+  amazon: ['www.amazon.jobs'],
+  deel: ['jobs.deel.com'],
+  'google-careers': ['www.google.com'],
+  sitemap: SITEMAP_HOSTS,
 });
 
 /**
@@ -73,6 +79,9 @@ export const ATS_PAGE_HOSTS = Object.freeze({
   amazon: ['amazon.jobs', 'www.amazon.jobs'],
   picnic: ['jobs.picnic.app'],
   factorial: ['careers.factorial.com'],
+  deel: ['jobs.deel.com'],
+  'google-careers': ['www.google.com'],
+  sitemap: SITEMAP_HOSTS,
 });
 
 export class HttpError extends Error {

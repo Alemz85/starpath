@@ -49,6 +49,7 @@ import {
   pickDisplayDate,
 } from './scan-history.mjs';
 import { parseLocationsCell } from './listing-fields.mjs';
+import { parsePostingUrl } from './ats-url.mjs';
 import { ANY_LOCATION, REOPEN_AFTER_DAYS, isCityPhrase, locationTokens, recordLocations, isNewLocation } from './location-identity.mjs';
 
 // The ORIGINAL scan-history header (8 columns): what every scan-history.tsv
@@ -95,6 +96,7 @@ export function workdayIdentityPath(hostname, pathname) {
  *  - lowercase scheme + host, drop a leading `www.`
  *  - strip tracking query params (keep functional ones like `jk`, `gh_jid`)
  *  - drop the fragment and any trailing slash on the path
+ *  - career sites in SLUGGED_SITES: host + posting id (locale and slug change)
  *  - Workday: drop the locale + career-site segments before `/job/`, so the
  *    stored page URL (`/<site>/job/…`) and the siteless form older scans wrote
  *    (`/job/…`) are ONE identity (see workdayIdentityPath)
@@ -104,6 +106,8 @@ const HOST_ALIASES = {
   'careers.factorialhr.com': 'careers.factorial.com',
   'careers.smartrecruiters.com': 'jobs.smartrecruiters.com',
 };
+
+const SLUGGED_SITES = new Set(['amazon', 'picnic', 'factorial']);
 
 export function canonicalizeUrl(raw) {
   if (!raw) return raw;
@@ -133,6 +137,9 @@ export function canonicalizeUrl(raw) {
   url.hostname = HOST_ALIASES[url.hostname] || url.hostname;
   url.hash = '';
   url.pathname = workdayIdentityPath(url.hostname, url.pathname);
+  // Career sites that hang a changing locale and title slug on a stable id.
+  const site = parsePostingUrl(url.toString());
+  if (SLUGGED_SITES.has(site?.ats)) return `https://${url.hostname}/${site.id}`;
 
   // Drop tracking params, keep the rest in a stable (sorted) order.
   const kept = [];

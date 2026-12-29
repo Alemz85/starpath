@@ -175,6 +175,10 @@ export function makeProviderCtx(provider, { http, api, entry, maxPages = DEFAULT
     /** The board's own posting-list request: carries the board's timeout and body cap. */
     getBoardJson: (url, opts) => http.getJson(url, withBoard(opts)),
     postBoardJson: (url, body, opts) => http.postJson(url, body, withBoard(opts)),
+    /** A public page of the site: `{status, headers, text}`; 404 and redirects come back, not thrown. */
+    getText: (url, opts) => http.getText(url, withType(opts)),
+    /** The board itself when it is a page or a sitemap, not JSON. */
+    getBoardText: (url, opts) => http.getText(url, withBoard(opts)),
     parallel: parallelFetch,
   };
 }

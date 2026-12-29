@@ -3,7 +3,8 @@
 /**
  * scan.mjs — Zero-token portal scanner
  *
- * Fetches Greenhouse, Ashby, Lever, Workday and SmartRecruiters APIs directly,
+ * Reads Greenhouse, Ashby, Lever, Workday, SmartRecruiters and a few career
+ * sites (Amazon, Google, Deel boards, public sitemaps) directly,
  * applies title filters from user/portals.yml, deduplicates against existing
  * history, ranks the survivors by relevance (best first), and appends them to
  * pipeline.md + scan-history.tsv.
