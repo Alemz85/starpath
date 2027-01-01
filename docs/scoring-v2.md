@@ -106,6 +106,8 @@ The type is the JD's `employment` fact (the same field `start_date` reads). Keys
 
 ### 1.3 Effects
 
+**Only the gate acts on a wall.** The steps before it (scan, title pass, relevance gate) never drop a listing for a start date, duration, graduation window or work permit, even when the user's files call it a red flag; otherwise the listing disappears with no row and no reason.
+
 - **red, scored through** → when `score_through_red` allows every red check (`eligibility.scored: true`; a language red only when every language that caused it is listed; never for an `except_employment` type), the listing stays `blocked` / `T4` with no Priority and no report file, but Match and Ease are scored and stored, so the Database still shows what that part of the market looks like. The app shows the scores with the red flag beside them and sorts them by √(Match × Ease). Absent block → no red listing is scored.
 - **red** → verdict `blocked`, tier `T4`, no Match / Ease / Priority, no report file. The row still lands in `data/score-history.tsv` and `data/scouting.md` with the blocking reason, so it shows in the app with its reason instead of a score. If the company is in `calibration.dream_companies` / `lower_tier_dream_companies` / `brand_affinity_companies`, the note starts `Revisit next cycle:`.
 - **amber** → scored normally; Ease −0.5 per amber check, max −1.0 (§3.3). Every `question`, amber ones first, goes into the report's Eligibility block.

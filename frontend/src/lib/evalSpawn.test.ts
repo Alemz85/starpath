@@ -176,6 +176,19 @@ test('the relevance gate tells a red listing the profile scores through to get i
   assert.ok(!p.includes('as Blocked, with its reason and no Match/Ease'), 'the old unconditional wording is gone')
 })
 
+test('a start date never discards a listing, not even as a stated red flag, a second reason or a title', () => {
+  for (const p of [inboxEvalPrompt('https://x.example/j', '2026-07-01'), filterAllPrompt('2026-07-01'), top5ReportsPrompt('2026-07-01')]) {
+    assert.ok(p.includes('unless that flag is about one of the walls'))
+    assert.ok(p.includes('never let one tip a borderline listing out'))
+  }
+  for (const p of [filterAllPrompt('2026-07-01'), top5ReportsPrompt('2026-07-01')]) {
+    assert.ok(p.includes('a start date or year in the title is never a reason to discard'))
+  }
+  const mode = (name: string) => readFileSync(fileURLToPath(new URL(`../../../modes/${name}.md`, import.meta.url)), 'utf8')
+  assert.match(mode('scan'), /The scan never judges eligibility or fit/)
+  assert.match(mode('pipeline'), /even when the user's own files list the wall as a red flag/)
+})
+
 const BUNDLE = readFileSync(fileURLToPath(new URL('../../../batch/batch-prompt.md', import.meta.url)), 'utf8')
 
 test('prompts name bundle steps by title, never by number, and each title exists in the bundle', () => {

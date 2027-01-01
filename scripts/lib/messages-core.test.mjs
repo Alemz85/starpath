@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  buildPost, buildUpdate, closedMessages, duplicateOf, findMessage, foldMessages, inferLinkKind, makeId,
+  boardReported, buildPost, buildUpdate, closedMessages, compactRecords, duplicateOf, findMessage, foldMessages, inferLinkKind, makeId,
   normalizeLink, openCount, openMessages, parseRecords, planUpdate, postFromSuggestion, renderList, serializeRecord,
   unescapeBreaks,
 } from './messages-core.mjs'
@@ -159,4 +159,35 @@ test('a body whose line breaks arrived as backslash-n gets real ones, on post an
   const post = buildPost({ title: 'T', body: 'A.\\nB.' }, { id: 'm-20310301-aaaaaaaa', now })
   assert.equal(post.body, 'A.\nB.')
   assert.equal(foldMessages([{ ...post, body: 'A.\\nB.' }])[0].body, 'A.\nB.')
+})
+
+test('compactRecords: a message closed over two weeks ago becomes a hidden stub that still blocks a repeat', () => {
+  const day = 24 * 60
+  const records = [
+    post('m-old', 0, { kind: 'alert', key: 'scan:board:contoso', body: 'Board moved, see https://jobs.example.com/contoso.', links: ['https://example.com/a'] }),
+    post('m-open', 0, { body: 'still open' }),
+    post('m-new', 0, { body: 'closed lately' }),
+    buildUpdate('m-old', 'resolved', { note: 'fixed', now: at(5) }),
+    buildUpdate('m-old', 'dismissed', { now: at(day) }),
+    buildUpdate('m-new', 'resolved', { note: 'done', now: at(10 * day) }),
+  ]
+  const { records: out, pruned } = compactRecords(records, { now: at(20 * day) })
+  assert.equal(pruned, 1)
+  const all = foldMessages(out)
+  const old = all.find((m) => m.id === 'm-old')
+  assert.deepEqual([old.pruned, old.status, old.body, old.history.length], [true, 'dismissed', '', 1])
+  assert.deepEqual(old.links.map((l) => l.target), ['https://example.com/a', 'https://jobs.example.com/contoso'])
+  assert.ok(duplicateOf(all, { key: 'scan:board:contoso' }), 'dismissed stays dismissed')
+  assert.deepEqual(closedMessages(all).map((m) => m.id), ['m-new'], 'the stub is not listed')
+  assert.equal(all.find((m) => m.id === 'm-open').body, 'still open')
+  assert.equal(all.find((m) => m.id === 'm-new').resolution_note, 'done')
+  assert.equal(compactRecords(out, { now: at(20 * day) }).pruned, 0, 'a second pass changes nothing')
+})
+
+test('boardReported: open or dismissed board alerts count, resolved ones and other names do not', () => {
+  const m = (key, status) => ({ key, status })
+  assert.ok(boardReported([m('scan:board:nimbus-robotics', 'dismissed')], 'Nimbus Robotics'))
+  assert.ok(boardReported([m('scan:board:empty-contoso-fabrikam', 'open')], 'Fabrikam'))
+  assert.ok(!boardReported([m('scan:board:contoso', 'resolved')], 'Contoso'))
+  assert.ok(!boardReported([m('scan:board:contosoland', 'open'), m('calib:contoso', 'open')], 'Contoso'))
 })

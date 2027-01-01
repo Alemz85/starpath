@@ -34,6 +34,8 @@ export interface AgentMessage {
   body: string
   links: MessageLink[]
   key?: string
+  /** Closed long ago: only a stub is left, kept so the problem isn't reported again. Never shown. */
+  pruned?: boolean
   status: MessageStatus
   updated_at: string
   resolved_at: string | null
@@ -72,7 +74,7 @@ const byCreatedDesc = (a: AgentMessage, b: AgentMessage) =>
 /** Open messages newest first; closed ones most recently closed first. */
 export function splitMessages(messages: readonly AgentMessage[]): { open: AgentMessage[]; closed: AgentMessage[] } {
   const open = messages.filter(m => m.status === 'open').sort(byCreatedDesc)
-  const closed = messages.filter(m => m.status !== 'open').sort((a, b) =>
+  const closed = messages.filter(m => m.status !== 'open' && !m.pruned).sort((a, b) =>
     (b.resolved_at ?? '').localeCompare(a.resolved_at ?? '') || b.id.localeCompare(a.id))
   return { open, closed }
 }

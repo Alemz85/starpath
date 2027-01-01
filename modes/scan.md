@@ -5,7 +5,7 @@
 > **Autonomous-mode contract.** This mode is spawned non-interactively from the starpath frontend (`shell:spawn` → `claude -p`), so no human is in the loop to answer questions. Follow these rules at all times:
 >
 > - **Don't ask the user any questions.** Not "want me to continue?", not "should I also do X?", not "want me to run the update next?". Make the call yourself or fall through to a sensible default.
-> - **Don't propose follow-up actions** at the end. Print a one-line completion summary (rows added, files written, exit code) and stop.
+> - **Don't propose follow-up actions** at the end. Print the short summary of § Resumen de salida and stop.
 > - **Don't run side-checks** like update polls, "first message of session" hooks, or unrelated diagnostics — they prompt for a reply nobody can give.
 > - If you genuinely cannot proceed without input — corrupted file, missing config, ambiguous instruction — write the blocker to stderr and exit non-zero so the spawn surfaces as a failed task. Don't loiter waiting.
 
@@ -127,12 +127,14 @@ Los niveles son aditivos — se ejecutan todos, los resultados se mezclan y dedu
       - **company**: después del " @ " en el título, o extraer del dominio/path
    c. Acumular en lista de candidatos (dedup con Nivel 1+2)
 
-   Después, para cada empresa en `tracked_companies` con `enabled: true`, sin `api:` y con `scan_query` (`scan_method: websearch`), lo mismo con su `scan_query`. Saltar las que el Nivel 2 ya leyó hoy (línea `✓ {empresa}` en la salida de `scan.mjs`). **Filtro de marca:** si la entrada tiene `brand: low`, no ejecutar su WebSearch (cada búsqueda cuesta tokens); anotarla en «Saltadas por marca baja» del resumen. Excepción: en un FILTERED RUN que nombra la empresa explícitamente, ejecutarla igualmente.
+   Después, para cada empresa en `tracked_companies` con `enabled: true`, sin `api:` y con `scan_query` (`scan_method: websearch`), lo mismo con su `scan_query`. Saltar las que el Nivel 2 ya leyó hoy (línea `✓ {empresa}` en la salida de `scan.mjs`). **Filtro de marca:** si la entrada tiene `brand: low`, no ejecutar su WebSearch (cada búsqueda cuesta tokens). Excepción: en un FILTERED RUN que nombra la empresa explícitamente, ejecutarla igualmente.
 
 6. **Filtrar por título** usando `title_filter` de `user/portals.yml`:
    - Al menos 1 keyword de `positive` debe aparecer en el título (case-insensitive)
    - 0 keywords de `negative` deben aparecer
    - `seniority_boost` keywords dan prioridad pero no son obligatorios
+
+6.5. **The scan never judges eligibility or fit.** A candidate is dropped only by the filters of `user/portals.yml` (title, language, location), by dedup (step 7) or because the posting is closed (step 7.5). A start date the user can't make, a duration, a graduation window, an enrolment or a work-permit condition is **never** a reason to leave a listing out, whatever `user/profile.yml`, `user/_profile.md` or a comment in `user/portals.yml` says about availability. Neither is a role that looks off-target: the evaluation decides that after reading the posting. Listings behind such a wall are wanted: the eligibility gate logs them as Blocked with the reason (and scores them when the profile's `eligibility.score_through_red` says so), which is how the user learns who hires for which role, and when. So a live January start goes into the pipeline like any other; one that can't be verified goes through the «No verificables» step.
 
 7. **Deduplicar** contra 3 fuentes:
    - `scan-history.tsv` → URL exacta ya vista
@@ -147,7 +149,7 @@ Los niveles son aditivos — se ejecutan todos, los resultados se mezclan y dedu
 
    **Después, solo si el script no decidió:** con navegador, Playwright (abajo); sin navegador (app / `claude -p`), `WebFetch` de la página, que para Ashby, Lever y Greenhouse llega vacía (SPAs), así que esas URLs no pueden confirmarse sin el script: tratarlas como «No verificables».
 
-   **«No verificables»: un aviso por oferta, una sola vez.** Sin navegador, para cada oferta que ni el script ni `WebFetch` pudieron leer, ejecutar el comando siguiente (uno por oferta, valores entre comillas simples) y listarla en el resumen con lo que responda:
+   **«No verificables»: un aviso por oferta, una sola vez.** Sin navegador, para cada oferta que ni el script ni `WebFetch` pudieron leer, ejecutar el comando siguiente (uno por oferta, valores entre comillas simples):
 
    `node scripts/messages.mjs post --source scan --listing '<url>' --company '<Company>' --role '<título>' --why '<qué falló, en pocas palabras>' --location '<ciudad, si se conoce>'`
 
@@ -165,7 +167,7 @@ Los niveles son aditivos — se ejecutan todos, los resultados se mezclan y dedu
    d. Si expirada: registrar en `scan-history.tsv` con status `skipped_expired` y descartar
    e. Si activa: continuar al paso 8
 
-   **No interrumpir el scan entero si una URL falla.** Si `browser_navigate` da error (timeout, 403, etc.), no registrarla (no es expirada, es no verificable), anotarla en el resumen y continuar con la siguiente.
+   **No interrumpir el scan entero si una URL falla.** Si `browser_navigate` da error (timeout, 403, etc.), no registrarla (no es expirada, es no verificable: paso «No verificables») y continuar con la siguiente.
 
 8. **Para cada oferta nueva verificada que pase filtros**:
    a. Add to the `pipeline.md` "Pending" section: `- [ ] {url} | {company} | {title}`
@@ -206,27 +208,25 @@ https://...	2026-02-10	WebSearch — AI PM	PM AI	ClosedCo		skipped_expired	2026-
 
 ## When something blocks you
 
-**If something blocks you, tell the user in Messages.** When this runs from the app, nobody reads your final output, so a question or "what I need from you" there goes unanswered. If a tool call is denied, a step fails in a way only the user can fix, or you need their decision, post ONE message and keep going with whatever you can still do: `node scripts/messages.mjs post --source scan --kind alert --title "…" --body "…" --key scan:<topic>`. The key names the problem, never the date (`scan:board:<company>` for a board that stopped answering), so a problem the user already saw or dismissed is not posted again by the next scan. Postings you could not read are not blockers: they go through `--listing` (step 7.5). The body says what you finished, what is left undone (list the companies or candidates not processed) and what you need from them. Never work around a denial (for example by writing a file another way); the message is the way out. Permissions are per command: one denied command does not block the others, and `node scripts/messages.mjs post --source scan` is always allowed. A denied side check that this mode does not require (a diagnostic, a listing of logs) is not a blocker either: note it in the summary and go on with the scan.
+**If something blocks you, tell the user in Messages.** When this runs from the app, nobody reads your final output, so a question or "what I need from you" there goes unanswered. If a tool call is denied, a step fails in a way only the user can fix, or you need their decision, post ONE message and keep going with whatever you can still do: `node scripts/messages.mjs post --source scan --kind alert --title "…" --body "…" --key scan:<topic>`. The key names the problem, never the date (`scan:board:<company>` for a board that stopped answering, one message per board), so a problem the user already saw or dismissed is not posted again by the next scan. Postings you could not read are not blockers: they go through `--listing` (step 7.5). The body says what you finished, what is left undone (list the companies or candidates not processed) and what you need from them. Never work around a denial (for example by writing a file another way); the message is the way out. Permissions are per command: one denied command does not block the others, and `node scripts/messages.mjs post --source scan` is always allowed. A denied side check that this mode does not require (a diagnostic, a listing of logs) is not a blocker either: note it in the summary and go on with the scan.
 
 ## Resumen de salida
 
-```
-Portal Scan — {YYYY-MM-DD}
-━━━━━━━━━━━━━━━━━━━━━━━━━━
-Queries ejecutados: N
-Ofertas encontradas: N total
-Filtradas por título: N relevantes
-Duplicadas: N (ya evaluadas o en pipeline)
-Expiradas descartadas: N (links muertos, Nivel 3)
-Saltadas por marca baja: N (brand: low, sin WebSearch) — {empresas}
-No verificables: N (403 / timeout — revisar con navegador)
-Nuevas añadidas a pipeline.md: N
+The final message is for someone who reads one of these after every scan. It says what was added and nothing they already know. Plain text, no Markdown symbols (Activity shows them raw), in this shape:
 
-  + {company} | {title} | {query_name}
-  ...
-
-→ Ejecuta /career-ops pipeline para evaluar las nuevas ofertas.
 ```
+{N} new listings
++ {Company} | {title} | {city}
+
+Needs attention
+- {one sentence: what is wrong and what it costs the user}
+```
+
+- Nothing added: the whole first part is `No new listings.`
+- **Read the inbox first:** run `node scripts/messages.mjs list`. Whatever is there, open or closed, was already reported: leave it out of the summary and don't post it again.
+- `Needs attention` is only for something new and worrying: a board that started failing, a level that didn't run, a file that couldn't be written. Post it to Messages too (next section up). With nothing new to report, drop the section, heading included.
+- **Never include:** counts of postings read, filtered or duplicated; the queries or companies covered or skipped; listings already seen, closed or unverifiable (the `--listing` alert covers those); boards that were already empty in earlier scans; upcoming windows; what to run next.
+- Keep the text between steps to a few words, or none.
 
 ## Digest «¿qué hay nuevo y vale mi tiempo?»
 
@@ -273,7 +273,7 @@ Cada empresa en `tracked_companies` debe tener `careers_url` — la URL directa 
 4. **Guardar la URL encontrada en user/portals.yml** para futuros scans
 
 **Si `careers_url` devuelve 404 o redirect:**
-1. Anotar en el resumen de salida
+1. Si es un problema nuevo, avisar en Messages (`scan:board:<company>`)
 2. Intentar scan_query como fallback
 3. Marcar para actualización manual
 

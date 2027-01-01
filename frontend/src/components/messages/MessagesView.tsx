@@ -97,7 +97,7 @@ export function MessagesView() {
               title={tab === 'open' ? 'Nothing needs you' : 'No closed messages yet'}
               hint={tab === 'open'
                 ? 'When an agent gets stuck, finds an important issue, or wants your OK before changing something, it leaves a note here.'
-                : 'Messages you resolve or dismiss are kept here.'}
+                : 'Messages you resolve or dismiss stay here for two weeks.'}
             />
           ) : tab === 'open' ? (
             <div className="flex flex-col gap-3">

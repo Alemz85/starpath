@@ -19,9 +19,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, openSync
 import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { acquireLock, lockPathFor, withLockSync } from './dir-lock.mjs'
-import { resolveWriteTarget } from './write-file-atomic.mjs'
+import { resolveWriteTarget, writeFileAtomic } from './write-file-atomic.mjs'
 import {
-  buildPost, duplicateOf, foldMessages, makeId, parseRecords, planUpdate, serializeRecord,
+  buildPost, compactRecords, duplicateOf, foldMessages, makeId, parseRecords, planUpdate, serializeRecord,
 } from './messages-core.mjs'
 
 export const MESSAGES_REL = 'data/agent-messages.jsonl'
@@ -61,6 +61,25 @@ function newId(now) {
   return makeId(now, randomBytes(4).toString('hex'))
 }
 
+/**
+ * Cut long-closed messages down to their stubs, inside a lock already held.
+ * Runs after every write, so the file stays small on its own. Returns the count.
+ */
+export function pruneMessagesUnlocked(file, { now = new Date() } = {}) {
+  if (!existsSync(file)) return 0
+  const { records, skipped } = parseRecords(readFileSync(file, 'utf-8'))
+  // A line this version can't read may be a newer record: never drop it.
+  if (skipped > 0) return 0
+  const r = compactRecords(records, { now })
+  if (r.pruned > 0) writeFileAtomic(file, r.records.map(serializeRecord).join(''))
+  return r.pruned
+}
+
+/** Prune (sync, takes the lock). */
+export function pruneMessages(file, opts = {}) {
+  return withLockSync(lockPathFor(file), () => pruneMessagesUnlocked(file, opts), { label: 'messages prune', ...opts.lockOpts })
+}
+
 /* ───── Post ─────────────────────────────────────────────────────── */
 
 /** Post inside a lock already held. Returns { posted, message }. */
@@ -72,6 +91,7 @@ export function postMessageUnlocked(file, input, { now = new Date(), id } = {}) 
   const dup = duplicateOf(messages, record)
   if (dup) return { posted: false, message: dup }
   appendRecord(file, record)
+  pruneMessagesUnlocked(file, { now })
   return { posted: true, message: foldMessages([record])[0] }
 }
 
@@ -94,7 +114,9 @@ export function setMessageStatusUnlocked(file, ref, status, { note = '', now = n
   const { message, record } = planUpdate(messages, ref, status, { note, now })
   if (!record) return { changed: false, message }
   appendRecord(file, record)
-  return { changed: true, message: readMessages(file).find((m) => m.id === message.id) ?? message }
+  const after = readMessages(file).find((m) => m.id === message.id) ?? message
+  pruneMessagesUnlocked(file, { now })
+  return { changed: true, message: after }
 }
 
 /** Resolve / dismiss / reopen a message (sync, takes the lock). */

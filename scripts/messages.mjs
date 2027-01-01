@@ -23,6 +23,8 @@
  *   node scripts/messages.mjs dismiss <id> [--note "…"]
  *   node scripts/messages.mjs reopen <id>
  *   node scripts/messages.mjs count [--json]
+ *   node scripts/messages.mjs prune
+ *        Cut messages closed over two weeks ago to hidden stubs now (every write does it too).
  *
  * Every command takes --json for machine-readable output.
  * <id> may be a unique prefix or the hex suffix. A post with --key is skipped
@@ -39,7 +41,7 @@ import { gateFromPortals } from './lib/admission-gate.mjs'
 import { isUnreadablePostingsPost, parkMessage, scanAlertVerdict } from './lib/browser-read-core.mjs'
 import { dataRootFor, repoRootFrom } from './lib/data-root.mjs'
 import { closedMessages, findMessage, openCount, openMessages, renderList, sortNewestFirst } from './lib/messages-core.mjs'
-import { messagesPathFor, postMessage, readMessages, setMessageStatus } from './lib/messages-store.mjs'
+import { messagesPathFor, postMessage, pruneMessages, readMessages, setMessageStatus } from './lib/messages-store.mjs'
 
 const argv = process.argv.slice(2)
 const VALUE_FLAGS = new Set(['--title', '--body', '--body-file', '--kind', '--source', '--link', '--key', '--note', '--from-json',
@@ -59,7 +61,7 @@ const FILE = messagesPathFor(ROOT)
 
 function usage(msg) {
   if (msg) console.error(`error: ${msg}`)
-  console.error('usage: node scripts/messages.mjs post --title "…" [--body …] [--kind …] [--link …] | list [--open|--closed] | show <id> | resolve <id> [--note …] | dismiss <id> | reopen <id> | count')
+  console.error('usage: node scripts/messages.mjs post --title "…" [--body …] [--kind …] [--link …] | list [--open|--closed] | show <id> | resolve <id> [--note …] | dismiss <id> | reopen <id> | count | prune')
   process.exit(1)
 }
 
@@ -124,7 +126,7 @@ function main() {
       const all = readMessages(FILE)
       const list = argv.includes('--open') ? openMessages(all)
         : argv.includes('--closed') ? closedMessages(all)
-        : sortNewestFirst(all)
+        : sortNewestFirst(all.filter((m) => !m.pruned))
       if (JSON_OUT) return console.log(JSON.stringify(list))
       console.log(renderList(list, { showBody: argv.includes('--full') }))
       return
@@ -143,6 +145,11 @@ function main() {
       const { changed, message } = setMessageStatus(FILE, positional[1], status, { note: flag('--note') ?? '' })
       if (JSON_OUT) return console.log(JSON.stringify({ changed, message }))
       console.log(changed ? `${message.id} is now ${message.status}` : `${message.id} was already ${message.status}`)
+      return
+    }
+    case 'prune': {
+      const n = pruneMessages(FILE)
+      console.log(JSON_OUT ? JSON.stringify({ pruned: n }) : `${n} old closed message${n === 1 ? '' : 's'} removed`)
       return
     }
     case 'count': {

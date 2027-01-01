@@ -274,6 +274,8 @@ export const WORKER_CAPABILITIES = {
       'node scripts/fetch-posting.mjs',
       ...AGENT_LOG,
       postMessage('scan'),
+      // Read-only: what the user was already told, so a scan doesn't repeat it.
+      { exact: 'node scripts/messages.mjs list' },
     ],
     web: 'fetch+search',
     deny: ['Edit(./user/cv.md)', 'Edit(./user/profile.yml)', 'Edit(./user/_profile.md)', ...TRACKERS.map((p) => `Edit(./${p})`)],

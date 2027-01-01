@@ -14,6 +14,7 @@ test('splitMessages: open newest first, closed most recently closed first', () =
     msg('b', { created_at: '2026-07-10T10:00:00Z' }),
     msg('c', { status: 'resolved', resolved_at: '2026-07-11T00:00:00Z' }),
     msg('d', { status: 'dismissed', resolved_at: '2026-07-12T00:00:00Z' }),
+    msg('stub', { status: 'dismissed', resolved_at: '2026-07-01T00:00:00Z', pruned: true }),
   ])
   assert.deepEqual(open.map(m => m.id), ['b', 'a'])
   assert.deepEqual(closed.map(m => m.id), ['d', 'c'])

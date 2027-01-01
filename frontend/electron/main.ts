@@ -1211,7 +1211,7 @@ ipcMain.handle('app-meta:update', async (_e, req: unknown): Promise<AppMetaUpdat
 
 // ─── IPC: Messages ───────────────────────────────────────────────────────────
 //
-// Agent → user notes in data/agent-messages.jsonl (append-only; the current
+// Agent → user notes in data/agent-messages.jsonl (appended; old closed ones pruned; the current
 // state is a fold of post + update records). Main runs the same code as
 // `npm run messages` (scripts/lib/messages-store.mjs): reads fold the file,
 // Resolve / Dismiss / Reopen append an update under the file's dir lock.
