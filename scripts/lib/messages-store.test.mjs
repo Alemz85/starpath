@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { messagesPathFor, postMessage, postMessageAsync, readMessages, setMessageStatus, setMessageStatusAsync } from './messages-store.mjs'
+import { messagesPathFor, postMessage, postMessageAsync, pruneMessages, readMessages, setMessageStatus, setMessageStatusAsync } from './messages-store.mjs'
 import { lockPathFor, tryAcquire } from './dir-lock.mjs'
 
 const CLI = fileURLToPath(new URL('../messages.mjs', import.meta.url))
@@ -173,5 +173,27 @@ test('CLI --listing: a scan reports an unreadable posting once, and only one the
     assert.match(free.stderr, /--listing/)
     assert.equal(run('--title', 'Contoso board stopped answering', '--body', 'HTTP 404', '--key', 'scan:board:contoso').status, 0)
     assert.equal(readMessages(messagesPathFor(root)).length, 2)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('old closed messages are pruned by the next write, never past a line this version cannot read', () => {
+  const root = makeRoot()
+  try {
+    const file = messagesPathFor(root)
+    const ago = (days) => new Date(Date.now() - days * 86_400_000)
+    const { message } = postMessage(file, { title: 'Contoso board is empty', kind: 'alert', key: 'scan:board:contoso', body: 'long text '.repeat(50) }, { now: ago(40) })
+    setMessageStatus(file, message.id, 'dismissed', { now: ago(30) })
+    const size = readFileSync(file, 'utf-8').length
+
+    appendFileSync(file, '{"type":"future","id":"m-x"}\n')
+    assert.equal(pruneMessages(file), 0, 'an unknown record leaves the file alone')
+    writeFileSync(file, readFileSync(file, 'utf-8').replace('{"type":"future","id":"m-x"}\n', ''))
+
+    postMessage(file, { title: 'Something new' })
+    assert.ok(readFileSync(file, 'utf-8').length < size)
+    assert.ok(lstatSync(join(root, 'data')).isSymbolicLink())
+    const run = (...a) => spawnSync(process.execPath, [CLI, ...a], { env: { ...process.env, CAREER_OPS_ROOT: root }, encoding: 'utf-8' }).stdout
+    assert.ok(!run('list').includes('Contoso'))
+    assert.match(run('post', '--title', 'Contoso board is empty', '--key', 'scan:board:contoso'), /^skipped/)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

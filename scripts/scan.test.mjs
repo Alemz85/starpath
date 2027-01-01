@@ -345,7 +345,9 @@ test('an old 8-column scan-history is upgraded in place; re-seen rows are bumped
 
 test('the same ATS posting id under a renamed URL is a re-seen bump, not a new pipeline entry', async () => {
   const header = HISTORY_COLUMNS.join('\t');
-  const oldRow = ['https://boards.example.com/nimbus/old-slug', '2026-09-01', 'greenhouse-api', 'Ops Analyst (old title)', 'Nimbus Robotics', 'Aldervale', 'added', '2026-09-01', '', '', '4417', '', ''].join('\t');
+  // Relative: a posting unseen for 120 days counts as reopened.
+  const seen = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
+  const oldRow = ['https://boards.example.com/nimbus/old-slug', seen, 'greenhouse-api', 'Ops Analyst (old title)', 'Nimbus Robotics', 'Aldervale', 'added', seen, '', '', '4417', '', ''].join('\t');
   const dir = sandbox(`${header}\n${oldRow}\n`);
   try {
     const { rankedOffers } = await inDir(dir, () => runScan({ argv: ['--dry-run'], http: fakeClient(TABLE), log: quiet }));

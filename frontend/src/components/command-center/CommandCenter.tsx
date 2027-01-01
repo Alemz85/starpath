@@ -356,7 +356,7 @@ function FilteredScanButton({ disabled, title }: { disabled?: boolean; title?: s
       `Skip every other tracked_company. Skip the search_queries section entirely. ` +
       `For each named company, follow its scan_method (websearch → WebSearch with the company's scan_query). For every company that is not websearch, run ` +
       `node scripts/scan.mjs --company '<name>' once: it reads the board, filters, dedups and writes the pipeline itself. ` +
-      `Append new URLs to data/pipeline.md per the standard scan mode; respect data/scan-history.tsv for dedup.`
+      `Append new URLs to data/pipeline.md per the standard scan mode; respect data/scan-history.tsv for dedup. Never leave a listing out for its start date.`
     start(FILTERED_SCAN_ID, `Filtered scan (${selected.size})`, 'claude', claudeArgs(slash, 'sonnet', 'scan'))
     setOpen(false)
   }

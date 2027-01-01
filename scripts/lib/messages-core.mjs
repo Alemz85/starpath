@@ -16,7 +16,10 @@
  *
  * A message's current state is the fold of its post and every later update
  * (status open | resolved | dismissed, plus resolved_at / resolution_note).
- * History is never rewritten. `key` is an optional stable dedupe key: a post
+ * History is rewritten in one case only: two weeks after a message is closed,
+ * `compactRecords` cuts it down to a stub (title, key and the URLs it named; no
+ * body or note, `pruned: true`). Stubs are hidden from every list, and exist so
+ * that a dismissed problem is not reported again. `key` is an optional stable dedupe key: a post
  * whose key matches a message that is still open, or that the user
  * dismissed, is a no-op (calibrate re-running, a scheduler retry).
  *
@@ -190,6 +193,7 @@ export function foldMessages(records) {
         body: unescapeBreaks(r.body),
         links: (Array.isArray(r.links) ? r.links : []).map(normalizeLink).filter(Boolean),
         ...(r.key ? { key: String(r.key) } : {}),
+        ...(r.pruned ? { pruned: true } : {}),
         status: 'open',
         updated_at: r.created_at,
         resolved_at: null,
@@ -214,6 +218,46 @@ export function foldMessages(records) {
   return [...byId.values()]
 }
 
+/* ───── Pruning ──────────────────────────────────────────────────── */
+
+/** How long a closed message stays readable before only its stub is kept. */
+export const KEEP_CLOSED_DAYS = 14
+
+const URL_RE = /https?:\/\/[^\s<>"'`)\]|\\]+/g
+
+/**
+ * The records with every message closed more than `days` ago cut to a stub: one
+ * post and its last status. `pruned` is how many messages that cut (0 = leave
+ * the file alone). Open messages and recently closed ones are untouched.
+ */
+export function compactRecords(records, { now, days = KEEP_CLOSED_DAYS }) {
+  const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString()
+  const due = new Map(foldMessages(records)
+    .filter((m) => m.status !== 'open' && !m.pruned && str(m.resolved_at) < cutoff)
+    .map((m) => [m.id, m]))
+  const out = []
+  const done = new Set()
+  for (const r of records) {
+    const m = due.get(r.id)
+    if (!m) { out.push(r); continue }
+    if (done.has(m.id)) continue
+    done.add(m.id)
+    const urls = [...m.links.filter((l) => l.kind === 'url').map((l) => l.target), ...(m.body.match(URL_RE) ?? []).map((u) => u.replace(/[.,;:]+$/, ''))]
+    out.push({
+      type: 'post', id: m.id, created_at: m.created_at, source: m.source, kind: m.kind, title: m.title, body: '',
+      links: [...new Set(urls)], ...(m.key ? { key: m.key } : {}), pruned: true,
+    })
+    out.push({ type: 'update', id: m.id, at: m.resolved_at, status: m.status })
+  }
+  return { records: out, pruned: due.size }
+}
+
+/** Has a message that still stands (open or dismissed) already reported this company's board? */
+export function boardReported(messages, company) {
+  const slug = (t) => `-${str(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')}-`
+  return messages.some((m) => m.status !== 'resolved' && str(m.key).startsWith('scan:board:') && slug(m.key).includes(slug(company)))
+}
+
 /* ───── Queries ──────────────────────────────────────────────────── */
 
 /** Newest first (by created_at, then id for a stable order). */
@@ -231,7 +275,7 @@ export function openMessages(messages) {
 }
 
 export function closedMessages(messages) {
-  return sortRecentlyClosed(messages.filter((m) => m.status !== 'open'))
+  return sortRecentlyClosed(messages.filter((m) => m.status !== 'open' && !m.pruned))
 }
 
 export function openCount(messages) {

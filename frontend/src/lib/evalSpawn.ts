@@ -172,9 +172,10 @@ const RELEVANCE_GATE =
   '(d) disclosed poverty wage that its role type\'s pay policy discards: write the comp, tax, city and is_intern inputs to a batch/work/ JSON file and run ' +
   '`node scripts/score-listing.mjs --input <that file> --salary-only`; discard only when it returns `pay.poverty_discard: true` ' +
   '(user/profile.yml → scoring.pay_by_role_type set to `score` keeps the listing and scores its low pay); ' +
-  '(e) matches a stated red flag in user/_profile.md. ' +
+  '(e) matches a stated red flag in user/_profile.md, unless that flag is about one of the walls in the next sentence. ' +
   'Work-authorisation, location, language, start-date, duration and graduation walls are NOT discards: ' +
-  'they are the eligibility gate. Run it first (`node scripts/score-listing.mjs --eligibility-only`); ' +
+  'they are the eligibility gate, even when the user’s files list one as a red flag. Never discard for a wall, never add one ' +
+  'as a second reason, and never let one tip a borderline listing out: judge the role as if the dates fitted. Run the gate first (`node scripts/score-listing.mjs --eligibility-only`); ' +
   'a red listing is still logged as Blocked with its reason: when the gate says `scored: true` (the profile scores ' +
   'through that wall) score its Match/Ease as usual, otherwise it gets no Match/Ease; no report either way. An amber one is ' +
   'scored normally with its recruiter question recorded. ' +
@@ -192,7 +193,7 @@ const TITLE_PASS =
   'id | company | title | place), read user/_profile.md and user/profile.yml, and discard straight away every listing whose title ' +
   'alone shows it is not for this person: another profession, a senior or people-manager level, an excluded domain, or a required ' +
   'language they do not speak. Keep a listing whose title could be a good fit or is too vague to tell (a graduate programme, a plain ' +
-  '"internship"). Write the discards to `batch/work/<batch id>-discards.json` as `{"<short reason>": ["<id>", …]}` and run ' +
+  '"internship"); a start date or year in the title is never a reason to discard. Write the discards to `batch/work/<batch id>-discards.json` as `{"<short reason>": ["<id>", …]}` and run ' +
   '`node scripts/tick-pipeline.mjs --discard <that file>` once: it moves them to Filtered Out. ' +
   'Then process every listing still pending; there is no cap: '
 

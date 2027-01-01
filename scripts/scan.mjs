@@ -89,6 +89,8 @@ import { gateFromPortals } from './lib/admission-gate.mjs';
 import { buildLastScan, writeLastScan } from './lib/last-scan.mjs';
 import { normalizeJob } from './lib/job.mjs';
 import { parkedEntries } from './lib/browser-read-core.mjs';
+import { boardReported } from './lib/messages-core.mjs';
+import { MESSAGES_REL, readMessages } from './lib/messages-store.mjs';
 import { parallelFetch } from './lib/parallel.mjs';
 import {
   loadProviders,
@@ -727,7 +729,9 @@ export async function runScan({
   if (skippedBoards.length > 0) {
     log(`Dead boards skipped:   ${skippedBoards.length} (${skippedBoards.map(b => `${b.company} until ${b.until}`).join(', ')})`);
   }
-  for (const b of longEmptyBoards(health)) {
+  // Only boards the user has not been told about (Messages, dismissed ones too).
+  const told = readMessages(MESSAGES_REL);
+  for (const b of longEmptyBoards(health).filter((e) => !boardReported(told, e.company))) {
     log(`⚠  ${b.company}: board returned no postings on ${b.consecutive_empty} scans in a row — has the careers page moved?`);
   }
 

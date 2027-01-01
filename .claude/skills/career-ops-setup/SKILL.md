@@ -64,6 +64,8 @@ These filter out false positives — postings that match positive keywords but a
 - "Manager" (if they're not targeting management roles)
 - Do NOT add these if the user IS targeting senior/manager roles
 
+Never add dates, months or seasons ("Start January", "Spring 2031"): a start the user can't make belongs in `user/profile.yml` → `eligibility:`, which logs the listing as Blocked with its reason. A title keyword would hide it without a trace.
+
 **Category 2: Wrong technical function** (if targeting business/analytics/sales roles)
 - Pure engineering titles: "Software Engineer", "Backend Engineer", "Frontend Engineer", "Full Stack"
 - Specific languages as job titles: ".NET", "Java ", "iOS", "Android", "PHP", "Ruby", "COBOL"
